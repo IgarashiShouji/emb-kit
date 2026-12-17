@@ -23,7 +23,7 @@ static mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.13";
+static const char *  SoftwareRevision = "0.15.14";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -306,7 +306,7 @@ int Application::main(void)
 }
 
 /* -- functions for mruby interface -- */
-static std::string makeQRsvg(const std::string & arg)
+std::string makeQRsvg(const std::string & arg)
 {
     const char *text = arg.c_str();
     const qrcodegen::QrCode::Ecc errCorLvl = qrcodegen::QrCode::Ecc::LOW;
@@ -611,72 +611,106 @@ static void mrb_core_context_free(mrb_state * mrb, void * ptr)
 /* -------- << Program Main >>-------- */
 extern "C"
 {
-//extern const char    help_msg[];
-//extern unsigned int  help_size;
 extern const char    help_comp[];
 extern unsigned int  help_comp_size;
 }
+
+/* options of the smon command line; the ekit sub commands set the same names */
+CmdOptions smon_options(const std::string & caption)
+{
+    CmdOptions desc(caption);
+    desc.add("comlist",          CmdOptions::NoArg,  "print com port list"                             )
+        .add("pipelist",         CmdOptions::NoArg,  "print pipe name list"                            )
+        .add("gap,g",            CmdOptions::UInt,   "time out tick. Default   30 ( 30 [ms])"          )
+        .add("timer,t",          CmdOptions::UInt,   "time out tick. Default  300 (300 [ms])"          )
+        .add("timer2",           CmdOptions::UInt,   "time out tick. Default  500 (500 [ms])"          )
+        .add("timer3",           CmdOptions::UInt,   "time out tick. Default 1000 (  1 [s])"           )
+        .add("crc,c",            CmdOptions::String, "calclate modbus RTU CRC"                         )
+        .add("crc8",             CmdOptions::String, "calclate CRC8"                                   )
+        .add("sum,s",            CmdOptions::String, "calclate checksum of XOR"                        )
+        .add("FLOAT,F",          CmdOptions::String, "hex to float value"                              )
+        .add("float,f",          CmdOptions::String, "litle endian hex to float value"                 )
+        .add("oneline,1",        CmdOptions::NoArg,  "1 line command"                                  )
+        .add("bin-edit,2",       CmdOptions::NoArg,  "binary command editor"                           )
+        .add("makeQR,3",         CmdOptions::String, "make QR code of svg"                             )
+        .add("mruby-script,m",   CmdOptions::String, "execute mruby script"                            )
+        .add("version,v",        CmdOptions::NoArg,  "print version"                                   )
+        .add("help,h",           CmdOptions::NoArg,  "help"                                            )
+        .add("help-misc",        CmdOptions::NoArg,  "display of exsample and commet, ext class ...etc");
+    return desc;
+}
+
+void print_version(const std::string & name)
+{
+    std::cout << name << " Revision " << SoftwareRevision << std::endl;
+    std::cout << "    mruby Revision " MRUBY_VERSION << std::endl;
+    std::cout << "    OpenXLSX Revision " EMBKIT_OPENXLSX_VERSION << std::endl;
+    std::cout << "    QR-Code-generator Revision " EMBKIT_QRCODE_VERSION << std::endl;
+    std::cout << "    lz4 Revision " LZ4_VERSION_STRING << std::endl;
+}
+
+const char * software_revision(void)
+{
+    return SoftwareRevision;
+}
+
+/* examples and the mruby test script (help.txt + test1.rb, LZ4 compressed in the binary) */
+void print_help_misc(void)
+{
+    std::vector<unsigned char> text(10*1024*1024);
+    auto size = LZ4_decompress_safe(reinterpret_cast<const char *>(help_comp), reinterpret_cast<char *>(&(text[0])), help_comp_size, text.size());
+    if(size < 0) { size = 0; }
+    text[size] = '\0';
+    std::cout << &(text[0]) << std::endl;
+}
+
+/* run the application (built-in scripts and mruby) with the options of smon_options() */
+int run_application(const std::string & program, const CmdOptions & opts)
+{
+    std::vector<std::string> arg(opts.positional().begin(), opts.positional().end());
+    std::string prog(program);
+    Application app(prog, opts, arg);
+    return app.main();
+}
+
+/* the command name: file name without the directory and ".exe", in lower case */
+std::string invoked_name(const char * argv0)
+{
+    std::string name = std::filesystem::path(argv0).filename().string();
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+    if((4 < name.size()) && (".exe" == name.substr(name.size() - 4))) { name.resize(name.size() - 4); }
+    return name;
+}
+
+/* smon: the command line of the old smon */
+static int smon_main(int argc, char * argv[])
+{
+    CmdOptions desc = smon_options("smon.exe [Options]");
+    desc.parse(argc, argv);
+    if(desc.count("version"))
+    {
+        print_version("smon");
+        return 0;
+    }
+    if(desc.count("help") || desc.count("help-misc"))
+    {
+        std::cout << "smon Revision " << SoftwareRevision << std::endl;
+        std::cout << std::endl;
+        std::cout << desc << std::endl;
+        if(desc.count("help-misc")) { print_help_misc(); }
+        return 0;
+    }
+    return run_application(argv[0], desc);
+}
+
+/* one binary: called as smon (or smon-*) it takes the old command line, else it is ekit */
 int main(int argc, char * argv[])
 {
     try
     {
-        CmdOptions desc("smon.exe [Options]");
-        desc.add("comlist",          CmdOptions::NoArg,  "print com port list"                             )
-            .add("pipelist",         CmdOptions::NoArg,  "print pipe name list"                            )
-            .add("gap,g",            CmdOptions::UInt,   "time out tick. Default   30 ( 30 [ms])"          )
-            .add("timer,t",          CmdOptions::UInt,   "time out tick. Default  300 (300 [ms])"          )
-            .add("timer2",           CmdOptions::UInt,   "time out tick. Default  500 (500 [ms])"          )
-            .add("timer3",           CmdOptions::UInt,   "time out tick. Default 1000 (  1 [s])"           )
-            .add("crc,c",            CmdOptions::String, "calclate modbus RTU CRC"                         )
-            .add("crc8",             CmdOptions::String, "calclate CRC8"                                   )
-            .add("sum,s",            CmdOptions::String, "calclate checksum of XOR"                        )
-            .add("FLOAT,F",          CmdOptions::String, "hex to float value"                              )
-            .add("float,f",          CmdOptions::String, "litle endian hex to float value"                 )
-            .add("oneline,1",        CmdOptions::NoArg,  "1 line command"                                  )
-            .add("bin-edit,2",       CmdOptions::NoArg,  "binary command editor"                           )
-            .add("makeQR,3",         CmdOptions::String, "make QR code of svg"                             )
-            .add("mruby-script,m",   CmdOptions::String, "execute mruby script"                            )
-            .add("version,v",        CmdOptions::NoArg,  "print version"                                   )
-            .add("help,h",           CmdOptions::NoArg,  "help"                                            )
-            .add("help-misc",        CmdOptions::NoArg,  "display of exsample and commet, ext class ...etc");
-        desc.parse(argc, argv);
-        auto & argmap = desc;
-        if(argmap.count("version"))
-        {
-            std::cout << "smon Revision " << SoftwareRevision << std::endl;
-            std::cout << "    mruby Revision " MRUBY_VERSION << std::endl;
-            std::cout << "    OpenXLSX Revision " EMBKIT_OPENXLSX_VERSION << std::endl;
-            std::cout << "    QR-Code-generator Revision " EMBKIT_QRCODE_VERSION << std::endl;
-            std::cout << "    lz4 Revision " LZ4_VERSION_STRING << std::endl;
-            return 0;
-        }
-        if(argmap.count("help"))
-        {
-            std::cout << "smon Revision " << SoftwareRevision << std::endl;
-            std::cout << std::endl;
-            std::cout << desc << std::endl;
-            return 0;
-        }
-        if(argmap.count("help-misc"))
-        {
-            std::cout << "smon Revision " << SoftwareRevision << std::endl;
-            std::cout << std::endl;
-            std::cout << desc << std::endl;
-            std::vector<unsigned char> text(10*1024*1024);
-            auto size = LZ4_decompress_safe(reinterpret_cast<const char *>(help_comp), reinterpret_cast<char *>(&(text[0])), help_comp_size, text.size());
-            if(size < 0) { size = 0; }
-            text[size] = '\0';
-            std::cout << &(text[0]) << std::endl;
-            return 0;
-        }
-        std::vector<std::string> arg;
-        for(auto const& str : argmap.positional())
-        {
-            arg.push_back(str);
-        }
-        std::string prog(argv[0]);
-        Application app(prog, argmap, arg);
-        return app.main();
+        auto name = invoked_name(argv[0]);
+        if(0 == name.compare(0, 4, "smon")) { return smon_main(argc, argv); }
+        return ekit_main(argc, argv);
     }
     catch(std::exception & exp) { std::cerr << "exeption: " << exp.what() << std::endl; }
     catch(...)                  { std::cerr << "unknown exeption" << std::endl;         }

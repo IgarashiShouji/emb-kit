@@ -788,6 +788,16 @@ extern const struct mrb_data_type mrb_xlsx_context_type;
 BinaryControl * get_bedit_ptr(mrb_value & argv);
 SerialMonitor * get_smon_ptr(mrb_value & argv);
 
+/* -- program main (main.cpp) and the ekit sub commands (ekit.cpp) -- */
+CmdOptions smon_options(const std::string & caption);
+void print_version(const std::string & name);
+void print_help_misc(void);
+const char * software_revision(void);
+int run_application(const std::string & program, const CmdOptions & opts);
+std::string invoked_name(const char * argv0);
+std::string makeQRsvg(const std::string & arg);
+int ekit_main(int argc, char * argv[]);
+
 /* -- mruby classes: registered by main.cpp -- */
 void embkit_init_bedit(mrb_state * mrb);   /* binedit.cpp: BinEdit */
 void embkit_init_regexp(mrb_state * mrb);  /* regexp.cpp: CppRegexp */

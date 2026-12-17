@@ -80,15 +80,21 @@ public:
         return *this;
     }
 
-    void parse(int argc, char * argv[])
+    /**
+     * parse argv[first] .. argv[argc-1]
+     * @param stop_at_arg true: the first positional argument and everything after it are
+     *                    positional (options after it are left for a script or a sub command)
+     */
+    void parse(int argc, char * argv[], int first = 1, bool stop_at_arg = false)
     {
         bool terminated = false;
-        for(int idx = 1; idx < argc; idx ++)
+        for(int idx = first; idx < argc; idx ++)
         {
             std::string tok(argv[idx]);
             if(terminated || (tok.size() < 2) || ('-' != tok[0]))
             {   /* positional argument (includes "-") */
                 args.push_back(tok);
+                if(stop_at_arg) { terminated = true; }
                 continue;
             }
             if("--" == tok)
@@ -132,6 +138,23 @@ public:
                 break;
             }
         }
+    }
+
+    /** set an option as if it were given on the command line (name: long name) */
+    CmdOptions & set(const std::string & name, const std::string & val = "")
+    {
+        for(auto & d : descs)
+        {
+            if(d.name == name) { values.erase(name); store(d, val); return *this; }
+        }
+        throw std::runtime_error("unknown option '--" + name + "'");
+    }
+
+    /** add a positional argument */
+    CmdOptions & push_arg(const std::string & arg)
+    {
+        args.push_back(arg);
+        return *this;
     }
 
     std::size_t count(const std::string & name) const

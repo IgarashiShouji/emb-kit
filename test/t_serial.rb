@@ -65,4 +65,10 @@ else
       true
     end
   end
+  # ekit send in a child process (the ports above are closed)
+  if port_b.nil?
+    test("ekit send (#{port_a} loop back)", /Send: 0102 .*--> 0102/) { t_ekit(%Q(send "#{port_a}" 0102))[0] }
+  else
+    test("ekit send (#{port_a}, no response)", /Send: 0102 .*No Recived/) { t_ekit(%Q(send "#{port_a}" 0102))[0] }
+  end
 end

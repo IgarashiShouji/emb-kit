@@ -1,8 +1,10 @@
-# embkit (smon) self test
+# embkit self test
 #
-#   smon -m test/run.rb [PORT_A [PORT_B]]
 #   test/run.sh  [PORT_A [PORT_B]]          (Linux / Raspberry Pi)
 #   test\run.bat [PORT_A [PORT_B]]          (Windows)
+#   ekit run test/run.rb [PORT_A [PORT_B]]  (the same)
+#
+# ekit, ek and smon must be next to each other (they are the same binary).
 #
 # Runs every test/t_*.rb and prints one line per check:
 #   [ OK ] works   [ NG ] does not work   [SKIP] not tested in this environment   [INFO] environment
@@ -96,12 +98,25 @@ def t_platform
   model ? "Linux #{arch} (#{model})" : "Linux #{arch}"
 end
 
-# run smon with the arguments: [output (stdout and stderr), exit status]
-def t_smon(args)
-  cmd = %Q("#{$t_prog}" #{args} 2>&1)
+# a command next to the running binary
+def t_bin(name)
+  $t_prog.sub(/[^\/\\]*\z/, '') + name + ($t_windows ? '.exe' : '')
+end
+
+# run a command with the arguments: [output (stdout and stderr), exit status]
+def t_run(bin, args)
+  cmd = %Q("#{bin}" #{args} 2>&1)
   cmd = %Q("#{cmd}") if $t_windows    # cmd.exe /c removes the outer quotes
   out = IO.popen(cmd) { |io| io.read }
   [out.gsub("\r\n", "\n"), ($? ? $?.exitstatus : nil)]
+end
+
+def t_smon(args)
+  t_run(t_bin('smon'), args)
+end
+
+def t_ekit(args)
+  t_run(t_bin('ekit'), args)
 end
 
 # a file in the work directory
@@ -120,7 +135,7 @@ Dir.chdir($t_dir)
 Dir.mkdir('work') unless File.exist?('work')
 
 t_group('env')
-t_info('smon', t_smon('-v')[0].split("\n").map { |s| s.strip }.join(', '))
+t_info('ekit', t_ekit('version')[0].split("\n").map { |s| s.strip }.join(', '))
 t_info('platform', t_platform)
 t_info('ports', $t_ports.empty? ? 'none (serial port tests are skipped)' : $t_ports.join(' '))
 

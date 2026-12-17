@@ -1,6 +1,6 @@
-# command line options (smon is started as a child process)
+# the old smon command line (ekit called as smon, started as a child process)
 
-t_group('cli')
+t_group('smon')
 
 test('-v', /\Asmon Revision [0-9.]+\n *mruby Revision/) { t_smon('-v')[0] }
 test('-h', /smon\.exe \[Options\]/) { t_smon('-h')[0] }

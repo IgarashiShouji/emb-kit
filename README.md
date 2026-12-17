@@ -1,11 +1,17 @@
-# smon (embkit)
+# embkit (ekit)
 
-`smon` is a command line tool for embedded development on the PC side.
+`ekit` is a command line tool for embedded development on the PC side.
 It monitors half duplex serial lines, sends test data, calculates checksums,
 converts data, and runs test sequences written in mruby.
 
+~~~text
+ekit SUBCOMMAND [options] [arguments]      # ek is the same
+~~~
+
 It runs on Linux (x86_64), Windows (x86_64) and Raspberry Pi (aarch64).
 Each one is a single statically linked executable: copy the file and run it.
+The same executable called `ek` is a short name of `ekit`, and called `smon` it takes the
+command line of smon, the tool it grew from ([smon command line](#smon-command-line)).
 
 ## Contents
 
@@ -14,11 +20,12 @@ Each one is a single statically linked executable: copy the file and run it.
 - [Install](#install)
 - [Self test](#self-test)
 - [Usage](#usage)
-  - [Command line options](#command-line-options)
-  - [Serial monitor](#serial-monitor)
-  - [One shot send (`-1`)](#one-shot-send--1)
-  - [Utility options](#utility-options)
-  - [Binary edit mode](#binary-edit-mode)
+  - [Sub commands](#sub-commands)
+  - [Serial monitor (`mon`)](#serial-monitor-mon)
+  - [One shot send (`send`)](#one-shot-send-send)
+  - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
+  - [Binary editor (`edit`)](#binary-editor-edit)
+  - [smon command line](#smon-command-line)
 - [mruby scripting](#mruby-scripting)
 - [Known issues](#known-issues)
 - [Repository layout](#repository-layout)
@@ -59,13 +66,16 @@ make help           # all targets and options
 
 | Target | Output |
 | --- | --- |
-| `linux` | `build/linux/smon` |
-| `windows` | `build/windows/smon.exe` |
-| `raspi` | `build/raspi/smon` |
+| `linux` | `build/linux/ekit` |
+| `windows` | `build/windows/ekit.exe` |
+| `raspi` | `build/raspi/ekit` |
 | `deps` | download the third party sources only |
 | `doc` | Doxygen document (`doxygen Doxyfile`) |
 | `clean` | remove `build/` |
 | `clean-linux`, `clean-windows`, `clean-raspi` | remove one target |
+
+Each target folder also gets `ek` and `smon` (symbolic links to `ekit`, or copies of `ekit.exe`
+on Windows) and `test/` (the [self test](#self-test)).
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -104,9 +114,11 @@ dependencies pugixml and miniz, which cmake downloads in the versions that OpenX
 ## Install
 
 Copy the one file to the target machine. No other files are needed.
+Make `ek` and `smon` as links (or copies) of it if you use those names.
 
 ~~~text
-scp build/raspi/smon pi@raspberrypi:~/bin/
+scp build/raspi/ekit pi@raspberrypi:~/bin/
+ssh pi@raspberrypi 'cd ~/bin && ln -sf ekit ek && ln -sf ekit smon'
 ~~~
 
 - Linux / Raspberry Pi: the user needs read/write access to the serial device,
@@ -121,7 +133,7 @@ Copy the whole `build/<target>/` folder to the target machine and run the test t
 it lists which features work in that environment.
 
 ~~~text
-scp -r build/raspi pi@raspberrypi:~/embkit     # smon and test/
+scp -r build/raspi pi@raspberrypi:~/embkit     # ekit, ek, smon and test/
 ssh pi@raspberrypi ~/embkit/test/run.sh        # Linux / Raspberry Pi
 test\run.bat                                   # Windows (in the copied windows folder)
 ~~~
@@ -134,7 +146,7 @@ Each check prints one line, and the summary lists the checks that did not pass:
 [OK  ] serial   open (no port): RuntimeError  (RuntimeError: open: /dev/ttyEMBKIT-NONE: No such file or directory)
 [SKIP] serial   send / receive  (no port given: ...)
 
-summary: 82 OK, 0 NG, 1 SKIP
+summary: 113 OK, 0 NG, 1 SKIP
 ~~~
 
 | Mark | Meaning |
@@ -146,7 +158,7 @@ summary: 82 OK, 0 NG, 1 SKIP
 
 The same lines are written to `test/result.txt` to keep a record. Temporary files go to `test/work/`.
 
-Serial ports are tested only when given on the command line (same strings as for `smon`):
+Serial ports are tested only when given on the command line (same strings as for `ekit mon`):
 
 | Command | Test |
 | --- | --- |
@@ -156,52 +168,39 @@ Serial ports are tested only when given on the command line (same strings as for
 | `run.bat COM3 COM4` | the same on Windows |
 
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
-area: command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon).
-They can also be run from the source tree: `build/linux/smon -m test/run.rb [PORT_A [PORT_B]]`.
+area: ekit sub commands, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon).
+They can also be run from the source tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
 ## Usage
 
-### Command line options
+### Sub commands
+
+| Sub command | Meaning | smon |
+| --- | --- | --- |
+| `ekit mon [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT...` | [serial monitor](#serial-monitor-mon) | `smon PORT...` |
+| `ekit send [timer options] PORT [DATA...]` | [one shot send](#one-shot-send-send) | `smon -1` |
+| `ekit edit` | [binary editor](#binary-editor-edit) | `smon -2`, `smon` |
+| `ekit ports [--pipe] [REGEX...]` | serial ports (or named pipes) | `--comlist`, `--pipelist` |
+| `ekit crc [-t crc16\|crc8\|crc32\|sum\|xsum] HEX...` | check code | `-c`, `--crc8`, `-s` |
+| `ekit qr TEXT` | QR code (SVG) | `-3` |
+| `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) | `-m` |
+| `ekit version` (`-v`) | versions | `-v` |
+| `ekit help [SUBCOMMAND \| misc]` (`-h`) | help; `misc`: examples and the mruby test script | `-h`, `--help-misc` |
+
+- `ekit SUBCOMMAND -h` shows the options of the sub command.
+- Without a sub command, `ekit` prints the help and the exit status is 1.
+- The float conversion of `smon -F` / `-f` moves to `ekit conv` (to come with the bin2format
+  sub commands); until then use `smon -F` / `-f`.
+
+### Serial monitor (`mon`)
 
 ~~~text
-smon [options] [port...]
+ekit mon [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT[,SETTING...] [PORT[,SETTING...]...]
 ~~~
 
 ~~~text
-smon.exe [Options]:
-  --comlist                 print com port list
-  --pipelist                print pipe name list
-  -g [ --gap ] arg          time out tick. Default   30 ( 30 [ms])
-  -t [ --timer ] arg        time out tick. Default  300 (300 [ms])
-  --timer2 arg              time out tick. Default  500 (500 [ms])
-  --timer3 arg              time out tick. Default 1000 (  1 [s])
-  -c [ --crc ] arg          calclate modbus RTU CRC
-  --crc8 arg                calclate CRC8
-  -s [ --sum ] arg          calclate checksum of XOR
-  -F [ --FLOAT ] arg        hex to float value
-  -f [ --float ] arg        litle endian hex to float value
-  -1 [ --oneline ]          1 line command
-  -2 [ --bin-edit ]         binary command editor
-  -3 [ --makeQR ] arg       make QR code of svg
-  -m [ --mruby-script ] arg execute mruby script
-  -v [ --version ]          print version
-  -h [ --help ]             help
-  --help-misc               display of exsample and commet, ext class ...etc
-~~~
-
-- Options and ports can be given in any order.
-- A long option can be shortened while it is unique: `--comli` is `--comlist`.
-- With no port and no option, `smon` starts the [binary edit mode](#binary-edit-mode).
-
-### Serial monitor
-
-~~~text
-smon PORT[,SETTING...] [PORT[,SETTING...]...]
-~~~
-
-~~~text
-smon /dev/ttyUSB0,9600,none,one /dev/ttyUSB1
-smon.exe COM10,1200,odd,one COM12,19200,none,two COM14,9600,odd,one,GAP=20,TO1=100,TO2=200,TO3=500
+ekit mon /dev/ttyUSB0,9600,none,one /dev/ttyUSB1
+ekit.exe mon COM10,1200,odd,one COM12,19200,none,two COM14,9600,odd,one,GAP=20,TO1=100,TO2=200,TO3=500
 ~~~
 
 `PORT` is a device file (`/dev/ttyUSB0`, `/dev/pts/3`) on Linux and Raspberry Pi, or `COMn` on Windows.
@@ -246,40 +245,40 @@ Type a line and press Enter:
 | `1:11223344` | send to port 1 (the index in the port list) |
 | `quit` | exit |
 
-### One shot send (`-1`)
+### One shot send (`send`)
 
 Send each data to the port in turn and print what is received until the time outs.
 
 ~~~text
-smon -1 PORT[,SETTING...] DATA [DATA...]
+ekit send [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT[,SETTING...] DATA [DATA...]
 ~~~
 
 ~~~text
-smon -1 /dev/ttyUSB0,9600 0103000000010A
-smon.exe -1 COM11,9600,odd,one,GAP=80,TO1=100,TO2=200,TO3=500 tx:1234 11223344 01020304
+ekit send /dev/ttyUSB0,9600 0103000000010A
+ekit.exe send COM11,9600,odd,one,GAP=80,TO1=100,TO2=200,TO3=500 tx:1234 11223344 01020304
 ~~~
 
 `DATA` is hex (`11223344`, `'11 22 33'`) or text (`tx:text`).
+Without `DATA`, the lines typed in are sent (`quit` to end).
 
-### Utility options
+### Utilities (`crc`, `qr`, `ports`, `version`)
 
 | Command | Output | Meaning |
 | --- | --- | --- |
-| `smon -c 010300000001` | `840A: 010300000001` | CRC16 for MODBUS RTU |
-| `smon --crc8 0102` | `BB: 0102` | CRC8 |
-| `smon -s 010203` | `00: 010203` | XOR sum |
-| `smon -s '~:010203'` | `FA: 010203` | checksum (two's complement of the byte sum) |
-| `smon -F 3F800000` | `1.000000: 3F800000` | big endian float (8 hex digits) |
-| `smon -f 0000803F` | `1.000000: 0000803F` | little endian float (8 hex digits) |
-| `smon -3 text > qr.svg` | SVG | QR code of the text |
-| `smon --comlist [regexp]` | port names | serial ports (with the USB serial ID on Linux), filtered by the regexp |
-| `smon --pipelist [regexp]` | pipe names | named pipes (Windows) |
-| `smon -v` | version | versions of smon and the libraries |
-| `smon --help-misc` | text | options and examples |
+| `ekit crc 010300000001` | `840A: 010300000001` | CRC16 for MODBUS RTU |
+| `ekit crc -t crc8 0102` | `BB: 0102` | CRC8 |
+| `ekit crc -t crc32 0102` | `XXXXXXXX: 0102` | CRC32 |
+| `ekit crc -t xsum 010203` | `00: 010203` | XOR sum |
+| `ekit crc -t sum 010203` | `FA: 010203` | checksum (two's complement of the byte sum) |
+| `ekit crc 0102 0304` | one line each | several data |
+| `ekit qr text > qr.svg` | SVG | QR code of the text |
+| `ekit ports [REGEX...]` | port names | serial ports (with the USB serial ID on Linux) that match every REGEX |
+| `ekit ports --pipe [REGEX...]` | pipe names | named pipes (Windows) |
+| `ekit version` | version | versions of ekit and the libraries |
 
-### Binary edit mode
+### Binary editor (`edit`)
 
-`smon` or `smon -2` starts an interactive binary editor. Type a line and press Enter.
+`ekit edit` starts an interactive binary editor. Type a line and press Enter.
 A line that is not a command is appended to the buffer as hex.
 
 | Command | Meaning |
@@ -321,35 +320,74 @@ dump 16 sum
 quit
 ~~~
 
-Commands can also be given from a file: `smon < commands.txt`.
+Commands can also be given from a file: `ekit edit < commands.txt`.
+
+### smon command line
+
+Called as `smon` (`smon.exe`), the executable takes the command line of smon as before.
+
+~~~text
+smon [options] [port...]
+~~~
+
+~~~text
+smon.exe [Options]:
+  --comlist                 print com port list
+  --pipelist                print pipe name list
+  -g [ --gap ] arg          time out tick. Default   30 ( 30 [ms])
+  -t [ --timer ] arg        time out tick. Default  300 (300 [ms])
+  --timer2 arg              time out tick. Default  500 (500 [ms])
+  --timer3 arg              time out tick. Default 1000 (  1 [s])
+  -c [ --crc ] arg          calclate modbus RTU CRC
+  --crc8 arg                calclate CRC8
+  -s [ --sum ] arg          calclate checksum of XOR
+  -F [ --FLOAT ] arg        hex to float value
+  -f [ --float ] arg        litle endian hex to float value
+  -1 [ --oneline ]          1 line command
+  -2 [ --bin-edit ]         binary command editor
+  -3 [ --makeQR ] arg       make QR code of svg
+  -m [ --mruby-script ] arg execute mruby script
+  -v [ --version ]          print version
+  -h [ --help ]             help
+  --help-misc               display of exsample and commet, ext class ...etc
+~~~
+
+- Options and ports can be given in any order.
+- A long option can be shortened while it is unique: `--comli` is `--comlist`.
+- With no port and no option, `smon` starts the binary editor.
+- `smon -s '~:010203'` is the checksum (`ekit crc -t sum`), `smon -s 010203` the XOR sum.
+- `smon -F 3F800000` prints `1.000000: 3F800000` (big endian float), `smon -f 0000803F` the same
+  for little endian.
 
 ## mruby scripting
 
 ~~~text
-smon -m script.rb [ARG...]
-smon -m lib.rb,test.rb [ARG...]     # several files, run in order
+ekit run script.rb [ARG...]
+ekit run lib.rb,test.rb [ARG...]    # several files, run in order
+ekit run -g 50 script.rb -x 1       # options of run before the script; -x 1 goes to the script
 ~~~
 
 The script runs with [mruby 4.1](https://mruby.org/) and the classes below.
 All targets have the same gems: the `default` gem box (with `Regexp` of mruby-regexp) and `exit`.
-`ARG`s are given to the script by `Core.args`.
+`ARG`s are given to the script by `Core.args`, options too: the script can have its own options.
+`smon -m script.rb [ARG...]` is the same.
 
-If a script raises an error, smon prints it to stderr with the file name and line number and
+If a script raises an error, ekit prints it to stderr with the file name and line number and
 stops (the following files are not run). The exit status is 1 after an error, and the value
 given to `exit` otherwise.
 
 ~~~text
-$ smon -m lib.rb,main.rb
+$ ekit run lib.rb,main.rb
 trace (most recent call last):
     [1] main.rb:2
 lib.rb:2:in helper: undefined method 'no_such_method' (NoMethodError)
-$ smon -m bad.rb
+$ ekit run bad.rb
 bad.rb:3:0: syntax error, unexpected end of file
 ~~~
 
 The built-in scripts are good examples:
 [`Source/default_script.rb`](Source/default_script.rb) (the serial monitor) and
-[`Source/default_options.rb`](Source/default_options.rb) (the options, `-1` and the binary editor).
+[`Source/default_options.rb`](Source/default_options.rb) (the options, `send` and the binary editor).
 
 | Class | Overview |
 | --- | --- |
@@ -366,7 +404,7 @@ The built-in scripts are good examples:
 | Method | Returns |
 | --- | --- |
 | `Core.args` | arguments of the command line (ports and `ARG`s) as an array |
-| `Core.opts` | options of the command line as a hash, e.g. `{"gap"=>50}` |
+| `Core.opts` | options as a hash with the names of the smon options, e.g. `{"gap"=>50, "mruby-script"=>"test.rb"}` |
 | `Core.prog` | path of the program |
 | `Core.date` | date and time, e.g. `"2026/12/17 14:50:03.975"` |
 | `Core.tick` | ms since the last call |
@@ -581,6 +619,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Makefile` | build of all targets |
 | `Source/` | C++ sources and the built-in mruby scripts |
 | `Source/main.cpp` | application, `Core` class, program main |
+| `Source/ekit.cpp` | ekit sub commands |
 | `Source/binedit.cpp`, `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |

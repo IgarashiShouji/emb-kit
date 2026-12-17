@@ -46,7 +46,8 @@ DEPS_SRC     := $(MRUBY_STAMP) $(OPENXLSX_STAMP) $(QRCODE_STAMP) $(LZ4_STAMP) $(
 TARGETS := linux windows raspi
 
 linux_PREFIX     := $(LINUX_PREFIX)
-linux_EXE        := smon
+linux_EXE        := ekit
+linux_ALIAS      := ln -sf ekit
 linux_OPT        := -O3 $(LINUX_MARCH)
 linux_PLATFORM   := linux-api.o linux-termios2.o
 linux_MRUBY      := host
@@ -56,7 +57,8 @@ linux_ASFLAGS    := -Wa,--noexecstack
 linux_STRIP      :=
 
 windows_PREFIX    := $(WINDOWS_PREFIX)
-windows_EXE       := smon.exe
+windows_EXE       := ekit.exe
+windows_ALIAS     := cp -p $(CURDIR)/build/windows/ekit.exe
 windows_OPT       := -Os
 windows_PLATFORM  := mingw-api.o mingw-SerialControl.o
 windows_MRUBY     := cross-mingw
@@ -66,7 +68,8 @@ windows_ASFLAGS   :=
 windows_STRIP     := yes
 
 raspi_PREFIX     := $(RASPI_PREFIX)
-raspi_EXE        := smon
+raspi_EXE        := ekit
+raspi_ALIAS      := ln -sf ekit
 raspi_OPT        := -O3 $(RASPI_MARCH)
 raspi_PLATFORM   := linux-api.o linux-termios2.o
 raspi_MRUBY      := cross-aarch64
@@ -87,7 +90,7 @@ MRBC    := mruby/build/host/bin/mrbc
 HEADERS := $(wildcard Include/*.hpp)
 # self test copied next to each binary (build/<target>/test): run.sh, or run.bat for Windows
 TEST_SRC := $(wildcard test/*.rb test/data/*)
-COMMON_OBJS := main.o binedit.o regexp.o thread.o serial.o xlsx.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
+COMMON_OBJS := main.o ekit.o binedit.o regexp.o thread.o serial.o xlsx.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help
 .DELETE_ON_ERROR:
@@ -99,10 +102,10 @@ help:
 	@echo ''
 	@echo 'targets:'
 	@echo '  all (default)   linux, windows and raspi'
-	@echo '  linux           build/linux/smon        Linux x86_64'
-	@echo '  windows         build/windows/smon.exe  Windows x86_64 (MXE)'
-	@echo '  raspi           build/raspi/smon        Raspberry Pi aarch64'
-	@echo '                  (each also gets build/<target>/test: the self test)'
+	@echo '  linux           build/linux/ekit        Linux x86_64'
+	@echo '  windows         build/windows/ekit.exe  Windows x86_64 (MXE)'
+	@echo '  raspi           build/raspi/ekit        Raspberry Pi aarch64'
+	@echo '                  (each also gets ek and smon: the same binary, and test/: the self test)'
 	@echo '  deps            download third party sources'
 	@echo '  doc             doxygen document'
 	@echo '  clean           remove build/'
@@ -197,8 +200,13 @@ $(1)_CXXFLAGS := -std=c++17 $$($(1)_CFLAGS) $$($(1)_INC)
 $(1)_OBJS     := $$(addprefix $$($(1)_OBJDIR)/,$(COMMON_OBJS) $$($(1)_PLATFORM))
 
 $(1)_TEST     := $$(patsubst test/%,build/$(1)/test/%,$(TEST_SRC) test/$$(if $$(filter %.exe,$$($(1)_EXE)),run.bat,run.sh))
+# the same binary as ek and smon: symbolic links (Linux, Raspberry Pi) or copies (Windows)
+$(1)_ALIASES  := $$(addprefix build/$(1)/,$$(subst ekit,ek,$$($(1)_EXE)) $$(subst ekit,smon,$$($(1)_EXE)))
 
-$(1): $$($(1)_BIN) $$($(1)_TEST)
+$(1): $$($(1)_BIN) $$($(1)_ALIASES) $$($(1)_TEST)
+
+$$($(1)_ALIASES): $$($(1)_BIN)
+	cd build/$(1) && $$($(1)_ALIAS) $$(notdir $$@)
 
 build/$(1)/test/%: test/%
 	@mkdir -p $$(@D)
