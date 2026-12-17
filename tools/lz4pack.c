@@ -6,7 +6,8 @@
  * @author  Shouji, Igarashi
  *
  * usage: lz4pack OUTPUT INPUT...       the files one after another, as one LZ4 block
- *        lz4pack -a OUTPUT INPUT...    an archive: the raw size (uint32 LE), then one LZ4 block of
+ *        lz4pack -a OUTPUT INPUT...    a script pack (Include/pack.hpp): "EKP1", the raw size
+ *                                      (uint32 LE), then one LZ4 block of
  *                                      { name '\0', size (uint32 LE), data } for each file
  *
  * (c) 2026 Shouji, Igarashi.
@@ -78,6 +79,7 @@ int main(int argc, char * argv[])
     if(archive)
     {
         char raw[4];
+        fwrite("EKP1", 1, 4, fp);
         put_u32(raw, (unsigned long)size);
         fwrite(raw, 1, sizeof(raw), fp);
     }

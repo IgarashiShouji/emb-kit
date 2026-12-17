@@ -29,6 +29,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   - [Binary editor (`edit`)](#binary-editor-edit)
   - [smon command line](#smon-command-line)
 - [mruby scripting](#mruby-scripting)
+  - [Script pack (`pack`)](#script-pack-pack)
 - [Known issues](#known-issues)
 - [Repository layout](#repository-layout)
 
@@ -221,7 +222,8 @@ tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 | `ekit i2c BUS scan`, `ekit i2c BUS,ADDRESS DATA\|r:N...` | [I2C](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
 | `ekit spi [-s HZ] [-m MODE] DEVICE DATA [r:N]...` | [SPI](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
 | `ekit qr TEXT` | QR code (SVG) | `-3` |
-| `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) | `-m` |
+| `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) (`SCRIPT`: a `.rb` file or a [pack](#script-pack-pack)) | `-m` |
+| `ekit pack PACK.lz4 FILE\|DIR...`, `ekit pack -l\|-x DIR PACK` | [script pack](#script-pack-pack): scripts in one LZ4 file | |
 | `ekit test [-l \| -x DIR \| -d DIR] [PORT_A [PORT_B]]` | [self test](#self-test) in the binary | |
 | `ekit version` (`-v`) | versions | `-v` |
 | `ekit help [SUBCOMMAND \| misc]` (`-h`) | help; `misc`: examples and the mruby test script | `-h`, `--help-misc` |
@@ -555,6 +557,7 @@ smon.exe [Options]:
 ~~~text
 ekit run script.rb [ARG...]
 ekit run lib.rb,test.rb [ARG...]    # several files, run in order
+ekit run app.lz4 [ARG...]           # a script pack (ekit pack): its .rb files in the order of the names
 ekit run -g 50 script.rb -x 1       # options of run before the script; -x 1 goes to the script
 ~~~
 
@@ -575,6 +578,36 @@ lib.rb:2:in helper: undefined method 'no_such_method' (NoMethodError)
 $ ekit run bad.rb
 bad.rb:3:0: syntax error, unexpected end of file
 ~~~
+
+### Script pack (`pack`)
+
+Several scripts can be put into one LZ4 compressed file (a pack, `.lz4`) and run as one:
+`ekit run` reads the pack in memory (nothing is written to the disk) and runs its `.rb` files
+in the order of the names.
+
+~~~text
+$ ekit pack app.lz4 app/                # every file under app/, names relative to app/
+app.lz4: 4 files (3 scripts), 168 bytes
+$ ekit pack -l app.lz4                  # list
+00_first.rb  44
+lib/a.rb  34
+main.rb  40
+note.txt  5  (not run)
+$ ekit run app.lz4 x -y                 # 00_first.rb, lib/a.rb, main.rb; Core.args is ["x", "-y"]
+$ ekit run lib.rb,app.lz4               # a pack can be one of several scripts
+$ smon -m app.lz4                       # the same with the smon command line
+$ ekit pack -x DIR app.lz4              # write the files to DIR
+~~~
+
+| Point | Meaning |
+| --- | --- |
+| files | `ekit pack PACK.lz4 FILE\|DIR...`: a file with its name as given, a directory as its files (names relative to it, sub directories too); `PACK` ends with `.lz4` |
+| order | the names, sorted: name the files for the order, e.g. `00_lib.rb`, `10_main.rb` (`lib/x.rb` comes before `main.rb`) |
+| other files | only the `.rb` files run; the other files are kept in the pack (`-x` writes them) |
+| errors | a script is shown as `app.lz4:main.rb:LINE` |
+| help | `ekit pack -h` |
+
+The [self test](#self-test) in the binary is a pack too (`ekit test -x DIR` writes it).
 
 The built-in scripts are good examples:
 [`Source/default_script.rb`](Source/default_script.rb) (the serial monitor) and
@@ -880,11 +913,12 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |
-| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
+| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `pack.hpp`: script pack, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
-| `tools/lz4pack.c` | build tool for the `--help-misc` text and the self test (LZ4) |
+| `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
+| `tools/lz4pack.c` | build tool for the `--help-misc` text and the self test (LZ4; `-a`: a script pack) |
 | `test/` | self test (`run.rb`, `t_*.rb`, `data/`): LZ4 compressed into the binary (`ekit test`) |
 | `test-script/` | mruby script samples |
 | `build/` | build outputs (not committed) |

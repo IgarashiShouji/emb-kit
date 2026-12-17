@@ -12,7 +12,7 @@
  * conv, bin, csv and hex2bin are bin2format of MyUtilities (bin2format.cpp).
  * mon, send, edit and run use the application (the built-in mruby scripts and the mruby
  * classes) with the same option names as the smon command line (smon_options()).
- * ports, crc, qr, test, version and help are done here.
+ * ports, crc, qr, pack, test, version and help are done here.
  */
 
 #include "embkit.hpp"
@@ -20,7 +20,7 @@
 #include "PipeList.hpp"
 #include "bin2format.hpp"
 #include "device.hpp"
-#include "lz4.h"
+#include "pack.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -445,48 +445,66 @@ int sub_spi(const std::string & cmd, const SubCommand & sub, int argc, char * ar
     return 0;
 }
 
-/* ---------------------------------------------------------------- test */
-uint32_t le32(const char * src)
-{
-    auto p = reinterpret_cast<const unsigned char *>(src);
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
-}
+/* ---------------------------------------------------------------- pack, test */
+const char * pack_help =
+    "A pack is one file with scripts (and other files) compressed by LZ4.\n"
+    "\n"
+    "  ekit pack app.lz4 app/            every file under app/ (names relative to app/)\n"
+    "  ekit pack app.lz4 a.rb lib/b.rb   the files, with the names as given\n"
+    "  ekit run app.lz4 [ARGS...]        run the .rb files of the pack in the order of the names\n"
+    "  ekit run lib.rb,app.lz4           a pack can be one of several scripts\n"
+    "  smon -m app.lz4                   the same with the smon command line\n"
+    "  ekit pack -l app.lz4              list the files (\"not run\": not a .rb file)\n"
+    "  ekit pack -x DIR app.lz4          write the files to DIR\n"
+    "\n"
+    "Name the files for the order, e.g. 00_lib.rb, 10_main.rb (lib/x.rb comes before main.rb).\n"
+    "Only the .rb files run; other files are kept in the pack (pack -x writes them).\n"
+    "An error shows the script as app.lz4:main.rb:LINE.\n";
 
-/* the files of the self test: { name relative to test/, data }
-   (lz4pack -a: the raw size, then one LZ4 block of { name '\0', size, data }...) */
-std::vector<std::pair<std::string, std::string>> test_files(void)
+int sub_pack(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
 {
-    std::vector<std::pair<std::string, std::string>> files;
-    if(test_comp_size < 4) { throw std::runtime_error("test: no self test in this binary"); }
-    std::string text(le32(test_comp), '\0');
-    int size = LZ4_decompress_safe(&test_comp[4], &text[0], static_cast<int>(test_comp_size - 4), static_cast<int>(text.size()));
-    if(size != static_cast<int>(text.size())) { throw std::runtime_error("test: the self test in this binary is broken"); }
-    size_t pos = 0;
-    while(pos < text.size())
+    CmdOptions opts("options");
+    opts.add("list,l",    CmdOptions::NoArg,  "list the files of PACK")
+        .add("extract,x", CmdOptions::String, "write the files of PACK to DIR");
+    if(!parse_options(opts, cmd, sub, argc, argv))
     {
-        auto end = text.find('\0', pos);
-        if((std::string::npos == end) || (text.size() < (end + 5))) { throw std::runtime_error("test: the self test in this binary is broken"); }
-        std::string name = text.substr(pos, end - pos);
-        uint32_t len = le32(&text[end + 1]);
-        pos = end + 5;
-        if((text.size() - pos) < len) { throw std::runtime_error("test: the self test in this binary is broken"); }
-        files.emplace_back(name, text.substr(pos, len));
-        pos += len;
+        std::cout << pack_help << std::endl;
+        return 0;
     }
-    return files;
-}
-
-void write_test_files(const std::filesystem::path & dir, const std::vector<std::pair<std::string, std::string>> & files, bool print)
-{
-    for(auto & file : files)
+    auto & pos = opts.positional();
+    try
     {
-        auto path = dir / std::filesystem::path(file.first);
-        std::filesystem::create_directories(path.parent_path());
-        std::ofstream fout(path, std::ios::binary | std::ios::trunc);
-        if(!fout.is_open()) { throw std::runtime_error("test: write error: " + path.string()); }
-        fout.write(file.second.data(), static_cast<std::streamsize>(file.second.size()));
-        if(!fout) { throw std::runtime_error("test: write error: " + path.string()); }
-        if(print) { std::cout << path.string() << std::endl; }
+        if(opts.count("list") || opts.count("extract"))
+        {
+            if(1 != pos.size()) { return usage_error(cmd, sub, "give one PACK"); }
+            auto files = pack::load(pos[0]);
+            if(opts.count("extract")) { pack::extract(opts["extract"].as<std::string>(), files, true); }
+            else
+            {
+                for(auto & file : files)
+                {
+                    std::cout << file.first << "  " << file.second.size() << (pack::is_script(file.first) ? "" : "  (not run)") << std::endl;
+                }
+            }
+            return 0;
+        }
+        if(pos.size() < 2) { return usage_error(cmd, sub, "give PACK.lz4 and the files (or directories)"); }
+        if(!pack::has_pack_ext(pos[0])) { return usage_error(cmd, sub, "the name of PACK ends with .lz4: " + pos[0]); }
+        auto files = pack::collect(std::vector<std::string>(pos.begin() + 1, pos.end()));
+        auto data  = pack::encode(files);
+        std::ofstream fout(pos[0], std::ios::binary | std::ios::trunc);
+        if(!fout.is_open()) { throw std::runtime_error("pack: write error: " + pos[0]); }
+        fout.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if(!fout) { throw std::runtime_error("pack: write error: " + pos[0]); }
+        size_t scripts = 0;
+        for(auto & file : files) { if(pack::is_script(file.first)) { scripts ++; } }
+        std::cout << pos[0] << ": " << files.size() << " files (" << scripts << " scripts), " << data.size() << " bytes" << std::endl;
+        return 0;
+    }
+    catch(const std::exception & exp)
+    {
+        std::cerr << exp.what() << std::endl;
+        return 1;
     }
 }
 
@@ -499,7 +517,7 @@ int sub_test(const std::string & cmd, const SubCommand & sub, int argc, char * a
     if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
     try
     {
-        auto files = test_files();
+        auto files = pack::decode(test_comp, test_comp_size, "self test");
         if(opts.count("list"))
         {
             for(auto & file : files) { std::cout << file.first << "  " << file.second.size() << std::endl; }
@@ -507,7 +525,7 @@ int sub_test(const std::string & cmd, const SubCommand & sub, int argc, char * a
         }
         if(opts.count("extract"))
         {
-            write_test_files(opts["extract"].as<std::string>(), files, true);
+            pack::extract(opts["extract"].as<std::string>(), files, true);
             return 0;
         }
         bool keep = (0 != opts.count("dir"));
@@ -520,7 +538,7 @@ int sub_test(const std::string & cmd, const SubCommand & sub, int argc, char * a
             if(std::filesystem::exists(dir)) { throw std::runtime_error("test: already exists: " + dir.string()); }
         }
         dir = std::filesystem::absolute(dir);
-        write_test_files(dir, files, false);
+        pack::extract(dir.string(), files, false);
         CmdOptions app = smon_options(cmd);
         app.set("mruby-script", (dir / "run.rb").string());
         for(auto & arg : opts.positional()) { app.push_arg(arg); }
@@ -580,7 +598,9 @@ const SubCommand sub_commands[] =
     { "qr",      "",        "TEXT",
       "QR code of TEXT as SVG", sub_qr },
     { "run",     "",        "[-g ms] [-t ms] [--timer2 ms] [--timer3 ms] SCRIPT[,SCRIPT...] [ARGS...]",
-      "run mruby scripts; ARGS (options too) are given to the script as Core.args", sub_run },
+      "run mruby scripts (PACK.lz4 of ekit pack: its .rb files); ARGS (options too) are given to the script as Core.args", sub_run },
+    { "pack",    "",        "PACK.lz4 FILE|DIR... | -l PACK | -x DIR PACK",
+      "pack scripts into one LZ4 file for run (its .rb files run in the order of the names)", sub_pack },
     { "test",    "",        "[-l | -x DIR | -d DIR] [PORT_A [PORT_B]]",
       "self test in this binary (PORT_A: TX-RX loop back, PORT_A PORT_B: connected); -x DIR writes the scripts", sub_test },
     { "version", "",        "",

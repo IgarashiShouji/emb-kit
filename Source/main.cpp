@@ -9,6 +9,7 @@
  */
 
 #include "embkit.hpp"
+#include "pack.hpp"
 
 /* -- prototypes for mruby interfaces -- */
 static mrb_value mrb_core_tick(mrb_state* mrb, mrb_value self);
@@ -23,7 +24,7 @@ static mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.21";
+static const char *  SoftwareRevision = "0.15.22";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -274,25 +275,48 @@ int Application::main(void)
         {
             std::string mruby_fnames = opts["mruby-script"].as<std::string>();
             std::regex reg(",");
+            /* the scripts in the order given; a PACK.lz4 (ekit pack) gives its .rb files in the order of the names */
+            pack::Files scripts;
             for( auto && fname : str_split( mruby_fnames, reg ) )
             {
-                std::ifstream fin(fname);
-                if(fin.is_open())
+                if(pack::has_pack_ext(fname))
                 {
-                    std::string script((std::istreambuf_iterator<char>(fin)), std::istreambuf_iterator<char>());
-                    mrbc_context * ctx = mrbc_context_new(mrb);
-                    mrbc_filename(mrb, ctx, fname.c_str());
-                    mrb_load_nstring_cxt(mrb, script.data(), script.size(), ctx);
-                    bool next = script_result(mrb, ctx, status);
-                    mrbc_context_free(mrb, ctx);
-                    if(!next) { break; }
+                    try
+                    {
+                        size_t count = 0;
+                        for(auto & file : pack::load(fname))
+                        {
+                            if(pack::is_script(file.first)) { scripts.emplace_back(fname + ":" + file.first, file.second); count ++; }
+                        }
+                        if(0 == count) { throw std::runtime_error(fname + ": no .rb file in the pack"); }
+                    }
+                    catch(const std::exception & exp)
+                    {
+                        fprintf(stderr, "%s\n", exp.what());
+                        status = 1;
+                        scripts.clear();
+                        break;
+                    }
+                    continue;
                 }
-                else
+                std::ifstream fin(fname);
+                if(!fin.is_open())
                 {
                     fprintf(stderr, "file open error: %s\n", fname.c_str());
                     status = 1;
+                    scripts.clear();
                     break;
                 }
+                scripts.emplace_back(fname, std::string((std::istreambuf_iterator<char>(fin)), std::istreambuf_iterator<char>()));
+            }
+            for(auto & script : scripts)
+            {
+                mrbc_context * ctx = mrbc_context_new(mrb);
+                mrbc_filename(mrb, ctx, script.first.c_str());
+                mrb_load_nstring_cxt(mrb, script.second.data(), script.second.size(), ctx);
+                bool next = script_result(mrb, ctx, status);
+                mrbc_context_free(mrb, ctx);
+                if(!next) { break; }
             }
         }
         else

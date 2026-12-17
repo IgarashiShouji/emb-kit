@@ -48,3 +48,23 @@ test('run: options of run before the script', [%Q(["c"]\n), 1]) { t_ekit("run -g
 test('run: error with file:line', ->(r) { r[1] == 1 && r[0] =~ /raise\.rb:2.*bad value \(ArgumentError\)/ }) { t_ekit("run #{t_work('raise.rb')}") }
 test('run: several files', ->(r) { r[1] == 1 && r[0] =~ /\Astart\n.*main\.rb:2.*lib\.rb:2/m }) { t_ekit("run #{t_work('lib.rb')},#{t_work('main.rb')}") }
 test('run without script: status 1', ->(r) { r[1] == 1 && r[0].include?('no script') }) { t_ekit('run') }
+
+# pack: scripts in one LZ4 file, run in the order of the names
+['pk', 'pk/lib'].each { |d| Dir.mkdir(t_work(d)) unless File.exist?(t_work(d)) }
+t_write('pk/main.rb',   "puts \"main \#{helper} \#{Core.args.inspect}\"\nexit(2)\n")
+t_write('pk/lib/a.rb',  "def helper; 'lib'; end\n")
+t_write('pk/00_top.rb', "puts 'top'\n")
+t_write('pk/note.txt',  "not a script\n")
+t_write('pk/zz.rb',     "puts 'not reached'\n")
+test('pack DIR', ->(r) { r[1] == 0 && r[0].include?('5 files (4 scripts)') }) { t_ekit("pack #{t_work('pk.lz4')} #{t_work('pk')}") }
+test('pack -l: sorted names, sizes', /\A00_top\.rb  \d+\nlib\/a\.rb  \d+\nmain\.rb  \d+\nnote\.txt  \d+  \(not run\)\nzz\.rb  \d+\n\z/) { t_ekit("pack -l #{t_work('pk.lz4')}")[0] }
+test('run PACK: .rb files in the order of the names, ARGS', ["top\nmain lib [\"a\", \"-b\"]\n", 2]) { t_ekit("run #{t_work('pk.lz4')} a -b") }
+test('run FILE,PACK', ["hello\ntop\nmain lib []\n", 2]) { t_ekit("run #{t_work('ok.rb')},#{t_work('pk.lz4')}") }
+test('smon -m PACK', ["top\nmain lib []\n", 2]) { t_smon("-m #{t_work('pk.lz4')}") }
+t_write('pk2.rb', "def f\n  raise ArgumentError, 'bad value'\nend\nf\n")
+t_ekit("pack #{t_work('pk2.lz4')} #{t_work('pk2.rb')}")
+test('run PACK: error with PACK:file:line', ->(r) { r[1] == 1 && r[0] =~ /pk2\.lz4:.*pk2\.rb:2.*bad value/ }) { t_ekit("run #{t_work('pk2.lz4')}") }
+test('pack -x DIR', ->(r) { r[1] == 0 && File.exist?(t_work('pkx/lib/a.rb')) && File.exist?(t_work('pkx/note.txt')) }) { t_ekit("pack -x #{t_work('pkx')} #{t_work('pk.lz4')}") }
+test('pack: PACK must end with .lz4', ->(r) { r[1] == 1 && r[0].include?('ends with .lz4') }) { t_ekit("pack #{t_work('pk.bin')} #{t_work('pk')}") }
+test('run: not a pack', ->(r) { r[1] == 1 && r[0].include?('not a script pack') }) { t_ekit("run #{t_write('fake.lz4', 'puts 1')}") }
+test('pack -h: how to pack', ->(r) { r[1] == 0 && r[0].include?('ekit run app.lz4') }) { t_ekit('pack -h') }
