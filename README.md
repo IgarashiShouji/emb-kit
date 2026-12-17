@@ -82,14 +82,20 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 
 | Directory | Source | Version |
 | --- | --- | --- |
-| `mruby/` | https://github.com/mruby/mruby | 3.3.0 |
-| `OpenXLSX/` | https://github.com/troldal/OpenXLSX | commit `f85f7f1` |
-| `QR-Code-generator/` | https://github.com/nayuki/QR-Code-generator | v1.8.0 |
-| `lz4/` | https://github.com/lz4/lz4 | v1.10.0 |
-| `MyUtilities/` | https://github.com/IgarashiShouji/MyUtilities | master |
+| `mruby/` | <https://github.com/mruby/mruby> | 3.3.0 |
+| `OpenXLSX/` | <https://github.com/troldal/OpenXLSX> | v0.5.1 |
+| `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
+| `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
+| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | master |
+
+The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ...).
+After changing one, `make` checks out that version in the existing clone and rebuilds what uses it
+(`<directory>/.embkit-version` records the version that is checked out).
 
 mruby is built for each target in `mruby/build/` with the settings in `mruby-config/`.
-OpenXLSX is built in `build/<target>/OpenXLSX/`.
+OpenXLSX is built in `build/<target>/OpenXLSX/` as one static library together with its
+dependencies pugixml and miniz, which cmake downloads in the versions that OpenXLSX pins
+(and nowide for Windows).
 
 ## Install
 
@@ -286,7 +292,7 @@ given to `exit` otherwise.
 ~~~text
 $ smon -m lib.rb,main.rb
 trace (most recent call last):
-	[1] main.rb:2
+    [1] main.rb:2
 lib.rb:2:in helper: undefined method 'no_such_method' (NoMethodError)
 $ smon -m bad.rb
 bad.rb:3:0: syntax error, unexpected end of file

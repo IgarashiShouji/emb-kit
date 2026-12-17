@@ -25,17 +25,22 @@ HOST_CC        ?= gcc
 export PATH := $(MXE_DIR)/usr/bin:$(PATH)
 
 # ------------------------------------------------------------------------------------------ third party sources
+# versions (tag or commit): change one and `make` updates the clone and rebuilds what uses it
 MRUBY_VERSION    := 3.3.0
-OPENXLSX_COMMIT  := f85f7f1bd632094b5d78d4d1f575955fc3801886
+OPENXLSX_VERSION := v0.5.1
 QRCODE_VERSION   := v1.8.0
-LZ4_VERSION      := v1.10.0
+LZ4_VERSION      := v1.11.1
 
-MRUBY_SRC    := mruby/Rakefile
-OPENXLSX_SRC := OpenXLSX/CMakeLists.txt
+# <clone>/.embkit-version holds the version that is checked out
+MRUBY_STAMP    := mruby/.embkit-version
+OPENXLSX_STAMP := OpenXLSX/.embkit-version
+QRCODE_STAMP   := QR-Code-generator/.embkit-version
+LZ4_STAMP      := lz4/.embkit-version
+
 QRCODE_SRC   := QR-Code-generator/cpp/qrcodegen.cpp
 LZ4_SRC      := lz4/lib/lz4.c
 MYUTIL_SRC   := MyUtilities/Include/Entity.hpp
-DEPS_SRC     := $(MRUBY_SRC) $(OPENXLSX_SRC) $(QRCODE_SRC) $(LZ4_SRC) $(MYUTIL_SRC)
+DEPS_SRC     := $(MRUBY_STAMP) $(OPENXLSX_STAMP) $(QRCODE_STAMP) $(LZ4_STAMP) $(MYUTIL_SRC)
 
 # ------------------------------------------------------------------------------------------ targets
 TARGETS := linux windows raspi
@@ -114,15 +119,26 @@ doc:
 deps: $(DEPS_SRC)
 
 # ------------------------------------------------------------------------------------------ third party download
-$(MRUBY_SRC):
-	git clone --branch $(MRUBY_VERSION) https://github.com/mruby/mruby.git mruby
-$(OPENXLSX_SRC):
-	git clone https://github.com/troldal/OpenXLSX.git OpenXLSX
-	git -C OpenXLSX checkout -q $(OPENXLSX_COMMIT)
-$(QRCODE_SRC):
-	git clone --branch $(QRCODE_VERSION) https://github.com/nayuki/QR-Code-generator.git QR-Code-generator
-$(LZ4_SRC):
-	git clone --branch $(LZ4_VERSION) https://github.com/lz4/lz4.git lz4
+# $(call fetch,dir,url,version): clone if missing, fetch if the version is not there, check it out
+define fetch
+	test -d $(1)/.git || git clone -q $(2) $(1)
+	git -C $(1) rev-parse -q --verify '$(3)^{commit}' >/dev/null || git -C $(1) fetch -q --tags origin
+	git -C $(1) checkout -q $(3)
+	echo '$(3)' > $@
+endef
+# a stamp is remade only when it does not hold the wanted version
+stamp_force = $(if $(filter $(2),$(shell cat $(1) 2>/dev/null)),,FORCE)
+.PHONY: FORCE
+$(MRUBY_STAMP): $(call stamp_force,$(MRUBY_STAMP),$(MRUBY_VERSION))
+	$(call fetch,mruby,https://github.com/mruby/mruby.git,$(MRUBY_VERSION))
+$(OPENXLSX_STAMP): $(call stamp_force,$(OPENXLSX_STAMP),$(OPENXLSX_VERSION))
+	$(call fetch,OpenXLSX,https://github.com/troldal/OpenXLSX.git,$(OPENXLSX_VERSION))
+$(QRCODE_STAMP): $(call stamp_force,$(QRCODE_STAMP),$(QRCODE_VERSION))
+	$(call fetch,QR-Code-generator,https://github.com/nayuki/QR-Code-generator.git,$(QRCODE_VERSION))
+$(LZ4_STAMP): $(call stamp_force,$(LZ4_STAMP),$(LZ4_VERSION))
+	$(call fetch,lz4,https://github.com/lz4/lz4.git,$(LZ4_VERSION))
+$(QRCODE_SRC): | $(QRCODE_STAMP)
+$(LZ4_SRC): | $(LZ4_STAMP)
 $(MYUTIL_SRC):
 	git clone https://github.com/IgarashiShouji/MyUtilities.git MyUtilities
 MyUtilities/Source/Entity.cpp MyUtilities/Source/MyUtilities.c MyUtilities/Source/MyConsole.c: | $(MYUTIL_SRC)
@@ -130,7 +146,7 @@ MyUtilities/Source/Entity.cpp MyUtilities/Source/MyUtilities.c MyUtilities/Sourc
 # ------------------------------------------------------------------------------------------ mruby
 # one mruby tree is shared by all targets: minirake runs are serialized with flock
 define MRUBY_RULES
-mruby/build/$(1)/lib/libmruby.a: $(MRUBY_SRC) mruby-config/host.rb $(MRUBY_CONFIG_$(1))
+mruby/build/$(1)/lib/libmruby.a: $(MRUBY_STAMP) mruby-config/host.rb $(MRUBY_CONFIG_$(1))
 	flock mruby/.make.lock sh -c 'cd mruby && MRUBY_CONFIG=$(CURDIR)/$(MRUBY_CONFIG_$(1)) ruby minirake -m'
 	touch $$@
 endef
@@ -147,7 +163,7 @@ $(GEN)/%.c: Source/%.rb $(MRBC) | $(GEN)
 	$(MRBC) -B$* -o $@ $<
 
 # help text for --help-misc: help.txt + test1.rb in one LZ4 block
-$(TOOLS)/lz4pack: tools/lz4pack.c $(LZ4_SRC) | $(TOOLS)
+$(TOOLS)/lz4pack: tools/lz4pack.c $(LZ4_SRC) $(LZ4_STAMP) | $(TOOLS)
 	$(HOST_CC) -O2 -I lz4/lib -o $@ tools/lz4pack.c $(LZ4_SRC)
 $(GEN)/help.txt.compress: Source/help.txt test-script/test1.rb $(TOOLS)/lz4pack | $(GEN)
 	$(TOOLS)/lz4pack $@ Source/help.txt test-script/test1.rb
@@ -160,12 +176,14 @@ $(1)_DIR      := build/$(1)
 $(1)_OBJDIR   := build/$(1)/obj
 $(1)_BIN      := build/$(1)/$$($(1)_EXE)
 $(1)_OXL_DIR  := build/$(1)/OpenXLSX
-$(1)_OXL_LIB  := build/$(1)/OpenXLSX/output/libOpenXLSX.a
+$(1)_OXL_LIB  := build/$(1)/OpenXLSX/output/libOpenXLSX-bundled.a
 $(1)_MRB_LIB  := mruby/build/$$($(1)_MRUBY)/lib/libmruby.a
 $(1)_INC      := -I Include -I MyUtilities -I MyUtilities/Include \
                  -I mruby/include -I mruby/build/$$($(1)_MRUBY)/include \
                  -I OpenXLSX/OpenXLSX -I OpenXLSX/OpenXLSX/headers -I $$($(1)_OXL_DIR)/OpenXLSX \
-                 -I OpenXLSX/Examples/external/nowide/include -I QR-Code-generator/cpp -I lz4/lib
+                 -I $$($(1)_OXL_DIR)/_deps/pugixml_fetch-src/src \
+                 -I $$($(1)_OXL_DIR)/_deps/miniz_fetch-src -I $$($(1)_OXL_DIR)/_deps/miniz_fetch-build \
+                 -I QR-Code-generator/cpp -I lz4/lib
 $(1)_CFLAGS   := -g -pipe $$($(1)_OPT) --input-charset=UTF-8 --exec-charset=UTF-8
 $(1)_CXXFLAGS := -std=c++17 $$($(1)_CFLAGS) $$($(1)_INC)
 $(1)_OBJS     := $$(addprefix $$($(1)_OBJDIR)/,$(COMMON_OBJS) $$($(1)_PLATFORM))
@@ -179,18 +197,22 @@ $$($(1)_OBJDIR):
 	mkdir -p $$@
 
 $$($(1)_BIN): $$($(1)_OBJS) $$($(1)_MRB_LIB) $$($(1)_OXL_LIB)
-	$$($(1)_CXX) -static -o $$@ $$($(1)_OBJS) -L mruby/build/$$($(1)_MRUBY)/lib -L $$($(1)_OXL_DIR)/output -lmruby -lOpenXLSX $$($(1)_LIBS)
+	$$($(1)_CXX) -static -o $$@ $$($(1)_OBJS) -L mruby/build/$$($(1)_MRUBY)/lib -L $$($(1)_OXL_DIR)/output -lmruby -lOpenXLSX-bundled $$($(1)_LIBS)
 	$$(if $$($(1)_STRIP),$$($(1)_PREFIX)strip $$@)
 
-# OpenXLSX: built with cmake in build/<target>/OpenXLSX
-$$($(1)_OXL_LIB): $(OPENXLSX_SRC)
-	cmake -S OpenXLSX -B $$($(1)_OXL_DIR) $$($(1)_TOOLCHAIN) -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-include cstdint"
-	+cmake --build $$($(1)_OXL_DIR) --target OpenXLSX
+# OpenXLSX: built with cmake in build/<target>/OpenXLSX, as one static library with its
+# dependencies (pugixml, miniz: cmake downloads the versions that OpenXLSX pins)
+$$($(1)_OXL_LIB): $(OPENXLSX_STAMP)
+	cmake -S OpenXLSX -B $$($(1)_OXL_DIR) $$($(1)_TOOLCHAIN) -DCMAKE_BUILD_TYPE=Release \
+	      -DOPENXLSX_MONOLITHIC_LIBRARY=ON -DPREFER_STATIC=ON -DOPENXLSX_ENABLE_LTO=OFF \
+	      -DOPENXLSX_CREATE_DOCS=OFF -DOPENXLSX_BUILD_SAMPLES=OFF
+	+cmake --build $$($(1)_OXL_DIR) --target bundling_target
 	touch $$@
 
-# objects (main.o also needs the headers generated by the mruby and OpenXLSX builds)
-$$($(1)_OBJDIR)/main.o: Source/main.cpp $(HEADERS) $$($(1)_MRB_LIB) $$($(1)_OXL_LIB) | $$($(1)_OBJDIR) $(DEPS_SRC)
-	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
+# objects (main.o also needs the headers generated by the mruby and OpenXLSX builds,
+# and prints the library versions for -v)
+$$($(1)_OBJDIR)/main.o: Source/main.cpp $(HEADERS) $$($(1)_MRB_LIB) $$($(1)_OXL_LIB) $(QRCODE_STAMP) $(LZ4_STAMP) | $$($(1)_OBJDIR) $(DEPS_SRC)
+	$$($(1)_CXX) $$($(1)_CXXFLAGS) -DEMBKIT_OPENXLSX_VERSION='"$(OPENXLSX_VERSION)"' -DEMBKIT_QRCODE_VERSION='"$(QRCODE_VERSION)"' -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.cpp $(HEADERS) | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: $(GEN)/%.c | $$($(1)_OBJDIR) $(DEPS_SRC)
@@ -199,9 +221,9 @@ $$($(1)_OBJDIR)/%.o: Source/%.c | $$($(1)_OBJDIR)
 	$$($(1)_CC) $$($(1)_CFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/help.o: Source/help.s Source/help.txt $(GEN)/help.txt.compress | $$($(1)_OBJDIR)
 	$$($(1)_CC) -c $$($(1)_ASFLAGS) -Wa,-I,Source -Wa,-I,$(GEN) -o $$@ $$<
-$$($(1)_OBJDIR)/qrcodegen.o: $(QRCODE_SRC) | $$($(1)_OBJDIR)
+$$($(1)_OBJDIR)/qrcodegen.o: $(QRCODE_SRC) $(QRCODE_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
-$$($(1)_OBJDIR)/lz4.o: $(LZ4_SRC) | $$($(1)_OBJDIR)
+$$($(1)_OBJDIR)/lz4.o: $(LZ4_SRC) $(LZ4_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CC) $$($(1)_CFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/Entity.o: MyUtilities/Source/Entity.cpp | $$($(1)_OBJDIR)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<

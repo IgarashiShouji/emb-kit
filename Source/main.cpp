@@ -714,7 +714,7 @@ inline OpenXLSXCtrl::OpenXLSXCtrl(void)
 
 inline void OpenXLSXCtrl::create(const std::string & fname)
 {
-    doc.create(fname);
+    doc.create(fname, OpenXLSX::XLForceOverwrite);  /* same as the old create(fname) */
 }
 
 inline void OpenXLSXCtrl::open(const std::string & fname)
@@ -857,7 +857,7 @@ static void mrb_xlsx_context_free(mrb_state * mrb, void * ptr);
 
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.08";
+static const char *  SoftwareRevision = "0.15.09";
 static const struct mrb_data_type mrb_core_context_type =
 {
     "mrb_core_context",         mrb_core_context_free
@@ -5063,9 +5063,10 @@ int main(int argc, char * argv[])
         if(argmap.count("version"))
         {
             std::cout << "smon Revision " << SoftwareRevision << std::endl;
-            std::cout << "    mruby Revision 3.3.0" << std::endl;
-            std::cout << "    OpenXLSX Revision 0.4.1" << std::endl;
-            std::cout << "    QR-Code-generator Revision 1.8.0" << std::endl;
+            std::cout << "    mruby Revision " MRUBY_VERSION << std::endl;
+            std::cout << "    OpenXLSX Revision " EMBKIT_OPENXLSX_VERSION << std::endl;
+            std::cout << "    QR-Code-generator Revision " EMBKIT_QRCODE_VERSION << std::endl;
+            std::cout << "    lz4 Revision " LZ4_VERSION_STRING << std::endl;
             return 0;
         }
         if(argmap.count("help"))
