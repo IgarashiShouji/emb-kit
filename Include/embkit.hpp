@@ -804,6 +804,7 @@ void embkit_init_regexp(mrb_state * mrb);  /* regexp.cpp: CppRegexp */
 void embkit_init_thread(mrb_state * mrb);  /* thread.cpp: WorkerThread */
 void embkit_init_smon(mrb_state * mrb);    /* serial.cpp: Smon */
 void embkit_init_xlsx(mrb_state * mrb);    /* xlsx.cpp: OpenXLSX */
+void embkit_init_device(mrb_state * mrb);  /* device.cpp: Gpio, I2c, Spi */
 
 /**
  * Every method is registered through this wrapper: a C++ exception (a serial port that does not

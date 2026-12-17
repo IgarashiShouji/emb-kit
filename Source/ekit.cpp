@@ -19,6 +19,7 @@
 #include "ComList.hpp"
 #include "PipeList.hpp"
 #include "bin2format.hpp"
+#include "device.hpp"
 
 namespace
 {
@@ -256,6 +257,183 @@ int sub_hex2bin(const std::string & cmd, const SubCommand & sub, int argc, char 
     return 0;
 }
 
+/* ---------------------------------------------------------------- gpio, i2c, spi (device.hpp) */
+int device_error(const std::exception & exp)
+{
+    std::cerr << exp.what() << std::endl;
+    return 1;
+}
+
+std::string time_text(uint64_t ns)
+{
+    char text[32];
+    std::snprintf(text, sizeof(text), "%llu.%09llu", static_cast<unsigned long long>(ns / 1000000000ULL), static_cast<unsigned long long>(ns % 1000000000ULL));
+    return text;
+}
+
+int sub_gpio(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("chip,c",    CmdOptions::String, "GPIO chip: N, gpiochipN or /dev/gpiochipN (default: the chip of the 40 pin header)")
+        .add("bias,b",    CmdOptions::String, "get, wait: bias of the input: up, down or off")
+        .add("timeout,t", CmdOptions::UInt,   "wait: time out [ms] (default: no time out)")
+        .add("count,n",   CmdOptions::UInt,   "wait: number of edges (default 1)")
+        .add("hold",      CmdOptions::UInt,   "set: keep the pins for this time [ms] before the end");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    auto & pos = opts.positional();
+    if(pos.empty()) { return usage_error(cmd, sub, "no action (chips, get, set or wait)"); }
+    std::string chip = (opts.count("chip") ? opts["chip"].as<std::string>() : "");
+    std::string bias = (opts.count("bias") ? opts["bias"].as<std::string>() : "");
+    std::vector<std::string> args(pos.begin() + 1, pos.end());
+    try
+    {
+        if("chips" == pos[0])
+        {
+            auto header = device::GpioChip::header_chip();
+            for(auto & info : device::GpioChip::chips())
+            {
+                std::cout << info.path << " [" << info.label << "] " << info.lines << " lines"
+                          << ((info.path == header) ? " (header)" : "") << std::endl;
+            }
+            return 0;
+        }
+        if("get" == pos[0])
+        {
+            if(args.empty()) { return usage_error(cmd, sub, "get: no pin"); }
+            device::GpioChip gpio(chip);
+            for(auto & arg : args)
+            {
+                auto pin = static_cast<unsigned>(device::to_number(arg));
+                if(!bias.empty()) { gpio.input(pin, bias); }
+                std::cout << pin << ": " << gpio.get(pin) << std::endl;
+            }
+            return 0;
+        }
+        if("set" == pos[0])
+        {
+            if(args.empty()) { return usage_error(cmd, sub, "set: no PIN=VALUE"); }
+            device::GpioChip gpio(chip);
+            for(auto & arg : args)
+            {
+                auto eq = arg.find('=');
+                if(std::string::npos == eq) { return usage_error(cmd, sub, "set: PIN=VALUE: " + arg); }
+                gpio.set(static_cast<unsigned>(device::to_number(arg.substr(0, eq))), (0 != device::to_number(arg.substr(eq + 1))));
+            }
+            if(opts.count("hold")) { std::this_thread::sleep_for(std::chrono::milliseconds(opts["hold"].as<unsigned int>())); }
+            return 0;
+        }
+        if("wait" == pos[0])
+        {
+            if((args.size() < 1) || (2 < args.size())) { return usage_error(cmd, sub, "wait: PIN [rising|falling|both]"); }
+            auto pin    = static_cast<unsigned>(device::to_number(args[0]));
+            auto edge   = ((2 == args.size()) ? args[1] : std::string("both"));
+            int timeout = (opts.count("timeout") ? static_cast<int>(opts["timeout"].as<unsigned int>()) : -1);
+            unsigned count = (opts.count("count") ? opts["count"].as<unsigned int>() : 1);
+            device::GpioChip gpio(chip);
+            uint64_t last = 0;
+            for(unsigned idx = 0; idx < count; idx ++)
+            {
+                device::GpioEvent ev;
+                if(!gpio.wait(pin, edge, timeout, ev, bias))
+                {
+                    std::cout << pin << ": time out" << std::endl;
+                    return 1;
+                }
+                std::cout << pin << ": " << (ev.rising ? "rising " : "falling") << " " << time_text(ev.time_ns);
+                if(0 < idx) { std::cout << " (+" << time_text(ev.time_ns - last) << ")"; }
+                std::cout << std::endl;
+                last = ev.time_ns;
+            }
+            return 0;
+        }
+    }
+    catch(const std::exception & exp) { return device_error(exp); }
+    return usage_error(cmd, sub, "unknown action: " + pos[0]);
+}
+
+int sub_i2c(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    auto & pos = opts.positional();
+    if(pos.size() < 2) { return usage_error(cmd, sub, "give BUS scan, or BUS,ADDRESS and the data"); }
+    try
+    {
+        std::string path; int address;
+        device::I2cBus::parse(pos[0], path, address);
+        bool scan = ((2 == pos.size()) && ("scan" == pos[1]));
+        if(!scan && (address < 0)) { return usage_error(cmd, sub, "no address: BUS,ADDRESS"); }
+        device::I2cBus bus(path);
+        if(scan)
+        {
+            for(auto addr : bus.scan())
+            {
+                char text[8];
+                std::snprintf(text, sizeof(text), "0x%02X", addr);
+                std::cout << text << std::endl;
+            }
+            return 0;
+        }
+        std::vector<device::I2cMessage> msgs;
+        for(size_t idx = 1; idx < pos.size(); idx ++)
+        {
+            auto & arg = pos[idx];
+            if(0 == arg.rfind("r:", 0))      { msgs.push_back({ true,  {}, static_cast<size_t>(device::to_number(arg.substr(2))) }); }
+            else if(0 == arg.rfind("w:", 0)) { msgs.push_back({ false, device::from_hex(arg.substr(2)), 0 }); }
+            else                             { msgs.push_back({ false, device::from_hex(arg), 0 }); }
+        }
+        bus.transfer(address, msgs);
+        for(auto & msg : msgs)
+        {
+            if(msg.read) { std::cout << device::to_hex(msg.data) << std::endl; }
+        }
+    }
+    catch(const std::exception & exp) { return device_error(exp); }
+    return 0;
+}
+
+int sub_spi(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("speed,s", CmdOptions::String, "clock [Hz]: 1000000, 500k, 10M (default 1M)")
+        .add("mode,m",  CmdOptions::UInt, "SPI mode 0 to 3 (default 0)");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    auto & pos = opts.positional();
+    if(pos.size() < 2) { return usage_error(cmd, sub, "give DEVICE and the data"); }
+    try
+    {
+        std::string path; uint32_t speed = 1000000; int mode = 0;
+        device::SpiDev::parse(pos[0], path, speed, mode);
+        if(opts.count("speed") && !device::SpiDev::parse_speed(opts["speed"].as<std::string>(), speed))
+        {
+            return usage_error(cmd, sub, "speed is like 1000000, 500k or 10M: " + opts["speed"].as<std::string>());
+        }
+        if(opts.count("mode"))  { mode  = static_cast<int>(opts["mode"].as<unsigned int>()); }
+        device::SpiDev spi(path, speed, mode);
+        for(size_t idx = 1; idx < pos.size(); idx ++)
+        {
+            auto & arg = pos[idx];
+            if(0 == arg.rfind("r:", 0))
+            {
+                std::cout << device::to_hex(spi.write_read({}, static_cast<size_t>(device::to_number(arg.substr(2))))) << std::endl;
+            }
+            else if((idx + 1 < pos.size()) && (0 == pos[idx + 1].rfind("r:", 0)))
+            {
+                /* HEX r:N: send HEX, then read N bytes in the same chip select */
+                auto size = static_cast<size_t>(device::to_number(pos[idx + 1].substr(2)));
+                std::cout << device::to_hex(spi.write_read(device::from_hex(arg), size)) << std::endl;
+                idx ++;
+            }
+            else
+            {
+                std::cout << device::to_hex(spi.transfer(device::from_hex(arg))) << std::endl;
+            }
+        }
+    }
+    catch(const std::exception & exp) { return device_error(exp); }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- version, help */
 int sub_version(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
 {
@@ -285,6 +463,12 @@ const SubCommand sub_commands[] =
       "comma separated values of each line as hex data in FORMAT, e.g. echo 1,7.0 | csv bF", sub_csv },
     { "hex2bin", "",        "[-f FILE] OUTFILE",
       "write the hex data of the lines to a binary file", sub_hex2bin },
+    { "gpio",    "",        "[-c CHIP] [-b up|down|off] [-t ms] [-n N] [--hold ms] chips | get PIN... | set PIN=VALUE... | wait PIN [rising|falling|both]",
+      "GPIO (Linux): list the chips, read pins, drive pins, wait for edges", sub_gpio },
+    { "i2c",     "",        "BUS scan | BUS,ADDRESS [w:]HEX|r:N...",
+      "I2C (Linux): list the addresses that answer, or write / read in one transaction, e.g. i2c 1,0x50 0000 r:16", sub_i2c },
+    { "spi",     "",        "[-s HZ] [-m MODE] DEVICE[,HZ][,modeN] HEX [r:N]|r:N...",
+      "SPI (Linux): send each HEX and show the data received (HEX r:N: send, then read N bytes)", sub_spi },
     { "qr",      "",        "TEXT",
       "QR code of TEXT as SVG", sub_qr },
     { "run",     "",        "[-g ms] [-t ms] [--timer2 ms] [--timer3 ms] SCRIPT[,SCRIPT...] [ARGS...]",

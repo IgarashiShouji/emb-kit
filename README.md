@@ -25,6 +25,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   - [One shot send (`send`)](#one-shot-send-send)
   - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
   - [Data conversion (`conv`, `csv`, `bin`, `hex2bin`)](#data-conversion-conv-csv-bin-hex2bin)
+  - [GPIO, I2C, SPI (`gpio`, `i2c`, `spi`)](#gpio-i2c-spi-gpio-i2c-spi)
   - [Binary editor (`edit`)](#binary-editor-edit)
   - [smon command line](#smon-command-line)
 - [mruby scripting](#mruby-scripting)
@@ -39,8 +40,9 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
 - CRC32 / CRC16 (MODBUS) / CRC8 / checksum / XOR sum
 - Data conversion between hex data and values (8 to 64 bit integers, float, double, text),
   for log files, binary files and CSV (bin2format)
+- GPIO, I2C and SPI of Linux / Raspberry Pi, from the command line and from mruby
 - Binary editor (interactive) and QR code (SVG) generator
-- mruby scripting for test sequences, with binary, regexp, thread, serial and xlsx classes
+- mruby scripting for test sequences, with binary, regexp, thread, serial, GPIO / I2C / SPI and xlsx classes
 
 ## Build
 
@@ -170,8 +172,22 @@ Serial ports are tested only when given on the command line (same strings as for
 | `run.sh /dev/ttyUSB0 /dev/ttyUSB1` | two ports connected to each other (null modem cable) |
 | `run.bat COM3 COM4` | the same on Windows |
 
+GPIO, I2C and SPI are tested with a device only when these environment variables are set
+(without them, only the checks that do not touch a device are done):
+
+| Variable | Test |
+| --- | --- |
+| `EKIT_TEST_GPIO=OUT[,IN]` | drive pin `OUT` 1 and 0; `IN`: a pin connected to `OUT` (levels and edges) |
+| `EKIT_TEST_I2C=BUS,ADDR[,REG]` | scan and read the device at `ADDR`; `REG`: a register that may be written (the value read is written back) |
+| `EKIT_TEST_SPI=DEV[,loop]` | transfers; `loop`: MOSI and MISO are connected (the data comes back) |
+
+~~~text
+EKIT_TEST_GPIO=17,27 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop test/run.sh
+~~~
+
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
-area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon).
+area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon,
+GPIO / I2C / SPI).
 They can also be run from the source tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
 ## Usage
@@ -189,6 +205,9 @@ They can also be run from the source tree: `build/linux/ekit run test/run.rb [PO
 | `ekit csv [-f FILE] FORMAT` | values (CSV) to hex data | bin2format `-m csv` |
 | `ekit bin [-a] FILE [ADDR:FORMAT[:COUNT]...]` | binary file as values | bin2format `-m bin` |
 | `ekit hex2bin [-f FILE] OUTFILE` | hex data to a binary file | bin2format `-m out` |
+| `ekit gpio [options] chips\|get\|set\|wait ...` | [GPIO](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
+| `ekit i2c BUS scan`, `ekit i2c BUS,ADDRESS DATA\|r:N...` | [I2C](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
+| `ekit spi [-s HZ] [-m MODE] DEVICE DATA [r:N]...` | [SPI](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
 | `ekit qr TEXT` | QR code (SVG) | `-3` |
 | `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) | `-m` |
 | `ekit version` (`-v`) | versions | `-v` |
@@ -373,6 +392,68 @@ $ ekit bin test.bin 0:wW
 echo '1, 7.0' | ekit csv bF | ekit hex2bin test.bin
 ~~~
 
+### GPIO, I2C, SPI (`gpio`, `i2c`, `spi`)
+
+On Linux (Raspberry Pi), with the kernel devices: `/dev/gpiochipN` (GPIO character device),
+`/dev/i2c-N` (i2c-dev) and `/dev/spidevB.C` (spidev). No library is needed. The user must be
+able to open them (on Raspberry Pi OS the groups `gpio`, `i2c` and `spi`). On Windows they print
+"not supported".
+
+#### gpio
+
+~~~text
+$ ekit gpio chips                       # the GPIO chips; (header): the chip of the 40 pin header
+/dev/gpiochip0 [gpio-brcmstb@107d508500] 32 lines
+/dev/gpiochip4 [pinctrl-rp1] 54 lines (header)
+$ ekit gpio get 17 22                   # read pins (they become inputs)
+17: 0
+22: 0
+$ ekit gpio -b up get 27                # with the pull up (up, down or off)
+27: 1
+$ ekit gpio set 17=1 26=0               # drive pins
+$ ekit gpio -t 200 -n 2 wait 27 both    # wait for 2 edges, time out 200 ms (exit status 1)
+27: time out
+~~~
+
+`wait` prints a line for each edge: the pin, `rising` or `falling`, the time and, from the second
+edge, the time from the edge before, e.g. `27: falling 5123.004211520 (+0.000150208)`.
+
+A pin is the line number of the chip (on Raspberry Pi the GPIO number, not the pin of the header).
+Without `-c CHIP`, the chip of the 40 pin header is used: `pinctrl-rp1` (Pi 5), `pinctrl-bcm2711`
+(Pi 4) or `pinctrl-bcm2835` (Pi 3 and before), else `gpiochip0`. The time of `wait` is the kernel
+time stamp of the edge (seconds of `CLOCK_MONOTONIC`). At the end the pins are given back to the
+system; a driven pin keeps its level (`--hold ms` keeps the pins for a while before the end).
+
+#### i2c
+
+~~~text
+$ ekit i2c 1 scan                       # the addresses that answer (a read of 1 byte, 0x08 to 0x77)
+0x08
+0x09
+0x0A
+0x0B
+$ ekit i2c 1,0x08 00 r:16               # write 00, then read 16 bytes after a repeated start
+03EC00060C0000000000000000000000
+$ ekit i2c /dev/i2c-1,0x50 w:0000 r:16  # w: is optional
+~~~
+
+The arguments after `BUS,ADDRESS` are the messages of one transaction (`I2C_RDWR`): a repeated
+start between them and one stop at the end. `HEX` or `w:HEX` writes, `r:N` reads `N` bytes and
+prints them. `BUS` is `1`, `i2c-1` or `/dev/i2c-1`; `ADDRESS` is `0x50`, `50h` or `80`.
+
+#### spi
+
+~~~text
+$ ekit spi 0.0 9F000000                 # full duplex: send 4 bytes, print the 4 bytes received
+00000000
+$ ekit spi 0.0,500k,mode3 9F r:3        # send 9F, then read 3 bytes (chip select kept active)
+$ ekit spi -s 10M -m 1 /dev/spidev0.0 A55A r:2
+~~~
+
+`DEVICE` is `0.0`, `spidev0.0` or `/dev/spidev0.0`, optionally with the clock (`1000000`, `500k`,
+`1M`; default 1 MHz) and `modeN` (default mode 0). `-s` and `-m` take the same values and win over them. Each `HEX` is one transfer; `HEX r:N` sends
+`HEX` and reads `N` bytes in the same transfer; `r:N` alone reads `N` bytes (0x00 sent).
+
 ### Binary editor (`edit`)
 
 `ekit edit` starts an interactive binary editor. Type a line and press Enter.
@@ -493,6 +574,7 @@ The built-in scripts are good examples:
 | [CppRegexp](#cppregexp) | regexp (C++ `std::regex`) |
 | [WorkerThread](#workerthread) | worker thread |
 | [Smon](#smon) | serial ports |
+| [Gpio, I2c, Spi](#gpio-i2c-spi) | GPIO, I2C, SPI of Linux (Raspberry Pi) |
 | [OpenXLSX](#openxlsx) | xlsx files |
 | [SvgSequence](#svgsequence) | sequence chart in SVG |
 
@@ -701,6 +783,49 @@ end
 
 Errors in the C++ code of the other classes (BinEdit, OpenXLSX, ...) are raised as `RuntimeError` too.
 
+### Gpio, I2c, Spi
+
+~~~ruby
+Gpio.open do |gpio|                 # the chip of the 40 pin header (Gpio.open(4), Gpio.open('/dev/gpiochip4'))
+  gpio.out(17, 1)                   # drive (0, 1, true, false); the first out makes the pin an output
+  gpio.read(22)                     # => 0 or 1 (an output gives the level it drives)
+  gpio.read([22, 23])               # => [0, 1]
+  gpio.input(27, 'up')              # an input with the pull up ('up', 'down', 'off')
+  gpio.wait(27, 'rising', 1000)     # => ['rising', time_ns] or nil (time out); 'falling', 'both'
+  gpio.release(17)                  # give the pin back (it keeps its level)
+end
+Gpio.chips                          # => [['/dev/gpiochip4', 'pinctrl-rp1', 54], ...]
+Gpio.header_chip                    # => '/dev/gpiochip4'
+
+data = Raspi.gpio([22, 23, 24, 25]) # => [0, 1, 0, 0]
+Raspi.gpio([17, 26]) do |gpio|      # the same as Gpio.open
+  gpio.out(17, 1)
+  gpio.out(26, 0)
+end
+
+I2c.scan('/dev/i2c-1')              # => [8, 9, 10, 11]
+I2c.open('/dev/i2c-1', 0x50) do |eep|   # or I2c.open('1,0x50')
+  eep.write('0000' + '0123456789ABCDEF')    # hex String, BinEdit or Array of Integer
+  rd = eep.transfer('0000', 8)      # write, then read 8 bytes after a repeated start: BinEdit
+  rd.dump                           # => "0123456789ABCDEF"
+  eep.read(4)                       # read 4 bytes: BinEdit
+  eep.ack?                          # => true if the device answers; ack?(0x51): another address
+  eep.address = 0x51                # the address of the next accesses
+end
+
+Spi.open('/dev/spidev0.0', 1000000, 0) do |spi|  # or Spi.open('0.0', '1M', 0), Spi.open('0.0,1M,mode0')
+  spi.transfer('9F000000')          # full duplex: BinEdit of the 4 bytes received
+  spi.transfer('9F', 3)             # send 9F, then read 3 bytes (chip select kept active)
+  [spi.device, spi.speed, spi.mode]
+end
+~~~
+
+`open` with a block closes the device at the end of the block; without a block it is the same as
+`new`, and `close` closes it. The `wait` of a pin keeps watching its edges until another use of the
+pin, so the edges between two `wait`s are not lost. Errors (no device, no answer, ...) are raised
+as `RuntimeError` with the device and the reason, e.g. `i2c: /dev/i2c-1 address 0x50: Remote I/O error`.
+On Windows `new` raises "not supported".
+
 ### OpenXLSX
 
 ~~~ruby
@@ -735,12 +860,14 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/ekit.cpp` | ekit sub commands |
 | `Source/bin2format.cpp` | `conv`, `csv`, `bin`, `hex2bin` (bin2format of MyUtilities, with `CppUtilities.hpp`) |
 | `Source/binedit.cpp`, `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
+| `Source/device.cpp` | mruby classes `Gpio`, `I2c`, `Spi` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
+| `Source/linux-device.cpp`, `mingw-device.cpp` | GPIO, I2C, SPI for Linux / Raspberry Pi (Windows: not supported) |
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` (LZ4 compressed into the binary) |
-| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
+| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |

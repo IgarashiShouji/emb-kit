@@ -23,7 +23,7 @@ static mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.19";
+static const char *  SoftwareRevision = "0.15.20";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -261,6 +261,7 @@ int Application::main(void)
         embkit_init_thread(mrb);
         embkit_init_smon(mrb);
         embkit_init_xlsx(mrb);
+        embkit_init_device(mrb);
 
         /* exec mRuby Script */
         extern const uint8_t default_options[];

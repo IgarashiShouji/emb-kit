@@ -51,7 +51,7 @@ linux_PREFIX     := $(LINUX_PREFIX)
 linux_EXE        := ekit
 linux_ALIAS      := ln -sf ekit
 linux_OPT        := -O3 $(LINUX_MARCH)
-linux_PLATFORM   := linux-api.o linux-termios2.o
+linux_PLATFORM   := linux-api.o linux-termios2.o linux-device.o
 linux_MRUBY      := host
 linux_TOOLCHAIN  :=
 linux_LIBS       := -lpthread
@@ -62,7 +62,7 @@ windows_PREFIX    := $(WINDOWS_PREFIX)
 windows_EXE       := ekit.exe
 windows_ALIAS     := cp -p $(CURDIR)/build/windows/ekit.exe
 windows_OPT       := -Os
-windows_PLATFORM  := mingw-api.o mingw-SerialControl.o
+windows_PLATFORM  := mingw-api.o mingw-SerialControl.o mingw-device.o
 windows_MRUBY     := cross-mingw
 windows_TOOLCHAIN := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/windows.cmake
 windows_LIBS      := -lpthread -liconv -lsetupapi -lhid -lksguid -lole32 -lwinmm -ldsound -lws2_32 -liphlpapi
@@ -73,7 +73,7 @@ raspi_PREFIX     := $(RASPI_PREFIX)
 raspi_EXE        := ekit
 raspi_ALIAS      := ln -sf ekit
 raspi_OPT        := -O3 $(RASPI_MARCH)
-raspi_PLATFORM   := linux-api.o linux-termios2.o
+raspi_PLATFORM   := linux-api.o linux-termios2.o linux-device.o
 raspi_MRUBY      := cross-aarch64
 raspi_TOOLCHAIN  := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/raspi.cmake
 raspi_LIBS       := -lpthread
@@ -92,7 +92,7 @@ MRBC    := mruby/build/host/bin/mrbc
 HEADERS := $(wildcard Include/*.hpp)
 # self test copied next to each binary (build/<target>/test): run.sh, or run.bat for Windows
 TEST_SRC := $(wildcard test/*.rb test/data/*)
-COMMON_OBJS := main.o ekit.o bin2format.o binedit.o regexp.o thread.o serial.o xlsx.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
+COMMON_OBJS := main.o ekit.o bin2format.o binedit.o regexp.o thread.o serial.o xlsx.o device.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help
 .DELETE_ON_ERROR:

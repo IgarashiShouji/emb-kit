@@ -26,6 +26,45 @@ class CppRegexp
   end
 end
 
+# Gpio, I2c, Spi (device.cpp): open with a block closes the device at the end of the block
+module DeviceOpen
+  def open(*args)
+    dev = new(*args)
+    return dev unless block_given?
+    begin
+      yield(dev)
+    ensure
+      dev.close
+    end
+  end
+end
+class Gpio
+  extend DeviceOpen
+end
+class I2c
+  extend DeviceOpen
+  def self.scan(bus)
+    open(bus) { |i2c| i2c.scan }
+  end
+end
+class Spi
+  extend DeviceOpen
+end
+
+# Raspi.gpio(pins, chip = nil): the values of the pins (Array or one pin)
+# Raspi.gpio(pins, chip = nil) { |gpio| ... }: the Gpio of the header pins (closed at the end)
+module Raspi
+  def self.gpio(pins = nil, chip = nil, &block)
+    Gpio.open(chip) do |gpio|
+      if block then
+        block.call(gpio)
+      else
+        gpio.read(pins)
+      end
+    end
+  end
+end
+
 class Smon
   def self.open(ports)
     smon = Smon.new(ports)
