@@ -580,13 +580,14 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | --- | --- |
 | `Makefile` | build of all targets |
 | `Source/` | C++ sources and the built-in mruby scripts |
-| `Source/main.cpp` | application, mruby classes |
+| `Source/main.cpp` | application, `Core` class, program main |
+| `Source/binedit.cpp`, `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` (LZ4 compressed into the binary) |
-| `Include/` | headers (`SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
+| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |

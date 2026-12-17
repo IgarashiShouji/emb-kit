@@ -87,7 +87,7 @@ MRBC    := mruby/build/host/bin/mrbc
 HEADERS := $(wildcard Include/*.hpp)
 # self test copied next to each binary (build/<target>/test): run.sh, or run.bat for Windows
 TEST_SRC := $(wildcard test/*.rb test/data/*)
-COMMON_OBJS := main.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
+COMMON_OBJS := main.o binedit.o regexp.o thread.o serial.o xlsx.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help
 .DELETE_ON_ERROR:
