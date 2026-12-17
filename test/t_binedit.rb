@@ -1,0 +1,37 @@
+# BinEdit class
+
+t_group('binedit')
+
+test('new(hex) / dump', '010203') { BinEdit.new('010203').dump }
+test('new(size) is zero', '00000000') { BinEdit.new(4).dump }
+test('new(size, data)', 'FFFF') { BinEdit.new(2, 0xff).dump }
+test('new([hex, bin])', '0102AABB') { BinEdit.new(['0102', BinEdit.new('AABB')]).dump }
+test('dump(size) / dump(addr, size)', ['0102', '030405']) { b = BinEdit.new('010203040506070809'); [b.dump(2), b.dump(2, 3)] }
+test('write', '0000112233000000') { b = BinEdit.new(8); b.write(2, '112233'); b.dump }
+test('write(hex) with no address', ['112233', 3]) { b = BinEdit.new; n = b.write('112233'); [b.dump, n] }
+test('write(addr, hex, size)', '0000000000DDEE00') { b = BinEdit.new(8); b.write(5, 'DDEEFF', 2); b.dump }
+test('resize: new area is zero', '0102000000') { b = BinEdit.new('0102'); b.resize(5); b.dump }
+test('memset', 'AAAAAA0000555500') { b = BinEdit.new(8); b.memset(0xAA, 3); b.memset(5, 0x55, 2); b.dump }
+test('memset: size over the end', ['55555555', 4]) { b = BinEdit.new(4); n = b.memset(0x55, 100); [b.dump, n] }
+test('memcpy', '0000000011223344') { b = BinEdit.new(8); b.memcpy(4, BinEdit.new('11223344')); b.dump }
+test('memcmp', 0) { BinEdit.new('1122').memcmp(BinEdit.new('1122')) }
+test('crc32 / crc16 / crc8', ['40EFAB9E', '0EB2', '98']) { b = BinEdit.new('010203040506070809'); [b.crc32, b.crc16, b.crc8] }
+test('sum / xsum', ['D3', '01']) { b = BinEdit.new('010203040506070809'); [b.sum, b.xsum] }
+test('set / get',
+     [85, 85, -2, -2, 258, 258, -4, -4, 16909060, 16909060, 7.0, 7.0, '01234', '01234', 'AA55', 'AA55']) do
+  b = BinEdit.new
+  b.set(0, 'cbsSwWiIdDfFaAhH', [85, 85, -2, -2, 258, 258, -4, -4, 0x01020304, 0x01020304, 7.0, 7.0, '01234', '01234', 'aa55', 'aa55'])
+  b.get(0, 'cbsSwWiIdDfFa5A5h2H2')
+end
+test('toArray / toHexString', [[1, 2, -2, -2], '0102FEFFFFFE']) do
+  [BinEdit.toArray('0102 FEFF FFFE', 'bb sS'), BinEdit.toHexString([1, 2, -2, -2], 'bbsS')]
+end
+test('compress / uncompress (LZ4)', ->(v) { v[0] < 1000 && v[1] == ('A5' * 1000) }) do
+  b = BinEdit.new(1000, 0xA5); b.compress; small = b.length
+  b.uncompress
+  [small, b.dump]
+end
+test('save / load file', '0102030405') do
+  BinEdit.new('0102030405').save(t_work('bin.bin'))
+  BinEdit.new("file:#{t_work('bin.bin')}").dump
+end

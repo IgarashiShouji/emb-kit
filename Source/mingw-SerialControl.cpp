@@ -59,8 +59,11 @@ protected:
 
 std::runtime_error SerialControlWin::error(const std::string & msg, DWORD code)
 {
-    char text[256] = {0};
-    FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, text, sizeof(text), nullptr);
+    /* the system text is in the user's language: make it UTF-8 for mruby */
+    wchar_t wtext[256] = {0};
+    char text[768] = {0};
+    FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, wtext, 256, nullptr);
+    WideCharToMultiByte(CP_UTF8, 0, wtext, -1, text, sizeof(text) - 1, nullptr, nullptr);
     std::string str(text);
     while((0 < str.size()) && (('\r' == str.back()) || ('\n' == str.back()))) { str.pop_back(); }
     return std::runtime_error(msg + ": " + str);

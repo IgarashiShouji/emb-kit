@@ -19,3 +19,7 @@
 /Source/default_options.c
 /Source/default_script.c
 /Source/help.txt.compress
+# self test outputs
+/test/work/
+/test/result.txt
+/test/*.core

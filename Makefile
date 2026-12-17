@@ -85,6 +85,8 @@ GEN     := build/gen
 TOOLS   := build/tools
 MRBC    := mruby/build/host/bin/mrbc
 HEADERS := $(wildcard Include/*.hpp)
+# self test copied next to each binary (build/<target>/test): run.sh, or run.bat for Windows
+TEST_SRC := $(wildcard test/*.rb test/data/*)
 COMMON_OBJS := main.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help
@@ -100,6 +102,7 @@ help:
 	@echo '  linux           build/linux/smon        Linux x86_64'
 	@echo '  windows         build/windows/smon.exe  Windows x86_64 (MXE)'
 	@echo '  raspi           build/raspi/smon        Raspberry Pi aarch64'
+	@echo '                  (each also gets build/<target>/test: the self test)'
 	@echo '  deps            download third party sources'
 	@echo '  doc             doxygen document'
 	@echo '  clean           remove build/'
@@ -193,7 +196,13 @@ $(1)_CFLAGS   := -g -pipe $$($(1)_OPT) --input-charset=UTF-8 --exec-charset=UTF-
 $(1)_CXXFLAGS := -std=c++17 $$($(1)_CFLAGS) $$($(1)_INC)
 $(1)_OBJS     := $$(addprefix $$($(1)_OBJDIR)/,$(COMMON_OBJS) $$($(1)_PLATFORM))
 
-$(1): $$($(1)_BIN)
+$(1)_TEST     := $$(patsubst test/%,build/$(1)/test/%,$(TEST_SRC) test/$$(if $$(filter %.exe,$$($(1)_EXE)),run.bat,run.sh))
+
+$(1): $$($(1)_BIN) $$($(1)_TEST)
+
+build/$(1)/test/%: test/%
+	@mkdir -p $$(@D)
+	cp -p $$< $$@
 
 clean-$(1):
 	rm -rf $$($(1)_DIR)

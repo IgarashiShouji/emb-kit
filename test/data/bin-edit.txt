@@ -1,0 +1,26 @@
+# binary editor commands (see README: Binary command editor)
+01 04 03E8
+dump
+crc16 make
+dump 4 crc16
+offset 100
+dump 2 sum
+len
+fmt:wWf:1,2,1.5
+pfmt bbbbbbwWf
+sum
+xsum
+crc8
+crc32
+save work/bin-edit.bin
+compress
+len
+uncompress
+dump
+clear
+len
+load work/bin-edit.bin
+len
+dump
+echo done
+quit

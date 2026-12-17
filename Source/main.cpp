@@ -802,7 +802,6 @@ static mrb_value mrb_bedit_xsum(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_compress(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_uncompress(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_save(mrb_state * mrb, mrb_value self);
-static void mrb_bedit_context_free(mrb_state * mrb, void * ptr);
 static BinaryControl * get_bedit_ptr(mrb_value & argv);
 
 static mrb_value mrb_cppregexp_reg_match(mrb_state* mrb, mrb_value self);
@@ -817,7 +816,6 @@ static mrb_value mrb_cppregexp_grep(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_cppregexp_replace(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_cppregexp_split(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_cppregexp_select(mrb_state * mrb, mrb_value self);
-static void mrb_regexp_context_free(mrb_state * mrb, void * ptr);
 
 static mrb_value mrb_thread_initialize(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_thread_state(mrb_state * mrb, mrb_value self);
@@ -832,7 +830,6 @@ static mrb_value mrb_thread_fifo_pop(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_thread_fifo_len(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_thread_fifo_wait(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_thread_ms_sleep(mrb_state * mrb, mrb_value self);
-static void mrb_thread_context_free(mrb_state * mrb, void * ptr);
 
 static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self);
 static mrb_value mrb_smon_pipelist(mrb_state* mrb, mrb_value self);
@@ -841,7 +838,6 @@ static mrb_value mrb_smon_send(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_smon_read_wait(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_smon_close(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_smon_timer(mrb_state * mrb, mrb_value self);
-static void mrb_smon_context_free(mrb_state * mrb, void * ptr);
 static SerialMonitor * get_smon_ptr(mrb_value & argv);
 
 static mrb_value mrb_xlsx_initialize(mrb_state * mrb, mrb_value self);
@@ -853,35 +849,58 @@ static mrb_value mrb_xlsx_set_seet_name(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_xlsx_set_value(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_xlsx_cell(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_xlsx_save(mrb_state * mrb, mrb_value self);
-static void mrb_xlsx_context_free(mrb_state * mrb, void * ptr);
 
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.10";
+static const char *  SoftwareRevision = "0.15.11";
+/* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
+   Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
+   may still run in its own thread when no Ruby value refers to it any more. */
+static void mrb_app_owned_free(mrb_state * mrb, void * ptr) { }
 static const struct mrb_data_type mrb_core_context_type =
 {
     "mrb_core_context",         mrb_core_context_free
 };
 static const struct mrb_data_type mrb_bedit_context_type =
 {
-    "mrb_bedit_context",        mrb_bedit_context_free
+    "mrb_bedit_context",        mrb_app_owned_free
 };
 static const struct mrb_data_type mrb_cpp_regexp_context_type =
 {
-    "mrb_cpp_regexp_context",   mrb_regexp_context_free
+    "mrb_cpp_regexp_context",   mrb_app_owned_free
 };
 static const struct mrb_data_type mrb_thread_context_type =
 {
-    "mrb_cpp_thread_context",   mrb_thread_context_free
+    "mrb_cpp_thread_context",   mrb_app_owned_free
 };
 static const struct mrb_data_type mrb_smon_context_type =
 {
-    "mrb_smon_context",         mrb_smon_context_free
+    "mrb_smon_context",         mrb_app_owned_free
 };
 static const struct mrb_data_type mrb_xlsx_context_type =
 {
-    "mrb_open_xlsx_context",    mrb_xlsx_context_free
+    "mrb_open_xlsx_context",    mrb_app_owned_free
 };
+
+/**
+ * Every method is registered through this wrapper: a C++ exception (a serial port that does not
+ * open, a file error, ...) becomes a Ruby RuntimeError with the same message, so that a script
+ * can rescue it. Before, it went through the mruby VM up to main() and ended the program.
+ * The C++ frames are unwound before mrb_raise() (longjmp) is called.
+ */
+template<mrb_func_t func>
+static mrb_value mrb_guard(mrb_state * mrb, mrb_value self)
+{
+    char msg[512];
+    try
+    {
+        return func(mrb, self);
+    }
+    catch(const std::exception & exp) { std::snprintf(msg, sizeof(msg), "%s", exp.what()); }
+    catch(...)                        { std::snprintf(msg, sizeof(msg), "unknown C++ exception"); }
+    mrb_raise(mrb, E_RUNTIME_ERROR, msg);
+    return mrb_nil_value();     /* not reached */
+}
 
 
 /* -- Application -- */
@@ -1116,7 +1135,7 @@ public:
                     bedit = new BinaryControl( data );
                 }
                 break;
-            case MRB_TT_OBJECT:
+            case MRB_TT_CDATA:
                 {
                     BinaryControl * bin_src = get_bedit_ptr( argv[0] );
                     if(nullptr != bin_src) { bedit = new BinaryControl( *bin_src ); }
@@ -1135,7 +1154,7 @@ public:
                             list_temp.push_back( bin );
                         }
                         break;
-                    case MRB_TT_OBJECT:
+                    case MRB_TT_CDATA:
                         {
                             BinaryControl * bin = get_bedit_ptr(item);
                             list_bin.push_back( bin );
@@ -1154,7 +1173,7 @@ public:
             }
             break;
         case 2:
-            if(  (MRB_TT_OBJECT  == mrb_type(argv[0]))      // BinEdit object
+            if(  (MRB_TT_CDATA  == mrb_type(argv[0]))      // BinEdit object
                &&(MRB_TT_INTEGER == mrb_type(argv[1])))     // copy size
             {
                 BinaryControl * bin_src = get_bedit_ptr( argv[0] );
@@ -1176,7 +1195,7 @@ public:
             }
             break;
         case 3:
-            if(  (MRB_TT_OBJECT  == mrb_type(argv[0]))      // BinEdit Object
+            if(  (MRB_TT_CDATA  == mrb_type(argv[0]))      // BinEdit Object
                &&(MRB_TT_INTEGER == mrb_type(argv[1]))      // copy start addresss
                &&(MRB_TT_INTEGER == mrb_type(argv[2])))     // copy size
             {
@@ -1350,75 +1369,79 @@ public:
             mrb_main = mrb;
             /* Class Core */
             struct RClass * core_class = mrb_define_class(mrb, "Core", mrb->object_class);
-            mrb_define_module_function(mrb, core_class, "tick",      mrb_core_tick,             MRB_ARGS_ANY()     );
-            mrb_define_module_function(mrb, core_class, "date",      mrb_core_date,             MRB_ARGS_ANY()     );
-            mrb_define_module_function(mrb, core_class, "gets",      mrb_core_gets,             MRB_ARGS_ANY()     );
-            mrb_define_module_function(mrb, core_class, "exists",    mrb_core_exists,           MRB_ARGS_ANY()     );
-            mrb_define_module_function(mrb, core_class, "timestamp", mrb_core_file_timestamp,   MRB_ARGS_ANY()     );
-            mrb_define_module_function(mrb, core_class, "makeQR",    mrb_core_make_qr,          MRB_ARGS_ANY()     );
-            mrb_define_module_function(mrb, core_class, "args",      mrb_core_get_args,         MRB_ARGS_NONE()    );
-            mrb_define_module_function(mrb, core_class, "opts",      mrb_core_get_opts,         MRB_ARGS_NONE()    );
-            mrb_define_module_function(mrb, core_class, "prog",      mrb_core_prog,             MRB_ARGS_NONE()    );
+            mrb_define_module_function(mrb, core_class, "tick",      mrb_guard<mrb_core_tick>,             MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "date",      mrb_guard<mrb_core_date>,             MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "gets",      mrb_guard<mrb_core_gets>,             MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "exists",    mrb_guard<mrb_core_exists>,           MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "timestamp", mrb_guard<mrb_core_file_timestamp>,   MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "makeQR",    mrb_guard<mrb_core_make_qr>,          MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "args",      mrb_guard<mrb_core_get_args>,         MRB_ARGS_NONE()    );
+            mrb_define_module_function(mrb, core_class, "opts",      mrb_guard<mrb_core_get_opts>,         MRB_ARGS_NONE()    );
+            mrb_define_module_function(mrb, core_class, "prog",      mrb_guard<mrb_core_prog>,             MRB_ARGS_NONE()    );
 
             /* Class BinEdit */
             struct RClass * bedit_class = mrb_define_class(mrb, "BinEdit", mrb->object_class);
-            mrb_define_method( mrb, bedit_class, "initialize", mrb_bedit_initialize, MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "length",     mrb_bedit_length,     MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "resize",     mrb_bedit_resize,     MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "dump",       mrb_bedit_dump,       MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "write",      mrb_bedit_write,      MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "memset",     mrb_bedit_memset,     MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "memcpy",     mrb_bedit_memcpy,     MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "memcmp",     mrb_bedit_memcmp,     MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "get",        mrb_bedit_get,        MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "set",        mrb_bedit_set,        MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "pos",        mrb_bedit_pos,        MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, bedit_class, "crc32",      mrb_bedit_crc32,      MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "crc16",      mrb_bedit_crc16,      MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "crc8",       mrb_bedit_crc8,       MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "sum",        mrb_bedit_sum,        MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "xsum",       mrb_bedit_xsum,       MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "compress",   mrb_bedit_compress,   MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "uncompress", mrb_bedit_uncompress, MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "save",       mrb_bedit_save,       MRB_ARGS_ANY()     );
+            MRB_SET_INSTANCE_TT(bedit_class, MRB_TT_CDATA);
+            mrb_define_method( mrb, bedit_class, "initialize", mrb_guard<mrb_bedit_initialize>, MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "length",     mrb_guard<mrb_bedit_length>,     MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "resize",     mrb_guard<mrb_bedit_resize>,     MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "dump",       mrb_guard<mrb_bedit_dump>,       MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "write",      mrb_guard<mrb_bedit_write>,      MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "memset",     mrb_guard<mrb_bedit_memset>,     MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "memcpy",     mrb_guard<mrb_bedit_memcpy>,     MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "memcmp",     mrb_guard<mrb_bedit_memcmp>,     MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "get",        mrb_guard<mrb_bedit_get>,        MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "set",        mrb_guard<mrb_bedit_set>,        MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "pos",        mrb_guard<mrb_bedit_pos>,        MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, bedit_class, "crc32",      mrb_guard<mrb_bedit_crc32>,      MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "crc16",      mrb_guard<mrb_bedit_crc16>,      MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "crc8",       mrb_guard<mrb_bedit_crc8>,       MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "sum",        mrb_guard<mrb_bedit_sum>,        MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "xsum",       mrb_guard<mrb_bedit_xsum>,       MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "compress",   mrb_guard<mrb_bedit_compress>,   MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "uncompress", mrb_guard<mrb_bedit_uncompress>, MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, bedit_class, "save",       mrb_guard<mrb_bedit_save>,       MRB_ARGS_ANY()     );
 
             /* Class CppRegexp */
             struct RClass * cppregexp_class = mrb_define_class(mrb, "CppRegexp", mrb->object_class);
-            mrb_define_module_function(mrb, cppregexp_class, "reg_match",   mrb_cppregexp_reg_match,   MRB_ARGS_ANY());
-            mrb_define_module_function(mrb, cppregexp_class, "reg_grep",    mrb_cppregexp_reg_grep,    MRB_ARGS_ANY());
-            mrb_define_module_function(mrb, cppregexp_class, "reg_replace", mrb_cppregexp_reg_replace, MRB_ARGS_ANY());
-            mrb_define_module_function(mrb, cppregexp_class, "reg_split",   mrb_cppregexp_reg_split,   MRB_ARGS_ANY());
-            mrb_define_module_function(mrb, cppregexp_class, "reg_select",  mrb_cppregexp_reg_select,  MRB_ARGS_ANY());
-            mrb_define_method( mrb, cppregexp_class, "initialize", mrb_cppregexp_initialize, MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, cppregexp_class, "length",     mrb_cppregexp_length,     MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, cppregexp_class, "match",      mrb_cppregexp_match,      MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, cppregexp_class, "grep",       mrb_cppregexp_grep,       MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, cppregexp_class, "replace",    mrb_cppregexp_replace,    MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, cppregexp_class, "select",     mrb_cppregexp_select,     MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, cppregexp_class, "split",      mrb_cppregexp_split,      MRB_ARGS_ANY()     );
+            MRB_SET_INSTANCE_TT(cppregexp_class, MRB_TT_CDATA);
+            mrb_define_module_function(mrb, cppregexp_class, "reg_match",   mrb_guard<mrb_cppregexp_reg_match>,   MRB_ARGS_ANY());
+            mrb_define_module_function(mrb, cppregexp_class, "reg_grep",    mrb_guard<mrb_cppregexp_reg_grep>,    MRB_ARGS_ANY());
+            mrb_define_module_function(mrb, cppregexp_class, "reg_replace", mrb_guard<mrb_cppregexp_reg_replace>, MRB_ARGS_ANY());
+            mrb_define_module_function(mrb, cppregexp_class, "reg_split",   mrb_guard<mrb_cppregexp_reg_split>,   MRB_ARGS_ANY());
+            mrb_define_module_function(mrb, cppregexp_class, "reg_select",  mrb_guard<mrb_cppregexp_reg_select>,  MRB_ARGS_ANY());
+            mrb_define_method( mrb, cppregexp_class, "initialize", mrb_guard<mrb_cppregexp_initialize>, MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, cppregexp_class, "length",     mrb_guard<mrb_cppregexp_length>,     MRB_ARGS_NONE()    );
+            mrb_define_method( mrb, cppregexp_class, "match",      mrb_guard<mrb_cppregexp_match>,      MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, cppregexp_class, "grep",       mrb_guard<mrb_cppregexp_grep>,       MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, cppregexp_class, "replace",    mrb_guard<mrb_cppregexp_replace>,    MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, cppregexp_class, "select",     mrb_guard<mrb_cppregexp_select>,     MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, cppregexp_class, "split",      mrb_guard<mrb_cppregexp_split>,      MRB_ARGS_ANY()     );
 
             /* Class Thread */
             struct RClass * thread_class = mrb_define_class(mrb, "WorkerThread", mrb->object_class);
+            MRB_SET_INSTANCE_TT(thread_class, MRB_TT_CDATA);
             mrb_define_const(mrb, thread_class, "STOP",      mrb_fixnum_value(WorkerThread::Stop)     );
             mrb_define_const(mrb, thread_class, "WAKEUP",    mrb_fixnum_value(WorkerThread::Wakeup)   );
             mrb_define_const(mrb, thread_class, "RUN",       mrb_fixnum_value(WorkerThread::Run)      );
             mrb_define_const(mrb, thread_class, "WAIT_JOIN", mrb_fixnum_value(WorkerThread::WaitStop) );
-            mrb_define_module_function( mrb, thread_class, "ms_sleep", mrb_thread_ms_sleep, MRB_ARGS_ANY()     );
-            mrb_define_method(mrb, thread_class, "initialize",  mrb_thread_initialize,      MRB_ARGS_NONE()   );
-            mrb_define_method(mrb, thread_class, "state",       mrb_thread_state,           MRB_ARGS_ANY()    );
-            mrb_define_method(mrb, thread_class, "start",       mrb_thread_start,           MRB_ARGS_ANY()    );
-            mrb_define_method(mrb, thread_class, "wait",        mrb_thread_wait,            MRB_ARGS_NONE()   );
-            mrb_define_method(mrb, thread_class, "notify",      mrb_thread_notify,          MRB_ARGS_NONE()   );
-            mrb_define_method(mrb, thread_class, "synchronize", mrb_thread_sync,            MRB_ARGS_NONE()   );
-            mrb_define_method(mrb, thread_class, "join",        mrb_thread_join,            MRB_ARGS_ANY()    );
-            mrb_define_method(mrb, thread_class, "stop",        mrb_thread_stop,            MRB_ARGS_NONE()   );
-            mrb_define_method(mrb, thread_class, "fifo_push",   mrb_thread_fifo_push,       MRB_ARGS_ANY()    );
-            mrb_define_method(mrb, thread_class, "fifo_pop",    mrb_thread_fifo_pop,        MRB_ARGS_ANY()    );
-            mrb_define_method(mrb, thread_class, "fifo_len",    mrb_thread_fifo_len,        MRB_ARGS_NONE()   );
-            mrb_define_method(mrb, thread_class, "fifo_wait",   mrb_thread_fifo_wait,       MRB_ARGS_NONE()   );
+            mrb_define_module_function( mrb, thread_class, "ms_sleep", mrb_guard<mrb_thread_ms_sleep>, MRB_ARGS_ANY()     );
+            mrb_define_method(mrb, thread_class, "initialize",  mrb_guard<mrb_thread_initialize>,      MRB_ARGS_NONE()   );
+            mrb_define_method(mrb, thread_class, "state",       mrb_guard<mrb_thread_state>,           MRB_ARGS_ANY()    );
+            mrb_define_method(mrb, thread_class, "start",       mrb_guard<mrb_thread_start>,           MRB_ARGS_ANY()    );
+            mrb_define_method(mrb, thread_class, "wait",        mrb_guard<mrb_thread_wait>,            MRB_ARGS_NONE()   );
+            mrb_define_method(mrb, thread_class, "notify",      mrb_guard<mrb_thread_notify>,          MRB_ARGS_NONE()   );
+            mrb_define_method(mrb, thread_class, "synchronize", mrb_guard<mrb_thread_sync>,            MRB_ARGS_NONE()   );
+            mrb_define_method(mrb, thread_class, "join",        mrb_guard<mrb_thread_join>,            MRB_ARGS_ANY()    );
+            mrb_define_method(mrb, thread_class, "stop",        mrb_guard<mrb_thread_stop>,            MRB_ARGS_NONE()   );
+            mrb_define_method(mrb, thread_class, "fifo_push",   mrb_guard<mrb_thread_fifo_push>,       MRB_ARGS_ANY()    );
+            mrb_define_method(mrb, thread_class, "fifo_pop",    mrb_guard<mrb_thread_fifo_pop>,        MRB_ARGS_ANY()    );
+            mrb_define_method(mrb, thread_class, "fifo_len",    mrb_guard<mrb_thread_fifo_len>,        MRB_ARGS_NONE()   );
+            mrb_define_method(mrb, thread_class, "fifo_wait",   mrb_guard<mrb_thread_fifo_wait>,       MRB_ARGS_NONE()   );
 
             /* Class Smon */
             struct RClass * smon_class = mrb_define_class(mrb, "Smon", mrb->object_class);
+            MRB_SET_INSTANCE_TT(smon_class, MRB_TT_CDATA);
             mrb_define_const(  mrb, smon_class, "GAP",              mrb_fixnum_value(SerialMonitor::GAP)                );
             mrb_define_const(  mrb, smon_class, "TO1",              mrb_fixnum_value(SerialMonitor::TIME_OUT_1)         );
             mrb_define_const(  mrb, smon_class, "TO2",              mrb_fixnum_value(SerialMonitor::TIME_OUT_2)         );
@@ -1428,25 +1451,26 @@ public:
             mrb_define_const(  mrb, smon_class, "CTIMER",           mrb_fixnum_value(SerialMonitor::CTIMER)             );
             mrb_define_const(  mrb, smon_class, "UTIMER",           mrb_fixnum_value(SerialMonitor::UTIMER)             );
             mrb_define_const(  mrb, smon_class, "NONE",             mrb_fixnum_value(SerialMonitor::NONE)               );
-            mrb_define_module_function(mrb, smon_class, "comlist",  mrb_smon_comlist,       MRB_ARGS_ANY()              );
-            mrb_define_module_function(mrb, smon_class, "pipelist", mrb_smon_pipelist,      MRB_ARGS_ANY()              );
-            mrb_define_method( mrb, smon_class, "initialize",       mrb_smon_initialize,    MRB_ARGS_ANY()              );
-            mrb_define_method( mrb, smon_class, "send",             mrb_smon_send,          MRB_ARGS_ANY()              );
-            mrb_define_method( mrb, smon_class, "read_wait",        mrb_smon_read_wait,     MRB_ARGS_ANY()              );
-            mrb_define_method( mrb, smon_class, "close",            mrb_smon_close,         MRB_ARGS_NONE()             );
-            mrb_define_method( mrb, smon_class, "timer",            mrb_smon_timer,         MRB_ARGS_ANY()              );
+            mrb_define_module_function(mrb, smon_class, "comlist",  mrb_guard<mrb_smon_comlist>,       MRB_ARGS_ANY()              );
+            mrb_define_module_function(mrb, smon_class, "pipelist", mrb_guard<mrb_smon_pipelist>,      MRB_ARGS_ANY()              );
+            mrb_define_method( mrb, smon_class, "initialize",       mrb_guard<mrb_smon_initialize>,    MRB_ARGS_ANY()              );
+            mrb_define_method( mrb, smon_class, "send",             mrb_guard<mrb_smon_send>,          MRB_ARGS_ANY()              );
+            mrb_define_method( mrb, smon_class, "read_wait",        mrb_guard<mrb_smon_read_wait>,     MRB_ARGS_ANY()              );
+            mrb_define_method( mrb, smon_class, "close",            mrb_guard<mrb_smon_close>,         MRB_ARGS_NONE()             );
+            mrb_define_method( mrb, smon_class, "timer",            mrb_guard<mrb_smon_timer>,         MRB_ARGS_ANY()              );
 
             /* Class OpenXLSX */
             struct RClass * xlsx_class = mrb_define_class(mrb, "OpenXLSX", mrb->object_class);
-            mrb_define_method( mrb, xlsx_class, "initialize",       mrb_xlsx_initialize,        MRB_ARGS_NONE()         );
-            mrb_define_method( mrb, xlsx_class, "create",           mrb_xlsx_create,            MRB_ARGS_ANY()          );
-            mrb_define_method( mrb, xlsx_class, "open",             mrb_xlsx_open,              MRB_ARGS_ANY()          );
-            mrb_define_method( mrb, xlsx_class, "sheet",            mrb_xlsx_worksheet,         MRB_ARGS_ANY()          );
-            mrb_define_method( mrb, xlsx_class, "sheet_names",      mrb_xlsx_sheet_names,       MRB_ARGS_NONE()         );
-            mrb_define_method( mrb, xlsx_class, "setSheetName",     mrb_xlsx_set_seet_name,     MRB_ARGS_ANY()          );
-            mrb_define_method( mrb, xlsx_class, "set_value",        mrb_xlsx_set_value,         MRB_ARGS_ANY()          );
-            mrb_define_method( mrb, xlsx_class, "cell",             mrb_xlsx_cell,              MRB_ARGS_ANY()          );
-            mrb_define_method( mrb, xlsx_class, "save",             mrb_xlsx_save,              MRB_ARGS_NONE()         );
+            MRB_SET_INSTANCE_TT(xlsx_class, MRB_TT_CDATA);
+            mrb_define_method( mrb, xlsx_class, "initialize",       mrb_guard<mrb_xlsx_initialize>,        MRB_ARGS_NONE()         );
+            mrb_define_method( mrb, xlsx_class, "create",           mrb_guard<mrb_xlsx_create>,            MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "open",             mrb_guard<mrb_xlsx_open>,              MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "sheet",            mrb_guard<mrb_xlsx_worksheet>,         MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "sheet_names",      mrb_guard<mrb_xlsx_sheet_names>,       MRB_ARGS_NONE()         );
+            mrb_define_method( mrb, xlsx_class, "setSheetName",     mrb_guard<mrb_xlsx_set_seet_name>,     MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "set_value",        mrb_guard<mrb_xlsx_set_value>,         MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "cell",             mrb_guard<mrb_xlsx_cell>,              MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "save",             mrb_guard<mrb_xlsx_save>,              MRB_ARGS_NONE()         );
 
             /* exec mRuby Script */
             extern const uint8_t default_options[];
@@ -1978,7 +2002,7 @@ mrb_value mrb_bedit_memcpy(mrb_state * mrb, mrb_value self)
         switch(argc)
         {
         case 1:
-            if(MRB_TT_OBJECT == mrb_type(argv[0]))          // arg 1: Source BinEdit
+            if(MRB_TT_CDATA == mrb_type(argv[0]))          // arg 1: Source BinEdit
             {
                 BinaryControl * src = get_bedit_ptr(argv[0]);
                 if(nullptr != src)
@@ -1990,7 +2014,7 @@ mrb_value mrb_bedit_memcpy(mrb_state * mrb, mrb_value self)
             break;
         case 2:
             if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dst start address
-               &&(MRB_TT_OBJECT  == mrb_type(argv[1])))     // arg 2: Source BinEdit
+               &&(MRB_TT_CDATA  == mrb_type(argv[1])))     // arg 2: Source BinEdit
             {
                 BinaryControl * src = get_bedit_ptr(argv[1]);
                 if(nullptr != src)
@@ -2000,7 +2024,7 @@ mrb_value mrb_bedit_memcpy(mrb_state * mrb, mrb_value self)
                     return mrb_int_value(mrb, bedit->memcpy(dst_addr, 0, *src, size));
                 }
             }
-            else if(  (MRB_TT_OBJECT  == mrb_type(argv[0]))      // arg 1: Source BinEdit
+            else if(  (MRB_TT_CDATA  == mrb_type(argv[0]))      // arg 1: Source BinEdit
                     &&(MRB_TT_INTEGER == mrb_type(argv[1])))     // arg 2: copy size
             {
                 BinaryControl * src = get_bedit_ptr(argv[0]);
@@ -2013,7 +2037,7 @@ mrb_value mrb_bedit_memcpy(mrb_state * mrb, mrb_value self)
             break;
         case 3:
             if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dst start address
-               &&(MRB_TT_OBJECT  == mrb_type(argv[1]))      // arg 2: Source BinEdit
+               &&(MRB_TT_CDATA  == mrb_type(argv[1]))      // arg 2: Source BinEdit
                &&(MRB_TT_INTEGER == mrb_type(argv[2])))     // arg 3: copy size
             {
                 BinaryControl * src = get_bedit_ptr(argv[1]);
@@ -2026,7 +2050,7 @@ mrb_value mrb_bedit_memcpy(mrb_state * mrb, mrb_value self)
             }
             else if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dst start address
                     &&(MRB_TT_INTEGER == mrb_type(argv[1]))      // arg 2: source binary start address
-                    &&(MRB_TT_OBJECT  == mrb_type(argv[2])))     // arg 3: Source BinEdit
+                    &&(MRB_TT_CDATA  == mrb_type(argv[2])))     // arg 3: Source BinEdit
             {
                 BinaryControl * src = get_bedit_ptr(argv[2]);
                 if(nullptr != src)
@@ -2041,7 +2065,7 @@ mrb_value mrb_bedit_memcpy(mrb_state * mrb, mrb_value self)
         case 4:
             if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dest binary start address
                &&(MRB_TT_INTEGER == mrb_type(argv[1]))      // arg 2: source binary start address
-               &&(MRB_TT_OBJECT  == mrb_type(argv[2]))      // arg 3: Source BinEdit
+               &&(MRB_TT_CDATA  == mrb_type(argv[2]))      // arg 3: Source BinEdit
                &&(MRB_TT_INTEGER == mrb_type(argv[3])))     // arg 4: copy size
             {
                 BinaryControl * src = get_bedit_ptr(argv[2]);
@@ -2069,7 +2093,7 @@ mrb_value mrb_bedit_memcmp(mrb_state * mrb, mrb_value self)
         switch(argc)
         {
         case 1:
-            if(MRB_TT_OBJECT == mrb_type(argv[0]))
+            if(MRB_TT_CDATA == mrb_type(argv[0]))
             {
                 BinaryControl * src = get_bedit_ptr(argv[0]);
                 if(nullptr != src)
@@ -2081,7 +2105,7 @@ mrb_value mrb_bedit_memcmp(mrb_state * mrb, mrb_value self)
             break;
         case 2:
             if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dst start address
-               &&(MRB_TT_OBJECT  == mrb_type(argv[1])))     // arg 2: Source BinEdit
+               &&(MRB_TT_CDATA  == mrb_type(argv[1])))     // arg 2: Source BinEdit
             {
                 BinaryControl * src = get_bedit_ptr(argv[1]);
                 if(nullptr != src)
@@ -2091,7 +2115,7 @@ mrb_value mrb_bedit_memcmp(mrb_state * mrb, mrb_value self)
                     return mrb_int_value(mrb, bedit->memcmp(dst_addr, 0, *src, size));
                 }
             }
-            else if(  (MRB_TT_OBJECT  == mrb_type(argv[0]))      // arg 1: Source BinEdit
+            else if(  (MRB_TT_CDATA  == mrb_type(argv[0]))      // arg 1: Source BinEdit
                     &&(MRB_TT_INTEGER == mrb_type(argv[1])))     // arg 2: memcmp size
             {
                 BinaryControl * src = get_bedit_ptr(argv[0]);
@@ -2104,7 +2128,7 @@ mrb_value mrb_bedit_memcmp(mrb_state * mrb, mrb_value self)
             break;
         case 3:
             if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dst start address
-               &&(MRB_TT_OBJECT  == mrb_type(argv[1]))      // arg 2: Source BinEdit
+               &&(MRB_TT_CDATA  == mrb_type(argv[1]))      // arg 2: Source BinEdit
                &&(MRB_TT_INTEGER == mrb_type(argv[2])))     // arg 3: copy size
             {
                 BinaryControl * src = get_bedit_ptr(argv[1]);
@@ -2118,7 +2142,7 @@ mrb_value mrb_bedit_memcmp(mrb_state * mrb, mrb_value self)
             }
             else if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dst start address
                     &&(MRB_TT_INTEGER == mrb_type(argv[1]))      // arg 2: source binary start address
-                    &&(MRB_TT_OBJECT  == mrb_type(argv[2])))     // arg 3: Source BinEdit
+                    &&(MRB_TT_CDATA  == mrb_type(argv[2])))     // arg 3: Source BinEdit
             {
                 BinaryControl * src = get_bedit_ptr(argv[2]);
                 if(nullptr != src)
@@ -2133,7 +2157,7 @@ mrb_value mrb_bedit_memcmp(mrb_state * mrb, mrb_value self)
         case 4:
             if(  (MRB_TT_INTEGER == mrb_type(argv[0]))      // arg 1: dest binary start address
                &&(MRB_TT_INTEGER == mrb_type(argv[1]))      // arg 2: source binary start address
-               &&(MRB_TT_OBJECT  == mrb_type(argv[2]))      // arg 3: Source BinEdit
+               &&(MRB_TT_CDATA  == mrb_type(argv[2]))      // arg 3: Source BinEdit
                &&(MRB_TT_INTEGER == mrb_type(argv[3])))     // arg 4: copy size
             {
                 BinaryControl * src = get_bedit_ptr(argv[2]);
@@ -3131,6 +3155,7 @@ mrb_value mrb_smon_timer(mrb_state * mrb, mrb_value self)
 
 static SerialMonitor * get_smon_ptr(mrb_value & argv)
 {
+    if(!mrb_data_p(argv)) { return nullptr; }      /* not a Smon */
     const mrb_data_type * src_type = DATA_TYPE(argv);
     if( src_type == &mrb_smon_context_type )
     {
@@ -3324,19 +3349,9 @@ mrb_value mrb_xlsx_save(mrb_state * mrb, mrb_value self)
     return self;
 }
 
-void mrb_bedit_context_free(mrb_state * mrb, void * ptr)
-{
-#if 0
-printf("%s:%d: %s\n", __FILE__, __LINE__, __FUNCTION__);
-#endif
-    if(nullptr != ptr)
-    {
-        BinaryControl * bedit = static_cast<BinaryControl *>(ptr);
-        delete bedit;
-    }
-}
 static BinaryControl * get_bedit_ptr(mrb_value & argv)
 {
+    if(!mrb_data_p(argv)) { return nullptr; }      /* Integer, nil, ...: not a BinEdit */
     const mrb_data_type * src_type = DATA_TYPE(argv);
     if( src_type == &mrb_bedit_context_type )
     {
@@ -3345,48 +3360,7 @@ static BinaryControl * get_bedit_ptr(mrb_value & argv)
     }
     return nullptr;
 }
-void mrb_regexp_context_free(mrb_state * mrb, void * ptr)
-{
-    if(nullptr != ptr)
-    {
-        CppRegexp * cppreg = static_cast<CppRegexp *>(ptr);
-        delete cppreg;
-    }
-}
-void mrb_thread_context_free(mrb_state * mrb, void * ptr)
-{
-#if 0
-printf("%s:%d: %s\n", __FILE__, __LINE__, __FUNCTION__);
-#endif
-    if(nullptr != ptr)
-    {
-        WorkerThread * th_ctrl = static_cast<WorkerThread *>(ptr);
-        delete th_ctrl;
-    }
-}
 
-void mrb_smon_context_free(mrb_state * mrb, void * ptr)
-{
-#if 0
-printf("%s:%d: %s\n", __FILE__, __LINE__, __FUNCTION__);
-#endif
-    if(nullptr != ptr)
-    {
-        SerialMonitor * smon = static_cast<SerialMonitor *>(ptr);
-        delete smon;
-    }
-}
-void mrb_xlsx_context_free(mrb_state * mrb, void * ptr)
-{
-#if 0
-printf("%s:%d: %s\n", __FILE__, __LINE__, __FUNCTION__);
-#endif
-    if(nullptr != ptr)
-    {
-        OpenXLSXCtrl * xlsx = static_cast<OpenXLSXCtrl *>(ptr);
-        delete xlsx;
-    }
-}
 
 /* -------- << class BinaryControl >>-------- */
 BinaryControl::~BinaryControl(void)
@@ -3730,14 +3704,14 @@ bool BinaryControl::get(mrb_state * mrb, uint32_t address, std::string & format_
     {
         DWord temp;
         std::memcpy(&(temp.buff[0]), &(data[address]), 4);
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.int32));
+        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<int32_t>(temp.uint32)));
         address += 4;
     };
     auto act_d = [&]()
     {
         DWord temp;
         std::memcpy(&(temp.buff[0]), &(data[address]), 4);
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.uint32));
+        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<uint32_t>(temp.uint32)));
         address += 4;
     };
     auto act_f = [&]()
@@ -3774,7 +3748,7 @@ bool BinaryControl::get(mrb_state * mrb, uint32_t address, std::string & format_
         {
             temp.buff[idx] = data[address + (3-idx)];
         }
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.int32));
+        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<int32_t>(temp.uint32)));
         address += 4;
     };
     auto act_D = [&]()
@@ -3784,7 +3758,7 @@ bool BinaryControl::get(mrb_state * mrb, uint32_t address, std::string & format_
         {
             temp.buff[idx] = data[address + (3-idx)];
         }
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.uint32));
+        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<uint32_t>(temp.uint32)));
         address += 4;
     };
     auto act_F = [&]()
@@ -4685,6 +4659,8 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
     std::regex reg(",");
     std::unique_lock<std::mutex> lock(mtx);
     size_t idx = 0;
+    try
+    {
     for(auto & port : ports)
     {
         timer = timer_default;
@@ -4718,6 +4694,24 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
         };
         cond.wait(lock, lamda);
         idx ++;
+    }
+    }
+    catch(...)
+    {
+        /* a port did not open: close the ports opened before it and stop their receiver
+           threads (they use this object), then let the caller see the exception */
+        for(size_t i = 0; i < cache.size(); i ++)
+        {
+            if(nullptr == com[i]) { cache[i].state = CLOSE; }
+        }
+        lock.unlock();
+        close();
+        for(auto & item : cache)
+        {
+            std::free(item.buff);
+            item.buff = nullptr;
+        }
+        throw;
     }
 }
 SerialMonitor::~SerialMonitor(void)

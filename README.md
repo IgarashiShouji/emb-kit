@@ -12,6 +12,7 @@ Each one is a single statically linked executable: copy the file and run it.
 - [Features](#features)
 - [Build](#build)
 - [Install](#install)
+- [Self test](#self-test)
 - [Usage](#usage)
   - [Command line options](#command-line-options)
   - [Serial monitor](#serial-monitor)
@@ -112,6 +113,51 @@ scp build/raspi/smon pi@raspberrypi:~/bin/
   e.g. add the user to the `dialout` (or `uucp`) group, or `sudo chmod a+rw /dev/ttyUSB0`.
 - Raspberry Pi: the binary needs Linux kernel 6.1 or later.
 - Windows: give the port as `COMn` (`COM10` and above are opened as `\\.\COM10` automatically).
+
+## Self test
+
+`make` also copies the self test next to each binary, in `build/<target>/test/`.
+Copy the whole `build/<target>/` folder to the target machine and run the test there:
+it lists which features work in that environment.
+
+~~~text
+scp -r build/raspi pi@raspberrypi:~/embkit     # smon and test/
+ssh pi@raspberrypi ~/embkit/test/run.sh        # Linux / Raspberry Pi
+test\run.bat                                   # Windows (in the copied windows folder)
+~~~
+
+Each check prints one line, and the summary lists the checks that did not pass:
+
+~~~text
+[INFO] env      platform  (Linux aarch64 (Raspberry Pi 5 Model B Rev 1.0))
+[OK  ] binedit  set / get
+[OK  ] serial   open (no port): RuntimeError  (RuntimeError: open: /dev/ttyEMBKIT-NONE: No such file or directory)
+[SKIP] serial   send / receive  (no port given: ...)
+
+summary: 82 OK, 0 NG, 1 SKIP
+~~~
+
+| Mark | Meaning |
+| --- | --- |
+| `OK` | works |
+| `NG` | does not work (the exit status is 1) |
+| `SKIP` | not tested here (e.g. no serial port given) |
+| `INFO` | environment: version, platform, serial ports |
+
+The same lines are written to `test/result.txt` to keep a record. Temporary files go to `test/work/`.
+
+Serial ports are tested only when given on the command line (same strings as for `smon`):
+
+| Command | Test |
+| --- | --- |
+| `run.sh` | no serial port |
+| `run.sh /dev/ttyUSB0` | loop back: connect TX and RX of the port |
+| `run.sh /dev/ttyUSB0 /dev/ttyUSB1` | two ports connected to each other (null modem cable) |
+| `run.bat COM3 COM4` | the same on Windows |
+
+The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
+area: command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon).
+They can also be run from the source tree: `build/linux/smon -m test/run.rb [PORT_A [PORT_B]]`.
 
 ## Usage
 
@@ -438,9 +484,9 @@ Class methods take the regular expressions as arguments (strings or arrays):
 ~~~ruby
 CppRegexp.reg_match('test reg 123', ['A', 'B'], '2')        # => true  (any matches)
 CppRegexp.reg_grep(['test', 'reg', '123'], ['e', 'g'])      # => ["reg"]  (all match)
-CppRegexp.reg_replace('test', 'X', 'e')                     # => "tXst"   (target, replacement, regexp...)
+CppRegexp.reg_replace('test', 'e', 'X')                     # => "tXst"   (three strings: text, regexp, replacement)
 CppRegexp.reg_replace(['test', 'reg', '123'], '-', ['e', 's'], '1')
-                                                            # => ["t--t", "r-g", "-23"]
+                                                            # => ["t--t", "r-g", "-23"]  (texts, replacement, regexp...)
 CppRegexp.reg_split('123,456:789', ',', ':')                # => ["123", "456", "789"]
 CppRegexp.reg_select('cmd2', ['cmd1', 'cmd2', 'cmd3'])      # => 1
 CppRegexp.reg_select('cmd4', ['cmd1', 'cmd2'], 'cmd3')      # => 3  (no match)
@@ -480,6 +526,7 @@ end
 | Method / constant | Overview |
 | --- | --- |
 | `Smon.open(ports) { \|smon\| ... }` | open the ports (same strings as the command line), run the block, and close |
+| `Smon.new(ports)` | open the ports; close them with `smon.close` |
 | `Smon.comlist`, `Smon.pipelist` | serial ports / named pipes |
 | `smon.send(idx, data)` | send hex or `tx:text` to the port |
 | `smon.read_wait(bin)` | wait for an event and read the data into `bin` |
@@ -487,6 +534,21 @@ end
 | `smon.close` | close the ports |
 | `Smon::GAP`, `TO1`, `TO2`, `TO3` | events: gap and time outs |
 | `Smon::CTIMER`, `UTIMER`, `CACHE_FULL`, `CLOSE`, `NONE` | events: timer, buffer full, closed, none |
+
+A port that does not open raises `RuntimeError` (the message has the port and the OS error),
+and the ports opened before it are closed again. A script can rescue it and go on:
+
+~~~ruby
+['/dev/ttyUSB0', '/dev/ttyUSB1'].each do |port|
+  begin
+    Smon.open(port) { |smon| smon.send(0, '0103000000010A') }
+  rescue RuntimeError => e
+    puts "skip: #{e.message}"
+  end
+end
+~~~
+
+Errors in the C++ code of the other classes (BinEdit, OpenXLSX, ...) are raised as `RuntimeError` too.
 
 ### OpenXLSX
 
@@ -499,7 +561,7 @@ end
 ~~~
 
 Also: `OpenXLSX.new`, `xls.create(file) { }`, `xls.open(file) { }`, `xls.sheet(name) { }`,
-`xls.sheet_names { |name| }`, `xls.setSheetName(name)`, `xls.set_value(cell, value)`, `xls.cell(cell)`, `xls.save`.
+`xls.sheet_names` (array), `xls.setSheetName(name)`, `xls.set_value(cell, value)`, `xls.cell(cell)`, `xls.save`.
 
 ### SvgSequence
 
@@ -511,7 +573,6 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 
 - The static Linux / Raspberry Pi binaries need the glibc shared libraries at run time only for
   `File.expand_path('~user')` and host name lookup in sockets (`getpwnam`, `getaddrinfo`).
-- Error messages from Windows are printed in the console code page (CP932 on Japanese Windows).
 
 ## Repository layout
 
@@ -530,5 +591,6 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text |
+| `test/` | self test (`run.rb`, `t_*.rb`, `run.sh`, `run.bat`): copied to `build/<target>/test/` |
 | `test-script/` | mruby script samples |
 | `build/` | build outputs (not committed) |
