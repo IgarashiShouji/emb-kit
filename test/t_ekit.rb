@@ -3,7 +3,7 @@
 t_group('ekit')
 
 test('no sub command: help, status 1', ->(r) { r[1] == 1 && r[0].include?('sub commands:') }) { t_ekit('') }
-test('help', ->(r) { r[1] == 0 && %w[mon send edit ports crc qr run version help].all? { |c| r[0] =~ /^  #{c} / } }) { t_ekit('help') }
+test('help', ->(r) { r[1] == 0 && %w[mon send edit ports crc qr run test version help].all? { |c| r[0] =~ /^  #{c} / } }) { t_ekit('help') }
 test('-h', ->(r) { r[1] == 0 && r[0].include?('sub commands:') }) { t_ekit('-h') }
 test('help SUBCOMMAND', ->(r) { r[1] == 0 && r[0].include?('usage: ekit crc') && r[0].include?('--type') }) { t_ekit('help crc') }
 test('SUBCOMMAND -h', ->(r) { r[1] == 0 && r[0].include?('usage: ekit mon') && r[0].include?('--timer3') }) { t_ekit('mon -h') }
@@ -11,6 +11,8 @@ test('help misc', ->(r) { r[1] == 0 && r[0].split("\n").size > 100 }) { t_ekit('
 test('unknown sub command: status 1', ->(r) { r[1] == 1 && r[0].include?('unknown sub command: foo') }) { t_ekit('foo') }
 test('version', /\Aekit Revision [0-9.]+\n *mruby Revision/) { t_ekit('version')[0] }
 test('-v', /\Aekit Revision [0-9.]+\n/) { t_ekit('-v')[0] }
+test('test -l: the self test in the binary', ->(r) { r[1] == 0 && r[0] =~ /^run\.rb / && r[0] =~ /^t_ekit\.rb / && r[0] =~ /^data\// }) { t_ekit('test -l') }
+test('test -x DIR: write the scripts', ->(r) { r[1] == 0 && File.exist?(t_work('x/run.rb')) && File.exist?(t_work('x/data/bin-edit.txt')) }) { t_ekit("test -x #{t_work('x')}") }
 test('called as smon: old command line', /\Asmon Revision/) { t_smon('-v')[0] }
 
 # check codes: the same values as smon -c / --crc8 / -s

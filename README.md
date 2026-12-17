@@ -80,7 +80,8 @@ make help           # all targets and options
 | `clean-linux`, `clean-windows`, `clean-raspi` | remove one target |
 
 Each target folder also gets `smon` (a symbolic link to `ekit`, or a copy of `ekit.exe`
-on Windows) and `test/` (the [self test](#self-test)).
+on Windows). The binary is stripped; `build/<target>/obj/ekit` (`ekit.exe`) is the same binary
+with the debug information (for gdb). The [self test](#self-test) is in the binary.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -133,15 +134,24 @@ ssh pi@raspberrypi 'cd ~/bin && ln -sf ekit smon'
 
 ## Self test
 
-`make` also copies the self test next to each binary, in `build/<target>/test/`.
-Copy the whole `build/<target>/` folder to the target machine and run the test there:
-it lists which features work in that environment.
+The self test is in the binary (LZ4 compressed, like the `--help-misc` text): copy `ekit`
+(`ekit.exe`) and `smon` to the target machine and run `ekit test` there.
+It lists which features work in that environment.
 
 ~~~text
-scp -r build/raspi pi@raspberrypi:~/embkit     # ekit, smon and test/
-ssh pi@raspberrypi ~/embkit/test/run.sh        # Linux / Raspberry Pi
-test\run.bat                                   # Windows (in the copied windows folder)
+scp build/raspi/ekit pi@raspberrypi:~/bin/     # smon: ln -s ekit ~/bin/smon
+ssh pi@raspberrypi ~/bin/ekit test             # Linux / Raspberry Pi
+ekit test                                      # Windows
 ~~~
+
+`ekit test` writes the scripts to a temporary directory, runs them and removes the directory.
+
+| Command | Meaning |
+| --- | --- |
+| `ekit test [PORT_A [PORT_B]]` | run the self test |
+| `ekit test -d DIR [PORT_A [PORT_B]]` | run it in `DIR` and keep the scripts, `work/` and `result.txt` there |
+| `ekit test -x DIR` | write the scripts to `DIR` only (no run): an example for your own scripts; `ekit run DIR/run.rb` runs them |
+| `ekit test -l` | list the files of the self test |
 
 Each check prints one line, and the summary lists the checks that did not pass:
 
@@ -161,16 +171,17 @@ summary: 113 OK, 0 NG, 1 SKIP
 | `SKIP` | not tested here (e.g. no serial port given) |
 | `INFO` | environment: version, platform, serial ports |
 
-The same lines are written to `test/result.txt` to keep a record. Temporary files go to `test/work/`.
+With `-d DIR`, the same lines are written to `DIR/result.txt` to keep a record, and temporary
+files go to `DIR/work/`.
 
 Serial ports are tested only when given on the command line (same strings as for `ekit mon`):
 
 | Command | Test |
 | --- | --- |
-| `run.sh` | no serial port |
-| `run.sh /dev/ttyUSB0` | loop back: connect TX and RX of the port |
-| `run.sh /dev/ttyUSB0 /dev/ttyUSB1` | two ports connected to each other (null modem cable) |
-| `run.bat COM3 COM4` | the same on Windows |
+| `ekit test` | no serial port |
+| `ekit test /dev/ttyUSB0` | loop back: connect TX and RX of the port |
+| `ekit test /dev/ttyUSB0 /dev/ttyUSB1` | two ports connected to each other (null modem cable) |
+| `ekit test COM3 COM4` | the same on Windows |
 
 GPIO, I2C and SPI are tested with a device only when these environment variables are set
 (without them, only the checks that do not touch a device are done):
@@ -182,13 +193,14 @@ GPIO, I2C and SPI are tested with a device only when these environment variables
 | `EKIT_TEST_SPI=DEV[,loop]` | transfers; `loop`: MOSI and MISO are connected (the data comes back) |
 
 ~~~text
-EKIT_TEST_GPIO=17,27 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop test/run.sh
+EKIT_TEST_GPIO=23,24 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
 ~~~
 
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
 area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon,
 GPIO / I2C / SPI).
-They can also be run from the source tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
+`make` puts them into the binary (`tools/lz4pack -a`). They can also be run from the source
+tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
 ## Usage
 
@@ -210,6 +222,7 @@ They can also be run from the source tree: `build/linux/ekit run test/run.rb [PO
 | `ekit spi [-s HZ] [-m MODE] DEVICE DATA [r:N]...` | [SPI](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
 | `ekit qr TEXT` | QR code (SVG) | `-3` |
 | `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) | `-m` |
+| `ekit test [-l \| -x DIR \| -d DIR] [PORT_A [PORT_B]]` | [self test](#self-test) in the binary | |
 | `ekit version` (`-v`) | versions | `-v` |
 | `ekit help [SUBCOMMAND \| misc]` (`-h`) | help; `misc`: examples and the mruby test script | `-h`, `--help-misc` |
 
@@ -866,12 +879,12 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
-| `Source/help.txt`, `help.s` | text of `--help-misc` (LZ4 compressed into the binary) |
+| `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |
 | `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
-| `tools/lz4pack.c` | build tool for the `--help-misc` text |
-| `test/` | self test (`run.rb`, `t_*.rb`, `run.sh`, `run.bat`): copied to `build/<target>/test/` |
+| `tools/lz4pack.c` | build tool for the `--help-misc` text and the self test (LZ4) |
+| `test/` | self test (`run.rb`, `t_*.rb`, `data/`): LZ4 compressed into the binary (`ekit test`) |
 | `test-script/` | mruby script samples |
 | `build/` | build outputs (not committed) |

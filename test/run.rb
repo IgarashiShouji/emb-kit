@@ -1,8 +1,8 @@
 # embkit self test
 #
-#   test/run.sh  [PORT_A [PORT_B]]          (Linux / Raspberry Pi)
-#   test\run.bat [PORT_A [PORT_B]]          (Windows)
-#   ekit run test/run.rb [PORT_A [PORT_B]]  (the same)
+#   ekit test [PORT_A [PORT_B]]             (these scripts are in the binary)
+#   ekit test -x DIR                        (write them to DIR)
+#   ekit run DIR/run.rb [PORT_A [PORT_B]]   (the same as ekit test)
 #
 # ekit and smon must be next to each other (they are the same binary).
 #
@@ -86,6 +86,10 @@ end
 # ---------------------------------------------------------------------------- environment
 $t_windows = (ENV['OS'] == 'Windows_NT')
 $t_prog    = Core.prog
+# a relative path of the binary (build/linux/ekit test): from here, before the chdir below
+if $t_prog =~ /[\/\\]/ && $t_prog !~ /\A([\/\\]|[A-Za-z]:)/
+  $t_prog = Dir.pwd + '/' + $t_prog
+end
 $t_ports   = Core.args
 
 def t_platform

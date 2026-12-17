@@ -5,7 +5,7 @@
 #   EKIT_TEST_I2C=BUS,ADDR[,REG]  a device that answers at ADDR. REG: a register that may be written
 #                                 (the value read is written back)
 #   EKIT_TEST_SPI=DEV[,loop]      loop: MOSI and MISO are connected
-#   e.g. EKIT_TEST_GPIO=17,27 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop test/run.sh
+#   e.g. EKIT_TEST_GPIO=23,24 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
 
 def t_env(name)
   v = ENV[name]

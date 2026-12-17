@@ -12,7 +12,7 @@
  * conv, bin, csv and hex2bin are bin2format of MyUtilities (bin2format.cpp).
  * mon, send, edit and run use the application (the built-in mruby scripts and the mruby
  * classes) with the same option names as the smon command line (smon_options()).
- * ports, crc, qr, version and help are done here.
+ * ports, crc, qr, test, version and help are done here.
  */
 
 #include "embkit.hpp"
@@ -20,6 +20,17 @@
 #include "PipeList.hpp"
 #include "bin2format.hpp"
 #include "device.hpp"
+#include "lz4.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+
+/* the self test in the binary (help.s): test/run.rb, test/t_*.rb, test/data/* (Makefile) */
+extern "C"
+{
+extern const char    test_comp[];
+extern unsigned int  test_comp_size;
+}
 
 namespace
 {
@@ -434,6 +445,103 @@ int sub_spi(const std::string & cmd, const SubCommand & sub, int argc, char * ar
     return 0;
 }
 
+/* ---------------------------------------------------------------- test */
+uint32_t le32(const char * src)
+{
+    auto p = reinterpret_cast<const unsigned char *>(src);
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+/* the files of the self test: { name relative to test/, data }
+   (lz4pack -a: the raw size, then one LZ4 block of { name '\0', size, data }...) */
+std::vector<std::pair<std::string, std::string>> test_files(void)
+{
+    std::vector<std::pair<std::string, std::string>> files;
+    if(test_comp_size < 4) { throw std::runtime_error("test: no self test in this binary"); }
+    std::string text(le32(test_comp), '\0');
+    int size = LZ4_decompress_safe(&test_comp[4], &text[0], static_cast<int>(test_comp_size - 4), static_cast<int>(text.size()));
+    if(size != static_cast<int>(text.size())) { throw std::runtime_error("test: the self test in this binary is broken"); }
+    size_t pos = 0;
+    while(pos < text.size())
+    {
+        auto end = text.find('\0', pos);
+        if((std::string::npos == end) || (text.size() < (end + 5))) { throw std::runtime_error("test: the self test in this binary is broken"); }
+        std::string name = text.substr(pos, end - pos);
+        uint32_t len = le32(&text[end + 1]);
+        pos = end + 5;
+        if((text.size() - pos) < len) { throw std::runtime_error("test: the self test in this binary is broken"); }
+        files.emplace_back(name, text.substr(pos, len));
+        pos += len;
+    }
+    return files;
+}
+
+void write_test_files(const std::filesystem::path & dir, const std::vector<std::pair<std::string, std::string>> & files, bool print)
+{
+    for(auto & file : files)
+    {
+        auto path = dir / std::filesystem::path(file.first);
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream fout(path, std::ios::binary | std::ios::trunc);
+        if(!fout.is_open()) { throw std::runtime_error("test: write error: " + path.string()); }
+        fout.write(file.second.data(), static_cast<std::streamsize>(file.second.size()));
+        if(!fout) { throw std::runtime_error("test: write error: " + path.string()); }
+        if(print) { std::cout << path.string() << std::endl; }
+    }
+}
+
+int sub_test(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("list,l",    CmdOptions::NoArg,  "list the files of the self test")
+        .add("extract,x", CmdOptions::String, "write the files of the self test to DIR (no run), e.g. to write a script")
+        .add("dir,d",     CmdOptions::String, "run in DIR and keep the files, work/ and result.txt there (default: a temporary directory, removed at the end)");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    try
+    {
+        auto files = test_files();
+        if(opts.count("list"))
+        {
+            for(auto & file : files) { std::cout << file.first << "  " << file.second.size() << std::endl; }
+            return 0;
+        }
+        if(opts.count("extract"))
+        {
+            write_test_files(opts["extract"].as<std::string>(), files, true);
+            return 0;
+        }
+        bool keep = (0 != opts.count("dir"));
+        std::filesystem::path dir;
+        if(keep) { dir = opts["dir"].as<std::string>(); }
+        else
+        {
+            auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+            dir = std::filesystem::temp_directory_path() / ("ekit-test-" + std::to_string(tick));
+            if(std::filesystem::exists(dir)) { throw std::runtime_error("test: already exists: " + dir.string()); }
+        }
+        dir = std::filesystem::absolute(dir);
+        write_test_files(dir, files, false);
+        CmdOptions app = smon_options(cmd);
+        app.set("mruby-script", (dir / "run.rb").string());
+        for(auto & arg : opts.positional()) { app.push_arg(arg); }
+        auto cwd = std::filesystem::current_path();
+        int status = run_application(argv[0], app);
+        std::filesystem::current_path(cwd);     /* run.rb moves to its directory */
+        if(keep) { std::cout << "result: " << (dir / "result.txt").string() << std::endl; }
+        else
+        {
+            std::error_code err;
+            std::filesystem::remove_all(dir, err);  /* the temporary directory made above */
+        }
+        return status;
+    }
+    catch(const std::exception & exp)
+    {
+        std::cerr << exp.what() << std::endl;
+        return 1;
+    }
+}
+
 /* ---------------------------------------------------------------- version, help */
 int sub_version(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
 {
@@ -473,6 +581,8 @@ const SubCommand sub_commands[] =
       "QR code of TEXT as SVG", sub_qr },
     { "run",     "",        "[-g ms] [-t ms] [--timer2 ms] [--timer3 ms] SCRIPT[,SCRIPT...] [ARGS...]",
       "run mruby scripts; ARGS (options too) are given to the script as Core.args", sub_run },
+    { "test",    "",        "[-l | -x DIR | -d DIR] [PORT_A [PORT_B]]",
+      "self test in this binary (PORT_A: TX-RX loop back, PORT_A PORT_B: connected); -x DIR writes the scripts", sub_test },
     { "version", "",        "",
       "versions of ekit and the libraries", sub_version },
     { "help",    "",        "[SUBCOMMAND | misc]",

@@ -56,7 +56,6 @@ linux_MRUBY      := host
 linux_TOOLCHAIN  :=
 linux_LIBS       := -lpthread
 linux_ASFLAGS    := -Wa,--noexecstack
-linux_STRIP      :=
 
 windows_PREFIX    := $(WINDOWS_PREFIX)
 windows_EXE       := ekit.exe
@@ -67,7 +66,6 @@ windows_MRUBY     := cross-mingw
 windows_TOOLCHAIN := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/windows.cmake
 windows_LIBS      := -lpthread -liconv -lsetupapi -lhid -lksguid -lole32 -lwinmm -ldsound -lws2_32 -liphlpapi
 windows_ASFLAGS   :=
-windows_STRIP     := yes
 
 raspi_PREFIX     := $(RASPI_PREFIX)
 raspi_EXE        := ekit
@@ -78,7 +76,6 @@ raspi_MRUBY      := cross-aarch64
 raspi_TOOLCHAIN  := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/raspi.cmake
 raspi_LIBS       := -lpthread
 raspi_ASFLAGS    := -Wa,--noexecstack
-raspi_STRIP      := yes
 
 # mruby config file of each mruby build (host = Linux)
 MRUBY_CONFIG_host          := mruby-config/host.rb
@@ -107,7 +104,7 @@ help:
 	@echo '  linux           build/linux/ekit        Linux x86_64'
 	@echo '  windows         build/windows/ekit.exe  Windows x86_64 (MXE)'
 	@echo '  raspi           build/raspi/ekit        Raspberry Pi aarch64'
-	@echo '                  (each also gets smon: the same binary, and test/: the self test)'
+	@echo '                  (each also gets smon: the same binary; obj/ekit keeps the debug information)'
 	@echo '  deps            download third party sources'
 	@echo '  doc             doxygen document'
 	@echo '  clean           remove build/'
@@ -180,6 +177,9 @@ $(TOOLS)/lz4pack: tools/lz4pack.c $(LZ4_SRC) $(LZ4_STAMP) | $(TOOLS)
 	$(HOST_CC) -O2 -I lz4/lib -o $@ tools/lz4pack.c $(LZ4_SRC)
 $(GEN)/help.txt.compress: Source/help.txt test-script/test1.rb $(TOOLS)/lz4pack | $(GEN)
 	$(TOOLS)/lz4pack $@ Source/help.txt test-script/test1.rb
+# self test for "ekit test": test/*.rb and test/data/* as an archive (names relative to test/)
+$(GEN)/test.compress: $(TEST_SRC) $(TOOLS)/lz4pack | $(GEN)
+	cd test && ../$(TOOLS)/lz4pack -a ../$@ $(patsubst test/%,%,$(TEST_SRC))
 
 # ------------------------------------------------------------------------------------------ per target rules
 define TARGET_RULES
@@ -188,6 +188,7 @@ $(1)_CC       := $$($(1)_PREFIX)gcc
 $(1)_DIR      := build/$(1)
 $(1)_OBJDIR   := build/$(1)/obj
 $(1)_BIN      := build/$(1)/$$($(1)_EXE)
+$(1)_DBG      := build/$(1)/obj/$$($(1)_EXE)
 $(1)_OXL_DIR  := build/$(1)/OpenXLSX
 $(1)_OXL_LIB  := build/$(1)/OpenXLSX/output/libOpenXLSX-bundled.a
 $(1)_MRB_LIB  := mruby/build/$$($(1)_MRUBY)/lib/libmruby.a
@@ -201,18 +202,13 @@ $(1)_CFLAGS   := -g -pipe $$($(1)_OPT) --input-charset=UTF-8 --exec-charset=UTF-
 $(1)_CXXFLAGS := -std=c++17 $$($(1)_CFLAGS) $$($(1)_INC)
 $(1)_OBJS     := $$(addprefix $$($(1)_OBJDIR)/,$(COMMON_OBJS) $$($(1)_PLATFORM))
 
-$(1)_TEST     := $$(patsubst test/%,build/$(1)/test/%,$(TEST_SRC) test/$$(if $$(filter %.exe,$$($(1)_EXE)),run.bat,run.sh))
 # the same binary as smon: a symbolic link (Linux, Raspberry Pi) or a copy (Windows)
 $(1)_ALIASES  := $$(addprefix build/$(1)/,$$(subst ekit,smon,$$($(1)_EXE)))
 
-$(1): $$($(1)_BIN) $$($(1)_ALIASES) $$($(1)_TEST)
+$(1): $$($(1)_BIN) $$($(1)_ALIASES)
 
 $$($(1)_ALIASES): $$($(1)_BIN)
 	cd build/$(1) && $$($(1)_ALIAS) $$(notdir $$@)
-
-build/$(1)/test/%: test/%
-	@mkdir -p $$(@D)
-	cp -p $$< $$@
 
 clean-$(1):
 	rm -rf $$($(1)_DIR)
@@ -220,9 +216,11 @@ clean-$(1):
 $$($(1)_OBJDIR):
 	mkdir -p $$@
 
-$$($(1)_BIN): $$($(1)_OBJS) $$($(1)_MRB_LIB) $$($(1)_OXL_LIB)
+# obj/ekit keeps the debug information (gdb), build/<target>/ekit is stripped
+$$($(1)_DBG): $$($(1)_OBJS) $$($(1)_MRB_LIB) $$($(1)_OXL_LIB)
 	$$($(1)_CXX) -static -o $$@ $$($(1)_OBJS) -L mruby/build/$$($(1)_MRUBY)/lib -L $$($(1)_OXL_DIR)/output -lmruby -lOpenXLSX-bundled $$($(1)_LIBS)
-	$$(if $$($(1)_STRIP),$$($(1)_PREFIX)strip $$@)
+$$($(1)_BIN): $$($(1)_DBG)
+	$$($(1)_PREFIX)strip -o $$@ $$<
 
 # OpenXLSX: built with cmake in build/<target>/OpenXLSX, as one static library with its
 # dependencies (pugixml, miniz: cmake downloads the versions that OpenXLSX pins)
@@ -244,7 +242,7 @@ $$($(1)_OBJDIR)/%.o: $(GEN)/%.c | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.c | $$($(1)_OBJDIR)
 	$$($(1)_CC) $$($(1)_CFLAGS) -c -o $$@ $$<
-$$($(1)_OBJDIR)/help.o: Source/help.s Source/help.txt $(GEN)/help.txt.compress | $$($(1)_OBJDIR)
+$$($(1)_OBJDIR)/help.o: Source/help.s Source/help.txt $(GEN)/help.txt.compress $(GEN)/test.compress | $$($(1)_OBJDIR)
 	$$($(1)_CC) -c $$($(1)_ASFLAGS) -Wa,-I,Source -Wa,-I,$(GEN) -o $$@ $$<
 $$($(1)_OBJDIR)/qrcodegen.o: $(QRCODE_SRC) $(QRCODE_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
