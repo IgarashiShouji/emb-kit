@@ -10,12 +10,14 @@ This is a data monitor for half duplex serial comminication running on respi, li
  # make -f Makefile.linux
 ~~~
 
-- Rasbery Pi
+- Rasbery Pi (aarch64): cross build on the Linux PC with crossdev (aarch64-unknown-linux-gnu)
 ~~~
  # make -f Makefile.raspi
 ~~~
+  smon-aarch64 is one static binary: copy it to the Raspberry Pi and run.
+  For Raspberry Pi 5 only: make -f Makefile.raspi MARCH=-mcpu=cortex-a76
 
-- WSL + MXE
+- Windows: cross build on the Linux PC (or WSL) with MXE (/opt/mxe)
 ~~~
  # make -f Makefile.cross-wsl
 ~~~

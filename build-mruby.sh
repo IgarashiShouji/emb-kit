@@ -15,6 +15,11 @@ case $SYSTEM in
     export MRUBY_CONFIG=../cross-mingw-winetest.rb
     ruby minirake -m
     ;;
+  "AARCH64")
+    echo "aarch64 Cross Build System"
+    export MRUBY_CONFIG=../cross-aarch64.rb
+    ruby minirake -m
+    ;;
   "MINGW")
     echo "MINGW System"
 #   export MRUBY_CONFIG=../mingw.rb

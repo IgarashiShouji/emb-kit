@@ -14,12 +14,18 @@ fi
 # Windows (MXE) is built in its own directory so that it does not overwrite the Linux build
 BUILD_DIR=build
 [ "MXE" = "$SYSTEM" ] && BUILD_DIR=build-mxe
+[ "AARCH64" = "$SYSTEM" ] && BUILD_DIR=build-aarch64
 [ ! -d OpenXLSX/$BUILD_DIR ] && mkdir -p OpenXLSX/$BUILD_DIR
 cd OpenXLSX/$BUILD_DIR/
 case $SYSTEM in
   "MXE")
     echo "MXE Build System"
     cmake -DCMAKE_TOOLCHAIN_FILE=../../mingw.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-include cstdint" ..
+    make -j$(($(grep processor /proc/cpuinfo | wc -l) + 1))
+    ;;
+  "AARCH64")
+    echo "aarch64 Cross Build System"
+    cmake -DCMAKE_TOOLCHAIN_FILE=../../aarch64.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-include cstdint" ..
     make -j$(($(grep processor /proc/cpuinfo | wc -l) + 1))
     ;;
   "MINGW")

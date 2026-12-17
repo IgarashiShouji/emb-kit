@@ -1,8 +1,10 @@
 # build outputs
 /Objects/
 /Objects-mxe/
+/Objects-aarch64/
 /smon
 /smon.exe
+/smon-aarch64
 # generated from Source/*.rb and Source/help.txt
 /Source/default_options.c
 /Source/default_script.c
