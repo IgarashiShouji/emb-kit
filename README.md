@@ -681,7 +681,9 @@ bin.memcmp(src)                     # 0 if equal (same arguments as memcpy)
 
 ~~~ruby
 bin = BinEdit.new('010203040506070809')
-bin.crc32   # => "40EFAB9E"
+bin.crc32   # => "40EFAB9E"     CRC32 (zlib, the same as crc32 of Python / PHP / zip)
+bin.crc32(2, 4)                     # CRC32 of 4 bytes from address 2
+bin.crc32(6, 3, bin.crc32(2, 4))    # continued: the same as bin.crc32(2, 7)
 bin.crc16   # => "0EB2"   CRC16 for MODBUS RTU
 bin.crc8    # => "98"     x8 + x7 + x6 + x4 + x2 + 1
 bin.sum     # => "D3"     two's complement of the byte sum (Intel HEX; S-record: one's complement, sum - 1)
@@ -730,6 +732,54 @@ The formats are the same as for [`ekit conv`](#data-conversion-conv-csv-bin-hex2
 | `v` | double, little endian | `V` | double, big endian |
 | `a` | text | `A` | text, reversed byte order |
 | `h` | hex string | `H` | hex string, reversed byte order |
+
+#### Intel HEX, S-record
+
+The memory image of an Intel HEX or S-record file, and the image as one of them: what
+`objcopy -I ihex -O binary --gap-fill=0xff --pad-to=...` and `objcopy -I binary -O ihex / srec` do,
+without temporary files.
+
+~~~ruby
+app = BinEdit.hex('app.hex')                      # Intel HEX or S-record (found by the first character)
+                                                  # from the lowest address to the last data, gaps 0xFF
+BinEdit.hex_range('app.hex')                      # => [0x08000000, 0x08012345] (end: next to the last data)
+app = BinEdit.hex('app.hex', 0x08000000, 0x80000) # 512 KiB from 0x08000000, 0xFF where no data
+app = BinEdit.hex('app.mot', 0x08000000, 0x80000, 0x00)   # fill with 0x00
+
+img.save_ihex('image.hex')                        # address 0
+img.save_ihex('image.hex', 0x08000000)            # base address [, bytes in a line (16) [, start address (base)]]
+img.save_srec('image.srec', 0x08000000)           # base address [, bytes in a line (16) [, start address (base) [, S0 text (file name)]]]
+text = img.to_ihex(0x08000000)                    # the text, the same arguments without the file
+text = img.to_srec(0x08000000)
+~~~
+
+- The output is the same as objcopy (line ends CRLF): Intel HEX has extended segment address
+  records below 1 MiB and extended linear address records above, and the start address record
+  if it is not 0; S-record is S1, S2 or S3 by the last address, with the file name in S0.
+- `BinEdit.hex` with `base` and `size` raises an error if data is outside them
+  (`file: data at 0x... is outside ...`). To take a part, read all and copy:
+  `part = BinEdit.new(app, addr - BinEdit.hex_range('app.hex')[0], size)`.
+- A record with a wrong checksum raises an error with the file name and the line.
+
+A flash memory image made in memory (one script for the Makefile rule):
+
+~~~ruby
+# mkimage.rb: ekit run mkimage.rb OUT.bin
+img = BinEdit.new(0x200000, 0xFF)                         # 2 MiB of 0xFF
+img.memcpy(0x000000, BinEdit.hex('boot.hex', 0x00000000, 0x10000))
+img.memcpy(0x010000, BinEdit.hex('app.hex',  0x08000000, 0x80000))
+img.memcpy(0x090000, BinEdit.new('file:fpga.rbf'))
+img.set(0x000000 + 0xFFF0, 'dd', [0x80000, img.crc32(0x010000, 0x80000).to_i(16)])   # size and CRC32 of app
+out = Core.args[0]
+img.save(out)
+img.save_ihex(out.sub(/\.bin\z/, '.hex'))
+img.save_srec(out.sub(/\.bin\z/, '.srec'))
+~~~
+
+~~~make
+image.bin: boot.hex app.hex fpga.rbf mkimage.rb
+	ekit run mkimage.rb $@
+~~~
 
 #### Compress
 
@@ -905,7 +955,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/main.cpp` | application, `Core` class, program main |
 | `Source/ekit.cpp` | ekit sub commands |
 | `Source/bin2format.cpp` | `conv`, `csv`, `bin`, `hex2bin` (bin2format of MyUtilities, with `CppUtilities.hpp`) |
-| `Source/binedit.cpp`, `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
+| `Source/binedit.cpp`, `hexfile.cpp` (Intel HEX, S-record), `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
 | `Source/device.cpp` | mruby classes `Gpio`, `I2c`, `Spi` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
 | `Source/linux-device.cpp`, `mingw-device.cpp` | GPIO, I2C, SPI for Linux / Raspberry Pi (Windows: not supported) |

@@ -786,6 +786,7 @@ extern const struct mrb_data_type mrb_xlsx_context_type;
 
 /* -- C++ objects of a Ruby value (nullptr if the value is not one) -- */
 BinaryControl * get_bedit_ptr(mrb_value & argv);
+void embkit_init_bedit_hex(mrb_state * mrb, struct RClass * bedit_class);  /* hexfile.cpp */
 SerialMonitor * get_smon_ptr(mrb_value & argv);
 
 /* -- program main (main.cpp) and the ekit sub commands (ekit.cpp) -- */

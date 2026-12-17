@@ -67,3 +67,30 @@ test('new / write / set / get with a part of a long String', ['01020304050607080
   s.set(0, fmt[0, 1], [1])            # format "b"
   [BinEdit.new(line[1..-3]).dump, w.dump, s.length, BinEdit.new('0102').get(0, fmt[0, 1])]
 end
+
+# Intel HEX / S-record: the same text as objcopy -I binary -O ihex / srec (CRLF)
+hex17 = BinEdit.new('0102030405060708090A0B0C0D0E0F1011')
+test('to_ihex (objcopy -O ihex)', ":100000000102030405060708090A0B0C0D0E0F1068\r\n:0100100011DE\r\n:00000001FF\r\n") { hex17.to_ihex }
+test('to_ihex(base): extended linear address, start address', ":020000040800F2\r\n:08FFF8000102030405060708DD\r\n:020000040801F1\r\n:09000000090A0B0C0D0E0F101182\r\n:040000050800FFF8F8\r\n:00000001FF\r\n") { hex17.to_ihex(0x0800FFF8) }
+test('to_srec(base, width, entry, header) (objcopy -O srec)', "S0090000782E73726563A3\r\nS11300000102030405060708090A0B0C0D0E0F1064\r\nS104001011DA\r\nS9030000FC\r\n") { hex17.to_srec(0, 16, 0, 'x.srec') }
+test('to_srec(base): S3', "S0030000FC\r\nS3150800FFF80102030405060708090A0B0C0D0E0F1063\r\nS3060801000811D7\r\nS7050800FFF8FB\r\n") { hex17.to_srec(0x0800FFF8) }
+test('save_ihex / save_srec, BinEdit.hex, hex_range', [[0x0800FFF8, 0x08010009], 0, 0, 'FF0102', '0F101100']) do
+  hex17.save_ihex(t_work('a.hex'), 0x0800FFF8)
+  hex17.save_srec(t_work('a.srec'), 0x0800FFF8)
+  [BinEdit.hex_range(t_work('a.hex')), BinEdit.hex(t_work('a.hex')).memcmp(hex17), BinEdit.hex(t_work('a.srec')).memcmp(hex17),
+   BinEdit.hex(t_work('a.hex'), 0x0800FFF7, 20).dump(0, 3), BinEdit.hex(t_work('a.srec'), 0x0800FFF8, 18, 0).dump(14, 4)]
+end
+test('BinEdit.hex(base, size, fill): fill and pad', ['00000102', 20]) { b = BinEdit.hex(t_work('a.hex'), 0x0800FFF6, 20, 0); [b.dump(0, 4), b.length] }
+test_raise('BinEdit.hex: data outside base and size', RuntimeError, /outside/) { BinEdit.hex(t_work('a.hex'), 0x0800FFF8, 4) }
+t_write('bad.hex', ":100000000102030405060708090A0B0C0D0E0F1069\n")
+test_raise('BinEdit.hex: checksum error with file:line', RuntimeError, /bad\.hex:1: checksum/) { BinEdit.hex(t_work('bad.hex')) }
+test('crc32 of a range, continued (zlib)', ['CBF43926', 'CBF43926', '9BE3E0A3']) do
+  b = BinEdit.new('313233343536373839')     # "123456789"
+  [b.crc32, b.crc32(4, 5, b.crc32(0, 4)), b.crc32(0, 4)]
+end
+test('to_ihex over 1 MiB: segment 0, then linear', [":02000002F0000C\r\n", ":020000020000FC\r\n:020000040010EA\r\n", 0]) do
+  b = BinEdit.new(0x10000, 0x5A)
+  t = b.to_ihex(0xF8000)
+  File.open(t_work('span.hex'), 'w') { |f| f.write(t) }
+  [t[0, 17], t[t.index(':020000020000FC'), 34], BinEdit.hex(t_work('span.hex')).memcmp(b)]
+end

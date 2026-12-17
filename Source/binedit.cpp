@@ -21,7 +21,6 @@ static mrb_value mrb_bedit_memcmp(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_get(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_set(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_pos(mrb_state * mrb, mrb_value self);
-static mrb_value mrb_bedit_crc32(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_crc16(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_crc8(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_sum(mrb_state * mrb, mrb_value self);
@@ -579,17 +578,6 @@ mrb_value mrb_bedit_pos(mrb_state * mrb, mrb_value self)
             bedit->set_pos(mrb_integer(argv[0]));
         }
         return mrb_int_value(mrb, bedit->ref_pos());
-    }
-    return mrb_nil_value();
-}
-mrb_value mrb_bedit_crc32(mrb_state * mrb, mrb_value self)
-{
-    BinaryControl * bedit = static_cast<BinaryControl *>(DATA_PTR(self));
-    if(nullptr != bedit)
-    {
-        char temp[9] = { 0 };
-        sprintf(temp, "%08X", bedit->crc32());
-        return mrb_str_new_cstr(mrb, temp);
     }
     return mrb_nil_value();
 }
@@ -1335,7 +1323,6 @@ void embkit_init_bedit(mrb_state * mrb)
     mrb_define_method( mrb, bedit_class, "get",        mrb_guard<mrb_bedit_get>,        MRB_ARGS_ANY()     );
     mrb_define_method( mrb, bedit_class, "set",        mrb_guard<mrb_bedit_set>,        MRB_ARGS_ANY()     );
     mrb_define_method( mrb, bedit_class, "pos",        mrb_guard<mrb_bedit_pos>,        MRB_ARGS_ANY()     );
-    mrb_define_method( mrb, bedit_class, "crc32",      mrb_guard<mrb_bedit_crc32>,      MRB_ARGS_NONE()    );
     mrb_define_method( mrb, bedit_class, "crc16",      mrb_guard<mrb_bedit_crc16>,      MRB_ARGS_NONE()    );
     mrb_define_method( mrb, bedit_class, "crc8",       mrb_guard<mrb_bedit_crc8>,       MRB_ARGS_NONE()    );
     mrb_define_method( mrb, bedit_class, "sum",        mrb_guard<mrb_bedit_sum>,        MRB_ARGS_NONE()    );
@@ -1343,4 +1330,5 @@ void embkit_init_bedit(mrb_state * mrb)
     mrb_define_method( mrb, bedit_class, "compress",   mrb_guard<mrb_bedit_compress>,   MRB_ARGS_NONE()    );
     mrb_define_method( mrb, bedit_class, "uncompress", mrb_guard<mrb_bedit_uncompress>, MRB_ARGS_NONE()    );
     mrb_define_method( mrb, bedit_class, "save",       mrb_guard<mrb_bedit_save>,       MRB_ARGS_ANY()     );
+    embkit_init_bedit_hex(mrb, bedit_class);    /* hexfile.cpp: hex, hex_range, to_ihex, save_ihex, to_srec, save_srec, crc32 */
 }
