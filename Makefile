@@ -26,7 +26,7 @@ export PATH := $(MXE_DIR)/usr/bin:$(PATH)
 
 # ------------------------------------------------------------------------------------------ third party sources
 # versions (tag or commit): change one and `make` updates the clone and rebuilds what uses it
-MRUBY_VERSION    := 3.3.0
+MRUBY_VERSION    := 4.1.1
 OPENXLSX_VERSION := v0.5.1
 QRCODE_VERSION   := v1.8.0
 LZ4_VERSION      := v1.11.1
@@ -61,7 +61,7 @@ windows_OPT       := -Os
 windows_PLATFORM  := mingw-api.o mingw-SerialControl.o
 windows_MRUBY     := cross-mingw
 windows_TOOLCHAIN := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/windows.cmake
-windows_LIBS      := -lpthread -liconv -lsetupapi -lhid -lksguid -lole32 -lwinmm -ldsound -lws2_32
+windows_LIBS      := -lpthread -liconv -lsetupapi -lhid -lksguid -lole32 -lwinmm -ldsound -lws2_32 -liphlpapi
 windows_ASFLAGS   :=
 windows_STRIP     := yes
 
@@ -120,22 +120,27 @@ deps: $(DEPS_SRC)
 
 # ------------------------------------------------------------------------------------------ third party download
 # $(call fetch,dir,url,version): clone if missing, fetch if the version is not there, check it out
+# (with its submodules: mruby 4 has the Prism compiler as one), then apply our fixes in
+# patches/<dir>/<version>-*.patch. Local changes in the clone are discarded by the checkout.
 define fetch
 	test -d $(1)/.git || git clone -q $(2) $(1)
 	git -C $(1) rev-parse -q --verify '$(3)^{commit}' >/dev/null || git -C $(1) fetch -q --tags origin
-	git -C $(1) checkout -q $(3)
-	echo '$(3)' > $@
+	git -C $(1) checkout -q -f $(3)
+	git -C $(1) submodule update -q --init --recursive
+	$(foreach p,$(call patches,$(1),$(3)),git -C $(1) apply $(CURDIR)/$(p)
+	)echo '$(3)' > $@
 endef
-# a stamp is remade only when it does not hold the wanted version
+patches = $(sort $(wildcard patches/$(1)/$(2)-*.patch))
+# a stamp is remade when it does not hold the wanted version, or a patch for it changed
 stamp_force = $(if $(filter $(2),$(shell cat $(1) 2>/dev/null)),,FORCE)
 .PHONY: FORCE
-$(MRUBY_STAMP): $(call stamp_force,$(MRUBY_STAMP),$(MRUBY_VERSION))
+$(MRUBY_STAMP): $(call stamp_force,$(MRUBY_STAMP),$(MRUBY_VERSION)) $(call patches,mruby,$(MRUBY_VERSION))
 	$(call fetch,mruby,https://github.com/mruby/mruby.git,$(MRUBY_VERSION))
-$(OPENXLSX_STAMP): $(call stamp_force,$(OPENXLSX_STAMP),$(OPENXLSX_VERSION))
+$(OPENXLSX_STAMP): $(call stamp_force,$(OPENXLSX_STAMP),$(OPENXLSX_VERSION)) $(call patches,OpenXLSX,$(OPENXLSX_VERSION))
 	$(call fetch,OpenXLSX,https://github.com/troldal/OpenXLSX.git,$(OPENXLSX_VERSION))
-$(QRCODE_STAMP): $(call stamp_force,$(QRCODE_STAMP),$(QRCODE_VERSION))
+$(QRCODE_STAMP): $(call stamp_force,$(QRCODE_STAMP),$(QRCODE_VERSION)) $(call patches,QR-Code-generator,$(QRCODE_VERSION))
 	$(call fetch,QR-Code-generator,https://github.com/nayuki/QR-Code-generator.git,$(QRCODE_VERSION))
-$(LZ4_STAMP): $(call stamp_force,$(LZ4_STAMP),$(LZ4_VERSION))
+$(LZ4_STAMP): $(call stamp_force,$(LZ4_STAMP),$(LZ4_VERSION)) $(call patches,lz4,$(LZ4_VERSION))
 	$(call fetch,lz4,https://github.com/lz4/lz4.git,$(LZ4_VERSION))
 $(QRCODE_SRC): | $(QRCODE_STAMP)
 $(LZ4_SRC): | $(LZ4_STAMP)
@@ -160,7 +165,7 @@ $(GEN) $(TOOLS):
 	mkdir -p $@
 
 $(GEN)/%.c: Source/%.rb $(MRBC) | $(GEN)
-	$(MRBC) -B$* -o $@ $<
+	$(MRBC) -g -B$* -o $@ $<     # -g: file name and line numbers in error messages
 
 # help text for --help-misc: help.txt + test1.rb in one LZ4 block
 $(TOOLS)/lz4pack: tools/lz4pack.c $(LZ4_SRC) $(LZ4_STAMP) | $(TOOLS)

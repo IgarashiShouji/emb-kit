@@ -82,7 +82,7 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 
 | Directory | Source | Version |
 | --- | --- | --- |
-| `mruby/` | <https://github.com/mruby/mruby> | 3.3.0 |
+| `mruby/` | <https://github.com/mruby/mruby> | 4.1.1 (with its submodule Prism) |
 | `OpenXLSX/` | <https://github.com/troldal/OpenXLSX> | v0.5.1 |
 | `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
 | `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
@@ -91,6 +91,9 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ...).
 After changing one, `make` checks out that version in the existing clone and rebuilds what uses it
 (`<directory>/.embkit-version` records the version that is checked out).
+
+Fixes for a third party version are kept in `patches/<directory>/<version>-*.patch` and are
+applied after the checkout (now: mruby 4.1.1, writing to `NUL` on Windows).
 
 mruby is built for each target in `mruby/build/` with the settings in `mruby-config/`.
 OpenXLSX is built in `build/<target>/OpenXLSX/` as one static library together with its
@@ -281,9 +284,9 @@ smon -m script.rb [ARG...]
 smon -m lib.rb,test.rb [ARG...]     # several files, run in order
 ~~~
 
-The script runs with [mruby 3.3](https://mruby.org/) and the classes below.
-Linux and Raspberry Pi have the `default` gem box, `exit` and `Regexp` (mruby-regexp-pcre);
-Windows has the `full-core` gem box and no `Regexp` (use [CppRegexp](#cppregexp)). `ARG`s are given to the script by `Core.args`.
+The script runs with [mruby 4.1](https://mruby.org/) and the classes below.
+All targets have the same gems: the `default` gem box (with `Regexp` of mruby-regexp) and `exit`.
+`ARG`s are given to the script by `Core.args`.
 
 If a script raises an error, smon prints it to stderr with the file name and line number and
 stops (the following files are not run). The exit status is 1 after an error, and the value
@@ -524,6 +527,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/help.txt`, `help.s` | text of `--help-misc` (LZ4 compressed into the binary) |
 | `Include/` | headers (`SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
+| `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text |
 | `test-script/` | mruby script samples |

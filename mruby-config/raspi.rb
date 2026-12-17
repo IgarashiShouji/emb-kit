@@ -10,9 +10,9 @@ MRuby::CrossBuild.new("cross-aarch64") do |conf|
   conf.cxx.command      = "#{conf.host_target}-g++"
   conf.linker.command   = "#{conf.host_target}-gcc"
   conf.archiver.command = "#{conf.host_target}-ar"   # -gcc-ar picks up busybox ar in the sysroot
+  conf.ports :posix                  # HAL ports of mruby-io, -socket, -dir, ... (mruby 4.1)
 
-  conf.gem :github => 'iij/mruby-regexp-pcre'
-  conf.cc.defines << %w(MRB_UTF8_STRING MRB_USE_THREAD_API MRB_USE_MUTEX_API MRB_USE_GVL_API MRB_USE_ATOMIC_API)
+  conf.cc.defines << %w(MRB_UTF8_STRING)
   conf.gembox 'default'
   conf.gem :core => 'mruby-exit'     # Kernel#exit (not in the default gem box)
 end

@@ -857,7 +857,7 @@ static void mrb_xlsx_context_free(mrb_state * mrb, void * ptr);
 
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.09";
+static const char *  SoftwareRevision = "0.15.10";
 static const struct mrb_data_type mrb_core_context_type =
 {
     "mrb_core_context",         mrb_core_context_free
@@ -1353,9 +1353,9 @@ public:
             mrb_define_module_function(mrb, core_class, "tick",      mrb_core_tick,             MRB_ARGS_ANY()     );
             mrb_define_module_function(mrb, core_class, "date",      mrb_core_date,             MRB_ARGS_ANY()     );
             mrb_define_module_function(mrb, core_class, "gets",      mrb_core_gets,             MRB_ARGS_ANY()     );
-            mrb_define_module_function(mrb, core_class, "exists",    mrb_core_exists,           MRB_ARGS_ARG(1, 1) );
-            mrb_define_module_function(mrb, core_class, "timestamp", mrb_core_file_timestamp,   MRB_ARGS_ARG(1, 1) );
-            mrb_define_module_function(mrb, core_class, "makeQR",    mrb_core_make_qr,          MRB_ARGS_ARG(1, 1) );
+            mrb_define_module_function(mrb, core_class, "exists",    mrb_core_exists,           MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "timestamp", mrb_core_file_timestamp,   MRB_ARGS_ANY()     );
+            mrb_define_module_function(mrb, core_class, "makeQR",    mrb_core_make_qr,          MRB_ARGS_ANY()     );
             mrb_define_module_function(mrb, core_class, "args",      mrb_core_get_args,         MRB_ARGS_NONE()    );
             mrb_define_module_function(mrb, core_class, "opts",      mrb_core_get_opts,         MRB_ARGS_NONE()    );
             mrb_define_module_function(mrb, core_class, "prog",      mrb_core_prog,             MRB_ARGS_NONE()    );
@@ -1364,7 +1364,7 @@ public:
             struct RClass * bedit_class = mrb_define_class(mrb, "BinEdit", mrb->object_class);
             mrb_define_method( mrb, bedit_class, "initialize", mrb_bedit_initialize, MRB_ARGS_ANY()     );
             mrb_define_method( mrb, bedit_class, "length",     mrb_bedit_length,     MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "resize",     mrb_bedit_resize,     MRB_ARGS_ARG(1, 1) );
+            mrb_define_method( mrb, bedit_class, "resize",     mrb_bedit_resize,     MRB_ARGS_ANY()     );
             mrb_define_method( mrb, bedit_class, "dump",       mrb_bedit_dump,       MRB_ARGS_ANY()     );
             mrb_define_method( mrb, bedit_class, "write",      mrb_bedit_write,      MRB_ARGS_ANY()     );
             mrb_define_method( mrb, bedit_class, "memset",     mrb_bedit_memset,     MRB_ARGS_ANY()     );
@@ -1380,7 +1380,7 @@ public:
             mrb_define_method( mrb, bedit_class, "xsum",       mrb_bedit_xsum,       MRB_ARGS_NONE()    );
             mrb_define_method( mrb, bedit_class, "compress",   mrb_bedit_compress,   MRB_ARGS_NONE()    );
             mrb_define_method( mrb, bedit_class, "uncompress", mrb_bedit_uncompress, MRB_ARGS_NONE()    );
-            mrb_define_method( mrb, bedit_class, "save",       mrb_bedit_save,       MRB_ARGS_ARG(1, 1) );
+            mrb_define_method( mrb, bedit_class, "save",       mrb_bedit_save,       MRB_ARGS_ANY()     );
 
             /* Class CppRegexp */
             struct RClass * cppregexp_class = mrb_define_class(mrb, "CppRegexp", mrb->object_class);
@@ -1394,8 +1394,8 @@ public:
             mrb_define_method( mrb, cppregexp_class, "match",      mrb_cppregexp_match,      MRB_ARGS_ANY()     );
             mrb_define_method( mrb, cppregexp_class, "grep",       mrb_cppregexp_grep,       MRB_ARGS_ANY()     );
             mrb_define_method( mrb, cppregexp_class, "replace",    mrb_cppregexp_replace,    MRB_ARGS_ANY()     );
-            mrb_define_method( mrb, cppregexp_class, "select",     mrb_cppregexp_select,     MRB_ARGS_ARG(1, 1) );
-            mrb_define_method( mrb, cppregexp_class, "split",      mrb_cppregexp_split,      MRB_ARGS_ARG(1, 1) );
+            mrb_define_method( mrb, cppregexp_class, "select",     mrb_cppregexp_select,     MRB_ARGS_ANY()     );
+            mrb_define_method( mrb, cppregexp_class, "split",      mrb_cppregexp_split,      MRB_ARGS_ANY()     );
 
             /* Class Thread */
             struct RClass * thread_class = mrb_define_class(mrb, "WorkerThread", mrb->object_class);
@@ -1403,7 +1403,7 @@ public:
             mrb_define_const(mrb, thread_class, "WAKEUP",    mrb_fixnum_value(WorkerThread::Wakeup)   );
             mrb_define_const(mrb, thread_class, "RUN",       mrb_fixnum_value(WorkerThread::Run)      );
             mrb_define_const(mrb, thread_class, "WAIT_JOIN", mrb_fixnum_value(WorkerThread::WaitStop) );
-            mrb_define_module_function( mrb, thread_class, "ms_sleep", mrb_thread_ms_sleep, MRB_ARGS_ARG(1, 1) );
+            mrb_define_module_function( mrb, thread_class, "ms_sleep", mrb_thread_ms_sleep, MRB_ARGS_ANY()     );
             mrb_define_method(mrb, thread_class, "initialize",  mrb_thread_initialize,      MRB_ARGS_NONE()   );
             mrb_define_method(mrb, thread_class, "state",       mrb_thread_state,           MRB_ARGS_ANY()    );
             mrb_define_method(mrb, thread_class, "start",       mrb_thread_start,           MRB_ARGS_ANY()    );
@@ -1413,7 +1413,7 @@ public:
             mrb_define_method(mrb, thread_class, "join",        mrb_thread_join,            MRB_ARGS_ANY()    );
             mrb_define_method(mrb, thread_class, "stop",        mrb_thread_stop,            MRB_ARGS_NONE()   );
             mrb_define_method(mrb, thread_class, "fifo_push",   mrb_thread_fifo_push,       MRB_ARGS_ANY()    );
-            mrb_define_method(mrb, thread_class, "fifo_pop",    mrb_thread_fifo_pop,        MRB_ARGS_ARG(1, 1));
+            mrb_define_method(mrb, thread_class, "fifo_pop",    mrb_thread_fifo_pop,        MRB_ARGS_ANY()    );
             mrb_define_method(mrb, thread_class, "fifo_len",    mrb_thread_fifo_len,        MRB_ARGS_NONE()   );
             mrb_define_method(mrb, thread_class, "fifo_wait",   mrb_thread_fifo_wait,       MRB_ARGS_NONE()   );
 
@@ -1430,7 +1430,7 @@ public:
             mrb_define_const(  mrb, smon_class, "NONE",             mrb_fixnum_value(SerialMonitor::NONE)               );
             mrb_define_module_function(mrb, smon_class, "comlist",  mrb_smon_comlist,       MRB_ARGS_ANY()              );
             mrb_define_module_function(mrb, smon_class, "pipelist", mrb_smon_pipelist,      MRB_ARGS_ANY()              );
-            mrb_define_method( mrb, smon_class, "initialize",       mrb_smon_initialize,    MRB_ARGS_REQ( 2 )           );
+            mrb_define_method( mrb, smon_class, "initialize",       mrb_smon_initialize,    MRB_ARGS_ANY()              );
             mrb_define_method( mrb, smon_class, "send",             mrb_smon_send,          MRB_ARGS_ANY()              );
             mrb_define_method( mrb, smon_class, "read_wait",        mrb_smon_read_wait,     MRB_ARGS_ANY()              );
             mrb_define_method( mrb, smon_class, "close",            mrb_smon_close,         MRB_ARGS_NONE()             );
@@ -1441,11 +1441,11 @@ public:
             mrb_define_method( mrb, xlsx_class, "initialize",       mrb_xlsx_initialize,        MRB_ARGS_NONE()         );
             mrb_define_method( mrb, xlsx_class, "create",           mrb_xlsx_create,            MRB_ARGS_ANY()          );
             mrb_define_method( mrb, xlsx_class, "open",             mrb_xlsx_open,              MRB_ARGS_ANY()          );
-            mrb_define_method( mrb, xlsx_class, "sheet",            mrb_xlsx_worksheet,         MRB_ARGS_ARG( 1, 1 )    );
+            mrb_define_method( mrb, xlsx_class, "sheet",            mrb_xlsx_worksheet,         MRB_ARGS_ANY()          );
             mrb_define_method( mrb, xlsx_class, "sheet_names",      mrb_xlsx_sheet_names,       MRB_ARGS_NONE()         );
-            mrb_define_method( mrb, xlsx_class, "setSheetName",     mrb_xlsx_set_seet_name,     MRB_ARGS_ARG( 1, 1 )    );
-            mrb_define_method( mrb, xlsx_class, "set_value",        mrb_xlsx_set_value,         MRB_ARGS_ARG( 2, 1 )    );
-            mrb_define_method( mrb, xlsx_class, "cell",             mrb_xlsx_cell,              MRB_ARGS_ARG( 1, 1 )    );
+            mrb_define_method( mrb, xlsx_class, "setSheetName",     mrb_xlsx_set_seet_name,     MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "set_value",        mrb_xlsx_set_value,         MRB_ARGS_ANY()          );
+            mrb_define_method( mrb, xlsx_class, "cell",             mrb_xlsx_cell,              MRB_ARGS_ANY()          );
             mrb_define_method( mrb, xlsx_class, "save",             mrb_xlsx_save,              MRB_ARGS_NONE()         );
 
             /* exec mRuby Script */

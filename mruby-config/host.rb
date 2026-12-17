@@ -15,10 +15,9 @@ MRuby::Build.new do |conf|
 #  conf.gem :mgem => 'mruby-thread'
 #  conf.gem :github => 'mattn/mruby-onig-regexp'
   #conf.gem :git => 'git@github.com:mattn/mruby-onig-regexp.git', :branch => 'master', :options => '-v'
-  conf.gem :github => 'iij/mruby-regexp-pcre'
-  conf.cc.defines << %w(MRB_UTF8_STRING MRB_USE_THREAD_API MRB_USE_MUTEX_API MRB_USE_GVL_API MRB_USE_ATOMIC_API)
+  conf.cc.defines << %w(MRB_UTF8_STRING)
 
-  # include the GEM box
+  # include the GEM box (Regexp comes from mruby-regexp in it since mruby 4.1)
   conf.gembox 'default'
   conf.gem :core => 'mruby-exit'     # Kernel#exit (not in the default gem box)
 
