@@ -14,4 +14,5 @@ MRuby::CrossBuild.new("cross-aarch64") do |conf|
   conf.gem :github => 'iij/mruby-regexp-pcre'
   conf.cc.defines << %w(MRB_UTF8_STRING MRB_USE_THREAD_API MRB_USE_MUTEX_API MRB_USE_GVL_API MRB_USE_ATOMIC_API)
   conf.gembox 'default'
+  conf.gem :core => 'mruby-exit'     # Kernel#exit (not in the default gem box)
 end

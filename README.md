@@ -128,7 +128,6 @@ smon.exe [Options]:
   -1 [ --oneline ]          1 line command
   -2 [ --bin-edit ]         binary command editor
   -3 [ --makeQR ] arg       make QR code of svg
-  --read-bin-to-xlsx        read binary to xlsx file
   -m [ --mruby-script ] arg execute mruby script
   -v [ --version ]          print version
   -h [ --help ]             help
@@ -277,8 +276,21 @@ smon -m lib.rb,test.rb [ARG...]     # several files, run in order
 ~~~
 
 The script runs with [mruby 3.3](https://mruby.org/) and the classes below.
-Linux and Raspberry Pi have the `default` gem box and `Regexp` (mruby-regexp-pcre);
+Linux and Raspberry Pi have the `default` gem box, `exit` and `Regexp` (mruby-regexp-pcre);
 Windows has the `full-core` gem box and no `Regexp` (use [CppRegexp](#cppregexp)). `ARG`s are given to the script by `Core.args`.
+
+If a script raises an error, smon prints it to stderr with the file name and line number and
+stops (the following files are not run). The exit status is 1 after an error, and the value
+given to `exit` otherwise.
+
+~~~text
+$ smon -m lib.rb,main.rb
+trace (most recent call last):
+	[1] main.rb:2
+lib.rb:2:in helper: undefined method 'no_such_method' (NoMethodError)
+$ smon -m bad.rb
+bad.rb:3:0: syntax error, unexpected end of file
+~~~
 
 The built-in scripts are good examples:
 [`Source/default_script.rb`](Source/default_script.rb) (the serial monitor) and
@@ -488,12 +500,6 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 
 ## Known issues
 
-- An error in a script (`-m`) is not printed: the script stops silently.
-  Use `begin` / `rescue` and print the exception while developing a script.
-- `--read-bin-to-xlsx` does not work: the script calls `Core.new`, which does not exist.
-- The scripts in `test-script/` use classes that no longer exist (`Args`, `Smon.send_wait`, ...).
-- `CppRegexp#===` and `CppRegexp#=~` always return `false`.
-- `bin.write(hex)` without an address can write one more byte than the data.
 - The static Linux / Raspberry Pi binaries need the glibc shared libraries at run time only for
   `File.expand_path('~user')` and host name lookup in sockets (`getpwnam`, `getaddrinfo`).
 - Error messages from Windows are printed in the console code page (CP932 on Japanese Windows).

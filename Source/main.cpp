@@ -45,7 +45,9 @@
 #include <mruby/data.h>
 #include <mruby/data.h>
 #include <mruby/dump.h>
+#include <mruby/error.h>
 #include <mruby/hash.h>
+#include <mruby/presym.h>
 #include <mruby/proc.h>
 #include <mruby/range.h>
 #include <mruby/string.h>
@@ -855,7 +857,7 @@ static void mrb_xlsx_context_free(mrb_state * mrb, void * ptr);
 
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.07";
+static const char *  SoftwareRevision = "0.15.08";
 static const struct mrb_data_type mrb_core_context_type =
 {
     "mrb_core_context",         mrb_core_context_free
@@ -989,7 +991,6 @@ public:
         if(opts.count("oneline"))          { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "oneline"),          mrb_str_new_cstr(mrb, (opts["oneline"].as<std::string>()).c_str()));          }
         if(opts.count("bin-edit"))         { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "bin-edit"),         mrb_str_new_cstr(mrb, (opts["bin-edit"].as<std::string>()).c_str()));         }
         if(opts.count("makeQR"))           { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "makeQR"),           mrb_str_new_cstr(mrb, (opts["makeQR"].as<std::string>()).c_str()));           }
-        if(opts.count("read-bin-to-xlsx")) { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "read-bin-to-xlsx"), mrb_str_new_cstr(mrb, (opts["read-bin-to-xlsx"].as<std::string>()).c_str())); }
         if(opts.count("mruby-script"))     { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "mruby-script"),     mrb_str_new_cstr(mrb, (opts["mruby-script"].as<std::string>()).c_str()));     }
         if(opts.count("version"))          { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "version"),          mrb_str_new_cstr(mrb, (opts["version"].as<std::string>()).c_str()));          }
         if(opts.count("help"))             { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "help"),             mrb_str_new_cstr(mrb, (opts["help"].as<std::string>()).c_str()));             }
@@ -1298,8 +1299,31 @@ public:
         return self;
     }
 
-    void main(void)
+    /* Check the result of a script run. Returns true if the next script may run.
+       A Ruby `exit` stops with its status; any other exception is printed
+       (class, message and file:line backtrace) and stops with status 1. */
+    static bool script_result(mrb_state * mrb, mrbc_context * ctx, int & status)
     {
+        if(nullptr == mrb->exc) { return true; }
+        mrb_value exc = mrb_obj_value(mrb->exc);
+        if(MRB_EXC_EXIT_P(mrb->exc))
+        {
+            status = MRB_EXC_EXIT_STATUS(mrb, mrb_obj_ptr(exc));
+        }
+        else
+        {
+            /* syntax errors are already printed by the parser with file:line */
+            fflush(stdout);     /* keep the order of script output and the error */
+            if((nullptr == ctx) || (0 == ctx->parser_nerr)) { mrb_print_error(mrb); }
+            status = 1;
+        }
+        mrb->exc = nullptr;
+        return false;
+    }
+
+    int main(void)
+    {
+        int status = 0;
         if(opts.count("gap"))
         {
             unsigned int val = opts["gap"].as<unsigned int>();
@@ -1427,7 +1451,11 @@ public:
             /* exec mRuby Script */
             extern const uint8_t default_options[];
             mrb_load_irep(mrb, default_options);
-            if(opts.count("mruby-script"))
+            if(!script_result(mrb, nullptr, status))
+            {
+                /* exit or error in the built-in option handling */
+            }
+            else if(opts.count("mruby-script"))
             {
                 std::string mruby_fnames = opts["mruby-script"].as<std::string>();
                 std::regex reg(",");
@@ -1437,11 +1465,17 @@ public:
                     if(fin.is_open())
                     {
                         std::string script((std::istreambuf_iterator<char>(fin)), std::istreambuf_iterator<char>());
-                        mrb_load_string(mrb, script.c_str());
+                        mrbc_context * ctx = mrbc_context_new(mrb);
+                        mrbc_filename(mrb, ctx, fname.c_str());
+                        mrb_load_nstring_cxt(mrb, script.data(), script.size(), ctx);
+                        bool next = script_result(mrb, ctx, status);
+                        mrbc_context_free(mrb, ctx);
+                        if(!next) { break; }
                     }
                     else
                     {
-                        printf("file open error: %s\n", fname.c_str());
+                        fprintf(stderr, "file open error: %s\n", fname.c_str());
+                        status = 1;
                         break;
                     }
                 }
@@ -1450,9 +1484,11 @@ public:
             {
                 extern const uint8_t default_script[];
                 mrb_load_irep(mrb, default_script);
+                script_result(mrb, nullptr, status);
             }
             mrb_close(mrb);
         }
+        return status;
     }
 };
 Application * Application::obj = nullptr;
@@ -3378,7 +3414,7 @@ void BinaryControl::alloc(size_t size)
     compress_size = 0;
     pos           = 0;
     if( nullptr != data ) { std::free(data); data = nullptr;                        }
-    if( 0 < size )        { data = static_cast<unsigned char *>(std::malloc(size)); }
+    if( 0 < size )        { data = static_cast<unsigned char *>(std::calloc(size, 1)); }
 }
 
 size_t BinaryControl::resize(size_t size)
@@ -3388,6 +3424,7 @@ size_t BinaryControl::resize(size_t size)
         auto temp = std::realloc(data, size);
         if(nullptr == temp) { return length; }
         data = static_cast<unsigned char *>(temp);
+        std::memset(&(data[length]), 0, size - length);     /* new area is zero */
     }
     this->length = size;
     return this->length;
@@ -3521,7 +3558,7 @@ uint32_t BinaryControl::memset(mrb_int address, mrb_int set_data, mrb_int sz)
     auto size = this->size();
     if(address < size)
     {
-        len = address - size;
+        len = size - address;
         if(sz < len) { len = sz; }
         std::memset(&(data[address]), static_cast<uint8_t>(set_data), len);
     }
@@ -5017,7 +5054,6 @@ int main(int argc, char * argv[])
             .add("oneline,1",        CmdOptions::NoArg,  "1 line command"                                  )
             .add("bin-edit,2",       CmdOptions::NoArg,  "binary command editor"                           )
             .add("makeQR,3",         CmdOptions::String, "make QR code of svg"                             )
-            .add("read-bin-to-xlsx", CmdOptions::NoArg,  "read binary to xlsx file"                        )
             .add("mruby-script,m",   CmdOptions::String, "execute mruby script"                            )
             .add("version,v",        CmdOptions::NoArg,  "print version"                                   )
             .add("help,h",           CmdOptions::NoArg,  "help"                                            )
@@ -5058,9 +5094,9 @@ int main(int argc, char * argv[])
         }
         std::string prog(argv[0]);
         Application app(prog, argmap, arg);
-        app.main();
+        return app.main();
     }
     catch(std::exception & exp) { std::cerr << "exeption: " << exp.what() << std::endl; }
     catch(...)                  { std::cerr << "unknown exeption" << std::endl;         }
-    return 0;
+    return 1;
 }

@@ -20,6 +20,7 @@ MRuby::Build.new do |conf|
 
   # include the GEM box
   conf.gembox 'default'
+  conf.gem :core => 'mruby-exit'     # Kernel#exit (not in the default gem box)
 
   # C compiler settings
   # conf.cc do |cc|
