@@ -98,7 +98,6 @@ inline void OneShotTimer::start(void)
 {
     auto run = [this]()
     {
-        running.store(true);
         while(running.load())
         {
             auto to_id = this->id;
@@ -136,6 +135,8 @@ inline void OneShotTimer::start(void)
         }
         running.store(false);
     };
+    /* set before the thread starts: a stop() right after start() must end it */
+    running.store(true);
     task = std::thread(run);
 }
 inline void OneShotTimer::restart(void)

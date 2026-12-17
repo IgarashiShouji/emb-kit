@@ -608,7 +608,11 @@ void SerialMonitor::reciver(size_t idx)
             }
         } catch(...) { break; }
     }
+    /* stop the time out thread before CLOSE: close() may delete this object as soon as every
+       port is CLOSE, and the timer callback uses it */
+    timeout_evter.stop();
     std::lock_guard<std::mutex> lock(mtx);
+    oneshot[idx] = nullptr;
     rcv_enable.store(false);
     cache[idx].state = CLOSE;
     cache[idx].cnt   = 0;
