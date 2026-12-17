@@ -2,9 +2,9 @@
 # embkit (ekit) build (all targets are built on a Linux PC)
 #
 #   make            build all targets: linux, windows, raspi
-#   make linux      Linux (x86_64)          -> build/linux/smon
-#   make windows    Windows (x86_64, MXE)   -> build/windows/smon.exe
-#   make raspi      Raspberry Pi (aarch64)  -> build/raspi/smon
+#   make linux      Linux (x86_64)          -> build/linux/ekit
+#   make windows    Windows (x86_64, MXE)   -> build/windows/ekit.exe
+#   make raspi      Raspberry Pi (aarch64)  -> build/raspi/ekit
 #   make clean      remove build/
 #   make help       show all targets and options
 #
@@ -30,17 +30,19 @@ MRUBY_VERSION    := 4.1.1
 OPENXLSX_VERSION := v0.5.1
 QRCODE_VERSION   := v1.8.0
 LZ4_VERSION      := v1.11.1
+MYUTIL_VERSION   := 901aa09
 
 # <clone>/.embkit-version holds the version that is checked out
 MRUBY_STAMP    := mruby/.embkit-version
 OPENXLSX_STAMP := OpenXLSX/.embkit-version
 QRCODE_STAMP   := QR-Code-generator/.embkit-version
 LZ4_STAMP      := lz4/.embkit-version
+MYUTIL_STAMP   := MyUtilities/.embkit-version
 
 QRCODE_SRC   := QR-Code-generator/cpp/qrcodegen.cpp
 LZ4_SRC      := lz4/lib/lz4.c
 MYUTIL_SRC   := MyUtilities/Include/Entity.hpp
-DEPS_SRC     := $(MRUBY_STAMP) $(OPENXLSX_STAMP) $(QRCODE_STAMP) $(LZ4_STAMP) $(MYUTIL_SRC)
+DEPS_SRC     := $(MRUBY_STAMP) $(OPENXLSX_STAMP) $(QRCODE_STAMP) $(LZ4_STAMP) $(MYUTIL_STAMP)
 
 # ------------------------------------------------------------------------------------------ targets
 TARGETS := linux windows raspi
@@ -90,7 +92,7 @@ MRBC    := mruby/build/host/bin/mrbc
 HEADERS := $(wildcard Include/*.hpp)
 # self test copied next to each binary (build/<target>/test): run.sh, or run.bat for Windows
 TEST_SRC := $(wildcard test/*.rb test/data/*)
-COMMON_OBJS := main.o ekit.o binedit.o regexp.o thread.o serial.o xlsx.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
+COMMON_OBJS := main.o ekit.o bin2format.o binedit.o regexp.o thread.o serial.o xlsx.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help
 .DELETE_ON_ERROR:
@@ -150,9 +152,9 @@ $(LZ4_STAMP): $(call stamp_force,$(LZ4_STAMP),$(LZ4_VERSION)) $(call patches,lz4
 	$(call fetch,lz4,https://github.com/lz4/lz4.git,$(LZ4_VERSION))
 $(QRCODE_SRC): | $(QRCODE_STAMP)
 $(LZ4_SRC): | $(LZ4_STAMP)
-$(MYUTIL_SRC):
-	git clone https://github.com/IgarashiShouji/MyUtilities.git MyUtilities
-MyUtilities/Source/Entity.cpp MyUtilities/Source/MyUtilities.c MyUtilities/Source/MyConsole.c: | $(MYUTIL_SRC)
+$(MYUTIL_STAMP): $(call stamp_force,$(MYUTIL_STAMP),$(MYUTIL_VERSION)) $(call patches,MyUtilities,$(MYUTIL_VERSION))
+	$(call fetch,MyUtilities,https://github.com/IgarashiShouji/MyUtilities.git,$(MYUTIL_VERSION))
+$(MYUTIL_SRC) MyUtilities/CppUtilities.hpp MyUtilities/Source/Entity.cpp MyUtilities/Source/MyUtilities.c MyUtilities/Source/MyConsole.c: | $(MYUTIL_STAMP)
 
 # ------------------------------------------------------------------------------------------ mruby
 # one mruby tree is shared by all targets: minirake runs are serialized with flock
@@ -237,6 +239,7 @@ $$($(1)_OBJDIR)/main.o: Source/main.cpp $(HEADERS) $$($(1)_MRB_LIB) $$($(1)_OXL_
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -DEMBKIT_OPENXLSX_VERSION='"$(OPENXLSX_VERSION)"' -DEMBKIT_QRCODE_VERSION='"$(QRCODE_VERSION)"' -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.cpp $(HEADERS) $$($(1)_MRB_LIB) $$($(1)_OXL_LIB) | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
+$$($(1)_OBJDIR)/bin2format.o: MyUtilities/CppUtilities.hpp $(MYUTIL_STAMP)
 $$($(1)_OBJDIR)/%.o: $(GEN)/%.c | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.c | $$($(1)_OBJDIR)

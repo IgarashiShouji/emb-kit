@@ -9,6 +9,7 @@
  *
  *   ekit SUBCOMMAND [options] [arguments]       (a link named ek works the same)
  *
+ * conv, bin, csv and hex2bin are bin2format of MyUtilities (bin2format.cpp).
  * mon, send, edit and run use the application (the built-in mruby scripts and the mruby
  * classes) with the same option names as the smon command line (smon_options()).
  * ports, crc, qr, version and help are done here.
@@ -17,6 +18,7 @@
 #include "embkit.hpp"
 #include "ComList.hpp"
 #include "PipeList.hpp"
+#include "bin2format.hpp"
 
 namespace
 {
@@ -186,6 +188,74 @@ int sub_qr(const std::string & cmd, const SubCommand & sub, int argc, char * arg
     return 0;
 }
 
+/* ---------------------------------------------------------------- conv, bin, csv, hex2bin (bin2format) */
+/* the input lines: the file of -f, or the standard input */
+std::istream & input_of(const CmdOptions & opts, std::ifstream & file)
+{
+    if(!opts.count("file")) { return std::cin; }
+    auto name = opts["file"].as<std::string>();
+    file.open(name);
+    if(!file.is_open()) { throw std::runtime_error("file not found: " + name); }
+    return file;
+}
+
+int sub_conv(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("file,f", CmdOptions::String, "input file (default: standard input)")
+        .add("hex,x",  CmdOptions::String, "convert this hex data instead of the input")
+        .add("dump,d", CmdOptions::NoArg,  "print the hex data before the values");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    if(opts.positional().empty()) { return usage_error(cmd, sub, "no format"); }
+    std::ifstream file;
+    std::istringstream hex(opts.count("hex") ? opts["hex"].as<std::string>() : "");
+    std::istream & in = (opts.count("hex") ? hex : input_of(opts, file));
+    b2f::conv(opts.positional(), in, (0 < opts.count("dump")));
+    return 0;
+}
+
+int sub_bin(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("address,a", CmdOptions::NoArg, "print the address of each line");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    auto & pos = opts.positional();
+    if(pos.empty()) { return usage_error(cmd, sub, "no file"); }
+    std::vector<std::string> cmds(pos.begin() + 1, pos.end());
+    if(!b2f::bin(pos[0], cmds, std::cin, (0 < opts.count("address"))))
+    {
+        std::cerr << "file not found: " << pos[0] << std::endl;
+        return 1;
+    }
+    return 0;
+}
+
+int sub_csv(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("file,f", CmdOptions::String, "input file (default: standard input)");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    if(opts.positional().empty()) { return usage_error(cmd, sub, "no format"); }
+    std::ifstream file;
+    b2f::csv(opts.positional(), input_of(opts, file));
+    return 0;
+}
+
+int sub_hex2bin(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("file,f", CmdOptions::String, "input file (default: standard input)");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    if(1 != opts.positional().size()) { return usage_error(cmd, sub, "give one output file"); }
+    std::ifstream file;
+    if(!b2f::hex2bin(opts.positional()[0], input_of(opts, file)))
+    {
+        std::cerr << "file open error: " << opts.positional()[0] << std::endl;
+        return 1;
+    }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- version, help */
 int sub_version(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
 {
@@ -207,6 +277,14 @@ const SubCommand sub_commands[] =
       "list the serial ports (or named pipes) that match every REGEX", sub_ports },
     { "crc",     "",        "[-t crc16|crc8|crc32|sum|xsum] HEX...",
       "check code of hex data (default: MODBUS CRC16)", sub_crc },
+    { "conv",    "",        "[-d] [-f FILE | -x HEX] FORMAT|/REGEX/|s/REGEX/TEXT/|p/REGEX/TEXT/|/REGEX/:FORMAT...",
+      "hex data of each line (or -x) as values in FORMAT, e.g. conv -x 3F800000 F", sub_conv },
+    { "bin",     "",        "[-a] FILE [ADDR:FORMAT[:COUNT] | ADDRh:FORMAT[:COUNT]...]",
+      "binary file as values (no command: read the commands from the standard input until end)", sub_bin },
+    { "csv",     "",        "[-f FILE] FORMAT [/REGEX/ | s/REGEX/TEXT/...]",
+      "comma separated values of each line as hex data in FORMAT, e.g. echo 1,7.0 | csv bF", sub_csv },
+    { "hex2bin", "",        "[-f FILE] OUTFILE",
+      "write the hex data of the lines to a binary file", sub_hex2bin },
     { "qr",      "",        "TEXT",
       "QR code of TEXT as SVG", sub_qr },
     { "run",     "",        "[-g ms] [-t ms] [--timer2 ms] [--timer3 ms] SCRIPT[,SCRIPT...] [ARGS...]",

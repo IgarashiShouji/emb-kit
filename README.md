@@ -24,6 +24,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   - [Serial monitor (`mon`)](#serial-monitor-mon)
   - [One shot send (`send`)](#one-shot-send-send)
   - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
+  - [Data conversion (`conv`, `csv`, `bin`, `hex2bin`)](#data-conversion-conv-csv-bin-hex2bin)
   - [Binary editor (`edit`)](#binary-editor-edit)
   - [smon command line](#smon-command-line)
 - [mruby scripting](#mruby-scripting)
@@ -35,7 +36,9 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
 - Monitor several serial ports at the same time, with a time stamp and gap / time out events
 - Send data from the keyboard while monitoring, or as a one shot command
 - RTS control for RS-485 style half duplex lines
-- CRC32 / CRC16 (MODBUS) / CRC8 / checksum / XOR sum, float conversion
+- CRC32 / CRC16 (MODBUS) / CRC8 / checksum / XOR sum
+- Data conversion between hex data and values (8 to 64 bit integers, float, double, text),
+  for log files, binary files and CSV (bin2format)
 - Binary editor (interactive) and QR code (SVG) generator
 - mruby scripting for test sequences, with binary, regexp, thread, serial and xlsx classes
 
@@ -97,14 +100,16 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 | `OpenXLSX/` | <https://github.com/troldal/OpenXLSX> | v0.5.1 |
 | `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
 | `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
-| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | master |
+| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 901aa09 |
 
-The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ...).
+The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ..., `MYUTIL_VERSION`).
 After changing one, `make` checks out that version in the existing clone and rebuilds what uses it
 (`<directory>/.embkit-version` records the version that is checked out).
 
 Fixes for a third party version are kept in `patches/<directory>/<version>-*.patch` and are
-applied after the checkout (now: mruby 4.1.1, writing to `NUL` on Windows).
+applied after the checkout (now: mruby 4.1.1, writing to `NUL` on Windows; MyUtilities 901aa09,
+`BinaryControl::get` of `CppUtilities.hpp` reads the bytes after the end of the data as 0 instead of
+reading out of the buffer).
 
 mruby is built for each target in `mruby/build/` with the settings in `mruby-config/`.
 OpenXLSX is built in `build/<target>/OpenXLSX/` as one static library together with its
@@ -168,7 +173,7 @@ Serial ports are tested only when given on the command line (same strings as for
 | `run.bat COM3 COM4` | the same on Windows |
 
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
-area: ekit sub commands, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon).
+area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon).
 They can also be run from the source tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
 ## Usage
@@ -182,6 +187,10 @@ They can also be run from the source tree: `build/linux/ekit run test/run.rb [PO
 | `ekit edit` | [binary editor](#binary-editor-edit) | `smon -2`, `smon` |
 | `ekit ports [--pipe] [REGEX...]` | serial ports (or named pipes) | `--comlist`, `--pipelist` |
 | `ekit crc [-t crc16\|crc8\|crc32\|sum\|xsum] HEX...` | check code | `-c`, `--crc8`, `-s` |
+| `ekit conv [-d] [-f FILE \| -x HEX] ARG...` | [hex data to values](#data-conversion-conv-csv-bin-hex2bin) | `-F`, `-f`; bin2format `-m conv` |
+| `ekit csv [-f FILE] FORMAT` | values (CSV) to hex data | bin2format `-m csv` |
+| `ekit bin [-a] FILE [ADDR:FORMAT[:COUNT]...]` | binary file as values | bin2format `-m bin` |
+| `ekit hex2bin [-f FILE] OUTFILE` | hex data to a binary file | bin2format `-m out` |
 | `ekit qr TEXT` | QR code (SVG) | `-3` |
 | `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) | `-m` |
 | `ekit version` (`-v`) | versions | `-v` |
@@ -189,8 +198,8 @@ They can also be run from the source tree: `build/linux/ekit run test/run.rb [PO
 
 - `ekit SUBCOMMAND -h` shows the options of the sub command.
 - Without a sub command, `ekit` prints the help and the exit status is 1.
-- The float conversion of `smon -F` / `-f` moves to `ekit conv` (to come with the bin2format
-  sub commands); until then use `smon -F` / `-f`.
+- `smon -F 3F800000` is `ekit conv -x 3F800000 F` (the value is printed with 7 digits:
+  `1.0000000`).
 
 ### Serial monitor (`mon`)
 
@@ -275,6 +284,96 @@ Without `DATA`, the lines typed in are sent (`quit` to end).
 | `ekit ports [REGEX...]` | port names | serial ports (with the USB serial ID on Linux) that match every REGEX |
 | `ekit ports --pipe [REGEX...]` | pipe names | named pipes (Windows) |
 | `ekit version` | version | versions of ekit and the libraries |
+
+### Data conversion (`conv`, `csv`, `bin`, `hex2bin`)
+
+These are bin2format of [MyUtilities](https://github.com/IgarashiShouji/MyUtilities)
+(`bin2format.cpp`, Revision 0.08.05) as sub commands, with the same arguments and output.
+
+A `FORMAT` is a list of these letters. Lower case is little endian, upper case is big endian.
+
+| Letter | Value | Letter | Value |
+| --- | --- | --- | --- |
+| `c` | 8 bit signed | `b` | 8 bit unsigned |
+| `s` / `S` | 16 bit signed | `w` / `W` | 16 bit unsigned |
+| `i` / `I` | 32 bit signed | `d` / `D` | 32 bit unsigned |
+| `j` / `J` | 64 bit signed | `q` / `Q` | 64 bit unsigned |
+| `f` / `F` | float | `v` / `V` | double |
+| `aN` / `AN` | N bytes of text | `hN` / `HN` | N bytes as hex |
+
+Bytes after the end of the data are read as 0.
+
+#### conv: hex data to values
+
+Each line of the input (the standard input, `-f FILE`, or `-x HEX`) is hex data,
+printed as the values of the `FORMAT` separated by `, ` (`-d`: the hex data first).
+The other arguments are applied to each line in order:
+
+| Argument | Meaning |
+| --- | --- |
+| `FORMAT` | print the values |
+| `/REGEX/` | only the lines that match |
+| `s/REGEX/TEXT/` | replace (`$1` is a group) |
+| `p/REGEX/TEXT/` | print the replaced line before the values |
+| `/REGEX/:FORMAT` | print the values in `FORMAT` if the hex data matches |
+
+~~~text
+$ ekit conv -x 3F800000 F
+1.0000000
+$ echo 00010102 | ekit conv Wh2
+1, 0102
+$ ekit conv -d -x 0001010203040506 wWh4
+0001010203040506, 256, 258, 03040506
+$ cat modbus.log
+Tx: 10:00:00.000 - 010400000001
+Rx: 10:00:00.050 - 0104020A7A
+$ ekit conv -f modbus.log '/[TR]x/' 's/^.* - //' '/^010400/:bbWW' '/^010402/:bbbW'
+1, 4, 0, 1
+1, 4, 2, 2682
+$ ekit conv -f modbus.log '/[TR]x/' 'p/^(\w+):.* - .*/$1: /' 's/^.* - //' bbh2
+Tx: 1, 4, 0000
+Rx: 1, 4, 020A
+~~~
+
+#### csv: values to hex data
+
+~~~text
+$ echo '1, 7.0' | ekit csv bF
+0140E00000
+~~~
+
+`/REGEX/` and `s/REGEX/TEXT/` can be given before the `FORMAT` as for `conv`.
+
+#### bin: a binary file as values
+
+~~~text
+ekit bin [-a] FILE ADDR:FORMAT[:COUNT] ...
+~~~
+
+| Command | Meaning |
+| --- | --- |
+| `16:h8` | from address 16 (decimal) |
+| `0010h:h8:4` | from address 0x10, 4 lines |
+| `00.0h:h16` | addresses 0x000, 0x010, ..., 0x0F0 (`.` is any hex digit) |
+| `00[01]0h:h16`, `00[0-4]0h:h16` | addresses 0x000 and 0x010, 0x000 to 0x040 |
+| `10{3}h:h16` | address 0x1000 (`{3}`: the digit before it 3 times) |
+
+`-a` prints the address of each line. Without commands, they are read from the standard input
+until `end`.
+
+~~~text
+$ ekit bin -a test.bin 0000h:h8:2
+00000000: 0102030405060708
+00000008: 090A0B0C0D0E0F10
+$ ekit bin test.bin 0:wW
+513, 772
+~~~
+
+#### hex2bin: hex data to a binary file
+
+~~~text
+$ echo '1, 7.0' | ekit csv bF | ekit hex2bin test.bin
+~~~
 
 ### Binary editor (`edit`)
 
@@ -620,13 +719,14 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/` | C++ sources and the built-in mruby scripts |
 | `Source/main.cpp` | application, `Core` class, program main |
 | `Source/ekit.cpp` | ekit sub commands |
+| `Source/bin2format.cpp` | `conv`, `csv`, `bin`, `hex2bin` (bin2format of MyUtilities, with `CppUtilities.hpp`) |
 | `Source/binedit.cpp`, `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` (LZ4 compressed into the binary) |
-| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
+| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
