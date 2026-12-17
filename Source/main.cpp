@@ -24,7 +24,7 @@ static mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.22";
+static const char *  SoftwareRevision = "0.15.23";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -386,7 +386,7 @@ mrb_value mrb_core_tick(mrb_state* mrb, mrb_value self)
             break;
         case MRB_TT_STRING:
             {
-                std::string arg(RSTR_PTR(mrb_str_ptr(argv[0])));
+                std::string arg(RSTRING_CSTR(mrb, argv[0]));
                 if(arg == "us")
                 {
                     auto tick = std::chrono::duration_cast<std::chrono::microseconds>(now-temp).count();
@@ -413,7 +413,7 @@ mrb_value mrb_core_date(mrb_state* mrb, mrb_value self)
     if((1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])))
     {
         //std::string time_zone("Asia/Tokyo");
-        std::string time_zone(RSTR_PTR(mrb_str_ptr(argv[0])));
+        std::string time_zone(RSTRING_CSTR(mrb, argv[0]));
         auto tz = std::chrono::locate_zone(time_zone);
         auto ltime = tz->to_local(now);
         std::time_t time = std::chrono::system_clock::to_time_t(tz->to_sys(ltime));
@@ -463,7 +463,7 @@ mrb_value mrb_core_exists(mrb_state* mrb, mrb_value self)
         {
         case MRB_TT_STRING:
             {
-                std::string fname( RSTR_PTR(mrb_str_ptr(argv[0])) );
+                std::string fname( RSTRING_CSTR(mrb, argv[0]) );
                 return mrb_bool_value( std::filesystem::exists(fname) );
             }
             break;
@@ -474,7 +474,7 @@ mrb_value mrb_core_exists(mrb_state* mrb, mrb_value self)
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        std::string fname( RSTR_PTR(mrb_str_ptr(item)) );
+                        std::string fname( RSTRING_CSTR(mrb, item) );
                         if( !std::filesystem::exists(fname))
                         {
                             return mrb_bool_value(false);
@@ -496,7 +496,7 @@ mrb_value mrb_core_exists(mrb_state* mrb, mrb_value self)
     {
         if(MRB_TT_STRING == mrb_type(argv[idx]))
         {
-            std::string fname( RSTR_PTR(mrb_str_ptr(argv[idx])) );
+            std::string fname( RSTRING_CSTR(mrb, argv[idx]) );
             if( !std::filesystem::exists(fname))
             {
                 return mrb_bool_value(false);
@@ -537,7 +537,7 @@ mrb_value mrb_core_file_timestamp(mrb_state* mrb, mrb_value self)
         {
         case MRB_TT_STRING:
             {
-                std::string path( RSTR_PTR(mrb_str_ptr(argv[0])) );
+                std::string path( RSTRING_CSTR(mrb, argv[0]) );
                 return mrb_str_new_cstr(mrb, file_timestamp(path).c_str());
             }
             break;
@@ -549,7 +549,7 @@ mrb_value mrb_core_file_timestamp(mrb_state* mrb, mrb_value self)
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        std::string path( RSTR_PTR(mrb_str_ptr(item)) );
+                        std::string path( RSTRING_CSTR(mrb, item) );
                         mrb_ary_push(mrb, arry, mrb_str_new_cstr(mrb, file_timestamp(path).c_str()));
                     }
                     else
@@ -570,7 +570,7 @@ mrb_value mrb_core_file_timestamp(mrb_state* mrb, mrb_value self)
     {
         if(MRB_TT_STRING == mrb_type(argv[idx]))
         {
-            std::string path( RSTR_PTR(mrb_str_ptr(argv[idx])) );
+            std::string path( RSTRING_CSTR(mrb, argv[idx]) );
             mrb_ary_push(mrb, arry, mrb_str_new_cstr(mrb, file_timestamp(path).c_str()));
         }
         else
@@ -587,7 +587,7 @@ mrb_value mrb_core_make_qr(mrb_state* mrb, mrb_value self)
     mrb_get_args(mrb, "*", &argv, &argc);
     if((1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])))
     {
-        std::string arg( RSTR_PTR(mrb_str_ptr(argv[0])) );
+        std::string arg( RSTRING_CSTR(mrb, argv[0]) );
         if(0 < arg.size())
         {
             auto qr_code = makeQRsvg(arg);

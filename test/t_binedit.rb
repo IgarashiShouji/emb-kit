@@ -57,3 +57,13 @@ test('save / load file', '0102030405') do
   BinEdit.new('0102030405').save(t_work('bin.bin'))
   BinEdit.new("file:#{t_work('bin.bin')}").dump
 end
+# a part of a long String (it shares the memory of the whole String): only that part is used
+test('new / write / set / get with a part of a long String', ['0102030405060708090A0B0C0D0E0F10', '01FF', 1, 1]) do
+  line = ':0102030405060708090A0B0C0D0E0F10F7'
+  fmt  = 'b' + ('w' * 40)
+  w = BinEdit.new(2, 0xFF)
+  w.write(0, line[1, 2])              # "01", not "0102...F7"
+  s = BinEdit.new
+  s.set(0, fmt[0, 1], [1])            # format "b"
+  [BinEdit.new(line[1..-3]).dump, w.dump, s.length, BinEdit.new('0102').get(0, fmt[0, 1])]
+end

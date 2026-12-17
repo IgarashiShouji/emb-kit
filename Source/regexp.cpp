@@ -37,14 +37,14 @@ mrb_value Application::cppregexp_init(mrb_state * mrb, mrb_value self)
         switch(mrb_type(argv[0]))
         {
         case MRB_TT_STRING:
-            regexp = new CppRegexp( RSTR_PTR(mrb_str_ptr(argv[0])) );
+            regexp = new CppRegexp( RSTRING_CSTR(mrb, argv[0]) );
             break;
         case MRB_TT_ARRAY:
             while( !mrb_nil_p( item = mrb_ary_shift(mrb, argv[0])) )
             {
                 if(MRB_TT_STRING == mrb_type(item))
                 {
-                    std::string str( RSTR_PTR(mrb_str_ptr(item)) );
+                    std::string str( RSTRING_CSTR(mrb, item) );
                     arg.push_back( str );
                 }
             }
@@ -57,7 +57,7 @@ mrb_value Application::cppregexp_init(mrb_state * mrb, mrb_value self)
         {
             if(MRB_TT_STRING == mrb_type(argv[idx]))
             {
-                std::string str( RSTR_PTR(mrb_str_ptr(argv[idx])) );
+                std::string str( RSTRING_CSTR(mrb, argv[idx]) );
                 arg.push_back( str );
             }
             regexp = new CppRegexp( arg );
@@ -86,14 +86,14 @@ static mrb_value mrb_cppregexp_reg_match(mrb_state* mrb, mrb_value self)
                 switch(mrb_type(argv[idx]))
                 {
                 case MRB_TT_STRING:
-                    text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                    text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                     break;
                 case MRB_TT_ARRAY:
                     while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                     {
                         if(MRB_TT_STRING == mrb_type(item))
                         {
-                            text.push_back(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                            text.push_back(std::string(RSTRING_CSTR(mrb, item)));
                         }
                     }
                     break;
@@ -105,7 +105,7 @@ static mrb_value mrb_cppregexp_reg_match(mrb_state* mrb, mrb_value self)
             switch(type)
             {
             case MRB_TT_STRING:
-                if(reg.match(std::string(RSTR_PTR(mrb_str_ptr(argv[0])))))
+                if(reg.match(std::string(RSTRING_CSTR(mrb, argv[0]))))
                 {
                     return mrb_bool_value(true);
                 }
@@ -115,7 +115,7 @@ static mrb_value mrb_cppregexp_reg_match(mrb_state* mrb, mrb_value self)
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        std::string str(RSTR_PTR(mrb_str_ptr(item)));
+                        std::string str(RSTRING_CSTR(mrb, item));
                         if(reg.match(str))
                         {
                             return mrb_bool_value(true);
@@ -144,14 +144,14 @@ static mrb_value mrb_cppregexp_reg_grep(mrb_state* mrb, mrb_value self)
             switch(mrb_type(argv[idx]))
             {
             case MRB_TT_STRING:
-                text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                 break;
             case MRB_TT_ARRAY:
                 while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        std::string str(RSTR_PTR(mrb_str_ptr(item)));
+                        std::string str(RSTRING_CSTR(mrb, item));
                         text.push_back(str);
                     }
                 }
@@ -165,14 +165,14 @@ static mrb_value mrb_cppregexp_reg_grep(mrb_state* mrb, mrb_value self)
         switch(mrb_type(argv[0]))
         {
         case MRB_TT_STRING:
-            text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[0]))));
+            text.push_back(std::string(RSTRING_CSTR(mrb, argv[0])));
             break;
         case MRB_TT_ARRAY:
             while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[0])))
             {
                 if(MRB_TT_STRING == mrb_type(item))
                 {
-                    std::string str(RSTR_PTR(mrb_str_ptr(item)));
+                    std::string str(RSTRING_CSTR(mrb, item));
                     text.push_back(str);
                 }
             }
@@ -197,9 +197,9 @@ static mrb_value mrb_cppregexp_reg_replace(mrb_state* mrb, mrb_value self)
       && (MRB_TT_STRING == mrb_type(argv[2])))
     {
         std::list<std::string> text;
-        text.push_back(RSTR_PTR(mrb_str_ptr(argv[0])));
-        CppRegexp reg(RSTR_PTR(mrb_str_ptr(argv[1])));
-        reg.replace(text, RSTR_PTR(mrb_str_ptr(argv[2])));
+        text.push_back(RSTRING_CSTR(mrb, argv[0]));
+        CppRegexp reg(RSTRING_CSTR(mrb, argv[1]));
+        reg.replace(text, RSTRING_CSTR(mrb, argv[2]));
         for(auto & item : text)
         {
             return mrb_str_new_cstr(mrb, item.c_str());
@@ -208,7 +208,7 @@ static mrb_value mrb_cppregexp_reg_replace(mrb_state* mrb, mrb_value self)
     auto arry = mrb_ary_new(mrb);
     if((3 <= argc) && (MRB_TT_STRING == mrb_type(argv[1])))
     {
-        auto str_replace = RSTR_PTR(mrb_str_ptr(argv[1]));
+        auto str_replace = RSTRING_CSTR(mrb, argv[1]);
         std::list<std::string> text;
         mrb_value item;
         for(auto idx = 2; idx < argc; idx ++)
@@ -216,14 +216,14 @@ static mrb_value mrb_cppregexp_reg_replace(mrb_state* mrb, mrb_value self)
             switch(mrb_type(argv[idx]))
             {
             case MRB_TT_STRING:
-                text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                 break;
             case MRB_TT_ARRAY:
                 while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        text.push_back(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                        text.push_back(std::string(RSTRING_CSTR(mrb, item)));
                     }
                 }
                 break;
@@ -236,14 +236,14 @@ static mrb_value mrb_cppregexp_reg_replace(mrb_state* mrb, mrb_value self)
         switch(mrb_type(argv[0]))
         {
         case MRB_TT_STRING:
-            text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[0]))));
+            text.push_back(std::string(RSTRING_CSTR(mrb, argv[0])));
             break;
         case MRB_TT_ARRAY:
             while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[0])))
             {
                 if(MRB_TT_STRING == mrb_type(item))
                 {
-                    std::string str(RSTR_PTR(mrb_str_ptr(item)));
+                    std::string str(RSTRING_CSTR(mrb, item));
                     text.push_back(str);
                 }
             }
@@ -266,7 +266,7 @@ static mrb_value mrb_cppregexp_reg_split(mrb_state* mrb, mrb_value self)
     mrb_get_args(mrb, "&*", &proc, &argv, &argc);
     if((2 <= argc) && (MRB_TT_STRING == mrb_type(argv[0])))
     {
-        std::string str(RSTR_PTR(mrb_str_ptr(argv[0])));
+        std::string str(RSTRING_CSTR(mrb, argv[0]));
         std::list<std::string> text;
         mrb_value item;
         for(auto idx = 1; idx < argc; idx ++)
@@ -274,14 +274,14 @@ static mrb_value mrb_cppregexp_reg_split(mrb_state* mrb, mrb_value self)
             switch(mrb_type(argv[idx]))
             {
             case MRB_TT_STRING:
-                text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                 break;
             case MRB_TT_ARRAY:
                 while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        text.push_back(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                        text.push_back(std::string(RSTRING_CSTR(mrb, item)));
                     }
                 }
                 break;
@@ -303,7 +303,7 @@ static mrb_value mrb_cppregexp_reg_select(mrb_state* mrb, mrb_value self)
     mrb_get_args(mrb, "&*", &proc, &argv, &argc);
     if((2 <= argc) && (MRB_TT_STRING == mrb_type(argv[0])))
     {
-        std::string str(RSTR_PTR(mrb_str_ptr(argv[0])));
+        std::string str(RSTRING_CSTR(mrb, argv[0]));
         std::list<std::string> text;
         mrb_value item;
         for(auto idx = 1; idx < argc; idx ++)
@@ -311,14 +311,14 @@ static mrb_value mrb_cppregexp_reg_select(mrb_state* mrb, mrb_value self)
             switch(mrb_type(argv[idx]))
             {
             case MRB_TT_STRING:
-                text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                 break;
             case MRB_TT_ARRAY:
                 while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        text.push_back(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                        text.push_back(std::string(RSTRING_CSTR(mrb, item)));
                     }
                 }
                 break;
@@ -327,7 +327,7 @@ static mrb_value mrb_cppregexp_reg_select(mrb_state* mrb, mrb_value self)
             }
         }
         CppRegexp reg(text);
-        return mrb_int_value(mrb, reg.select(RSTR_PTR(mrb_str_ptr(argv[0]))));
+        return mrb_int_value(mrb, reg.select(RSTRING_CSTR(mrb, argv[0])));
     }
     return mrb_nil_value();
 }
@@ -357,7 +357,7 @@ mrb_value mrb_cppregexp_match(mrb_state * mrb, mrb_value self)
     mrb_get_args(mrb, "*", &argv, &argc);
     if((nullptr != reg) && (1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])))
     {
-        if(reg->match(RSTR_PTR(mrb_str_ptr(argv[0]))))
+        if(reg->match(RSTRING_CSTR(mrb, argv[0])))
         {
             return mrb_bool_value(true);
         }
@@ -373,14 +373,14 @@ mrb_value mrb_cppregexp_match(mrb_state * mrb, mrb_value self)
             switch(mrb_type(argv[idx]))
             {
             case MRB_TT_STRING:
-                text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                 break;
             case MRB_TT_ARRAY:
                 while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        text.push_back(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                        text.push_back(std::string(RSTRING_CSTR(mrb, item)));
                     }
                 }
                 break;
@@ -410,14 +410,14 @@ mrb_value mrb_cppregexp_grep(mrb_state * mrb, mrb_value self)
             switch(mrb_type(argv[idx]))
             {
             case MRB_TT_STRING:
-                text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                 break;
             case MRB_TT_ARRAY:
                 while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        text.push_back(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                        text.push_back(std::string(RSTRING_CSTR(mrb, item)));
                     }
                 }
                 break;
@@ -440,7 +440,7 @@ mrb_value mrb_cppregexp_replace(mrb_state * mrb, mrb_value self)
     mrb_get_args(mrb, "*", &argv, &argc);
     if((nullptr != reg) && (2 <= argc))
     {
-        const char * rep = RSTR_PTR(mrb_str_ptr(argv[0]));
+        const char * rep = RSTRING_CSTR(mrb, argv[0]);
         std::list<std::string> text;
         for(auto idx = 1; idx < argc; idx ++)
         {
@@ -448,14 +448,14 @@ mrb_value mrb_cppregexp_replace(mrb_state * mrb, mrb_value self)
             switch(mrb_type(argv[idx]))
             {
             case MRB_TT_STRING:
-                text.push_back(std::string(RSTR_PTR(mrb_str_ptr(argv[idx]))));
+                text.push_back(std::string(RSTRING_CSTR(mrb, argv[idx])));
                 break;
             case MRB_TT_ARRAY:
                 while(!mrb_nil_p(item = mrb_ary_shift(mrb, argv[idx])))
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        text.push_back(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                        text.push_back(std::string(RSTRING_CSTR(mrb, item)));
                     }
                 }
                 break;
@@ -480,7 +480,7 @@ mrb_value mrb_cppregexp_select(mrb_state * mrb, mrb_value self)
         mrb_get_args(mrb, "*", &argv, &argc);
         if((1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])))
         {
-            return mrb_int_value(mrb, reg->select(RSTR_PTR(mrb_str_ptr(argv[0]))));
+            return mrb_int_value(mrb, reg->select(RSTRING_CSTR(mrb, argv[0])));
         }
         return mrb_int_value(mrb, reg->length());
     }
@@ -496,7 +496,7 @@ mrb_value mrb_cppregexp_split(mrb_state * mrb, mrb_value self)
         mrb_get_args(mrb, "*", &argv, &argc);
         if((1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])))
         {
-            std::string str(RSTR_PTR(mrb_str_ptr(argv[0])));
+            std::string str(RSTRING_CSTR(mrb, argv[0]));
             for(auto && str : reg->split(str))
             {
                 mrb_ary_push(mrb, arry , mrb_str_new_cstr(mrb, str.c_str()));

@@ -49,7 +49,7 @@ mrb_value Application::bedit_init(mrb_state * mrb, mrb_value self)
             break;
         case MRB_TT_STRING:
             {
-                std::string data(RSTR_PTR(mrb_str_ptr(argv[0])));
+                std::string data(RSTRING_PTR(argv[0]), RSTRING_LEN(argv[0]));
                 bedit = new BinaryControl( data );
             }
             break;
@@ -66,7 +66,7 @@ mrb_value Application::bedit_init(mrb_state * mrb, mrb_value self)
                 {
                 case MRB_TT_STRING:
                     {
-                        std::string data(RSTR_PTR(mrb_str_ptr(item)));
+                        std::string data(RSTRING_PTR(item), RSTRING_LEN(item));
                         auto bin = new BinaryControl(data);
                         list_bin.push_back( bin );
                         list_temp.push_back( bin );
@@ -210,14 +210,14 @@ mrb_value mrb_bedit_write(mrb_state * mrb, mrb_value self)
     {
         mrb_int address = 0;
         mrb_int size = 0;
-        char * data_ptr = nullptr;
+        mrb_value data_val = mrb_nil_value();
         mrb_int argc; mrb_value * argv; mrb_get_args(mrb, "*", &argv, &argc);
         switch(argc)
         {
         case 1:
             if(MRB_TT_STRING == mrb_type(argv[0]))
             {
-                data_ptr = RSTR_PTR( mrb_str_ptr(argv[0]) );
+                data_val = argv[0];
             }
             break;
         case 2:
@@ -225,12 +225,12 @@ mrb_value mrb_bedit_write(mrb_state * mrb, mrb_value self)
                &&(MRB_TT_STRING  == mrb_type(argv[1])))
             {
                 address = mrb_integer(argv[0]);
-                data_ptr = RSTR_PTR( mrb_str_ptr(argv[1]) );
+                data_val = argv[1];
             }
             else if(  (MRB_TT_STRING  == mrb_type(argv[0]))
                     &&(MRB_TT_INTEGER == mrb_type(argv[1])))
             {
-                data_ptr = RSTR_PTR( mrb_str_ptr(argv[0]) );
+                data_val = argv[0];
                 size     = mrb_integer(argv[1]);
             }
             else { }
@@ -241,16 +241,16 @@ mrb_value mrb_bedit_write(mrb_state * mrb, mrb_value self)
                &&(MRB_TT_INTEGER == mrb_type(argv[2])))
             {
                 address  = mrb_integer(argv[0]);
-                data_ptr = RSTR_PTR(mrb_str_ptr(argv[1]));
+                data_val = argv[1];
                 size     = mrb_integer(argv[2]);
             }
             break;
         default:
             break;
         }
-        if(nullptr != data_ptr)
+        if(mrb_string_p(data_val))
         {
-            std::string data(data_ptr);
+            std::string data(RSTRING_PTR(data_val), RSTRING_LEN(data_val));
             if(0 == size)
             {
                 size = data.size() / 2;
@@ -487,27 +487,27 @@ mrb_value mrb_bedit_get(mrb_state * mrb, mrb_value self)
     if(nullptr != bedit)
     {
         mrb_int address = bedit->get_pos();
-        char *  fmt_ptr = nullptr;
+        mrb_value fmt_val = mrb_nil_value();
         mrb_int argc; mrb_value * argv; mrb_get_args(mrb, "*", &argv, &argc);
         switch(argc)
         {
         case 1:
-            if( MRB_TT_STRING == mrb_type(argv[0]) ) { fmt_ptr = RSTR_PTR(mrb_str_ptr(argv[0])); }  // arg 1: format
+            if( MRB_TT_STRING == mrb_type(argv[0]) ) { fmt_val = argv[0]; }  // arg 1: format
             break;
         case 2:
             if(   (MRB_TT_INTEGER == mrb_type(argv[0]))     // arg 1: address
                && (MRB_TT_STRING == mrb_type(argv[1])) )    // arg 2: format
             {
                 address = mrb_integer(argv[0]);
-                fmt_ptr = RSTR_PTR(mrb_str_ptr(argv[1]));
+                fmt_val = argv[1];
             }
             break;
         default:
             break;
         }
-        if(nullptr != fmt_ptr)
+        if(mrb_string_p(fmt_val))
         {
-            std::string fmt(fmt_ptr);
+            std::string fmt(RSTRING_PTR(fmt_val), RSTRING_LEN(fmt_val));
             mrb_value arry = mrb_ary_new(mrb);
             if( bedit->get(mrb, address, fmt, arry) )
             {
@@ -534,7 +534,7 @@ mrb_value mrb_bedit_set(mrb_state * mrb, mrb_value self)
     if(nullptr != bedit)
     {
         mrb_int address = bedit->get_pos();
-        char *  fmt_ptr = nullptr;
+        mrb_value fmt_val = mrb_nil_value();
         mrb_value arry;
         mrb_int argc; mrb_value * argv; mrb_get_args(mrb, "*", &argv, &argc);
         switch(argc)
@@ -543,7 +543,7 @@ mrb_value mrb_bedit_set(mrb_state * mrb, mrb_value self)
             if(  (MRB_TT_STRING == mrb_type(argv[0]))
                &&(MRB_TT_ARRAY  == mrb_type(argv[1])))
             {
-                fmt_ptr = RSTR_PTR(mrb_str_ptr(argv[0]));
+                fmt_val = argv[0];
                 arry = argv[1];
             }
             break;
@@ -553,16 +553,16 @@ mrb_value mrb_bedit_set(mrb_state * mrb, mrb_value self)
                &&(MRB_TT_ARRAY   == mrb_type(argv[2])))
             {
                 address = mrb_integer(argv[0]);
-                fmt_ptr = RSTR_PTR(mrb_str_ptr(argv[1]));
+                fmt_val = argv[1];
                 arry = argv[2];
             }
             break;
         default:
             break;
         }
-        if(nullptr!=fmt_ptr)
+        if(mrb_string_p(fmt_val))
         {
-            std::string fmt(fmt_ptr);
+            std::string fmt(RSTRING_PTR(fmt_val), RSTRING_LEN(fmt_val));
             return mrb_int_value(mrb, bedit->set(mrb, address, fmt, arry));
         }
     }
@@ -665,7 +665,7 @@ mrb_value mrb_bedit_save(mrb_state * mrb, mrb_value self)
         mrb_int argc; mrb_value * argv; mrb_get_args(mrb, "*", &argv, &argc);
         if( (1==argc) && (MRB_TT_STRING == mrb_type(argv[0])) )
         {
-            std::string fname( RSTR_PTR( mrb_str_ptr( argv[0] ) ) );
+            std::string fname( RSTRING_CSTR(mrb, argv[0]) );
             bedit->saveBinaryFile(fname);
         }
     }

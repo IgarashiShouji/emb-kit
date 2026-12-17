@@ -51,7 +51,7 @@ mrb_value mrb_xlsx_create(mrb_state * mrb, mrb_value self)
             OpenXLSXCtrl * xlsx = static_cast<OpenXLSXCtrl *>(DATA_PTR(self));
             if(nullptr != xlsx)
             {
-                std::string fname( RSTR_PTR( mrb_str_ptr( argv[0] ) ) );
+                std::string fname( RSTRING_CSTR(mrb, argv[0]) );
                 xlsx->create(fname);
                 xlsx->workbook();
                 mrb_value result = mrb_yield_argv(mrb, proc, 0, nullptr);
@@ -75,8 +75,7 @@ mrb_value mrb_xlsx_open(mrb_state * mrb, mrb_value self)
         OpenXLSXCtrl * xlsx = static_cast<OpenXLSXCtrl *>(DATA_PTR(self));
         if(nullptr != xlsx)
         {
-            struct RString * s = mrb_str_ptr(argv[0]);
-            std::string fname(RSTR_PTR(s));
+            std::string fname(RSTRING_PTR(argv[0]), RSTRING_LEN(argv[0]));
             xlsx->open(fname);
             xlsx->workbook();
             mrb_value ret = mrb_yield_argv(mrb, proc, 0, nullptr);
@@ -95,7 +94,7 @@ mrb_value mrb_xlsx_worksheet(mrb_state * mrb, mrb_value self)
         mrb_get_args(mrb, "&*", &proc, &argv, &argc);
         if((1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])) && (!mrb_nil_p(proc)))
         {
-            std::string sheet_name( RSTR_PTR(mrb_str_ptr(argv[0])) );
+            std::string sheet_name( RSTRING_CSTR(mrb, argv[0]) );
             xlsx->worksheet(sheet_name);
             return mrb_yield_argv(mrb, proc, 0, nullptr);
         }
@@ -125,7 +124,7 @@ mrb_value mrb_xlsx_set_seet_name(mrb_state * mrb, mrb_value self)
         mrb_get_args(mrb, "*", &argv, &argc);
         if( (1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])) )
         {
-            std::string sheet_name( RSTR_PTR(mrb_str_ptr(argv[0])) );
+            std::string sheet_name( RSTRING_CSTR(mrb, argv[0]) );
             xlsx->set_sheet_name(sheet_name);
         }
     }
@@ -140,7 +139,7 @@ mrb_value mrb_xlsx_set_value(mrb_state * mrb, mrb_value self)
         mrb_get_args(mrb, "*", &argv, &argc);
         if( (2 == argc) && (MRB_TT_STRING == mrb_type(argv[0])) )
         {
-            std::string cel( RSTR_PTR(mrb_str_ptr(argv[0])) );
+            std::string cel( RSTRING_CSTR(mrb, argv[0]) );
             switch( mrb_type( argv[1] ) )
             {
             case MRB_TT_INTEGER:
@@ -157,9 +156,8 @@ mrb_value mrb_xlsx_set_value(mrb_state * mrb, mrb_value self)
                 break;
             case MRB_TT_STRING:
                 {
-                    struct RString * str_value = mrb_str_ptr(argv[1]);
-                    char * value = RSTR_PTR(str_value);
-                    xlsx->set_cell_value(cel, value);
+                    std::string value(RSTRING_PTR(argv[1]), RSTRING_LEN(argv[1]));
+                    xlsx->set_cell_value(cel, &value[0]);
                 }
                 break;
             case MRB_TT_TRUE:   xlsx->set_cell_value(cel, 1); break;
@@ -180,7 +178,7 @@ mrb_value mrb_xlsx_cell(mrb_state * mrb, mrb_value self)
         mrb_get_args(mrb, "*", &argv, &argc);
         if( (1 == argc) && (MRB_TT_STRING == mrb_type(argv[0])) )
         {
-            std::string cell_name( RSTR_PTR(mrb_str_ptr(argv[0])) );
+            std::string cell_name( RSTRING_CSTR(mrb, argv[0]) );
             OpenXLSXCtrl::Data val;
             std::string str; val.str = &str;
             auto type = xlsx->get_cell(cell_name, val);

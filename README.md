@@ -684,7 +684,7 @@ bin = BinEdit.new('010203040506070809')
 bin.crc32   # => "40EFAB9E"
 bin.crc16   # => "0EB2"   CRC16 for MODBUS RTU
 bin.crc8    # => "98"     x8 + x7 + x6 + x4 + x2 + 1
-bin.sum     # => "D3"     two's complement of the byte sum (S-record, Intel HEX)
+bin.sum     # => "D3"     two's complement of the byte sum (Intel HEX; S-record: one's complement, sum - 1)
 bin.xsum    # => "01"     XOR of all bytes
 ~~~
 

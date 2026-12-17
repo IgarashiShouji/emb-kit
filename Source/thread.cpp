@@ -269,7 +269,7 @@ mrb_value WorkerThread::fifo_push(mrb_state * mrb, mrb_value self)
     case 1:
         if(MRB_TT_STRING == mrb_type(argv[0]))
         {
-            std::string str(RSTR_PTR(mrb_str_ptr(argv[0])));
+            std::string str(RSTRING_CSTR(mrb, argv[0]));
             item.str  = str;
             std::lock_guard<std::mutex> lock(mtx_fifo);
             fifo.push_back(item);
@@ -297,7 +297,7 @@ mrb_value WorkerThread::fifo_push(mrb_state * mrb, mrb_value self)
             BinaryControl * bin = get_bedit_ptr(argv[1]);
             if(nullptr != bin)
             {
-                std::string str(RSTR_PTR(mrb_str_ptr(argv[0])));
+                std::string str(RSTRING_CSTR(mrb, argv[0]));
                 item.str  = str;
                 item.data = bin->ptr();
                 item.len  = bin->size();

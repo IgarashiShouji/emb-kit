@@ -31,7 +31,7 @@ mrb_value Application::smon_init(mrb_state * mrb, mrb_value self)
         {
         case MRB_TT_STRING:
             {
-                std::string str(RSTR_PTR(mrb_str_ptr(argv[idx])));
+                std::string str(RSTRING_CSTR(mrb, argv[idx]));
                 ports.push_back(str);
             }
             break;
@@ -40,7 +40,7 @@ mrb_value Application::smon_init(mrb_state * mrb, mrb_value self)
             {
                 if(MRB_TT_STRING == mrb_type(item))
                 {
-                    std::string str(RSTR_PTR(mrb_str_ptr(item)));
+                    std::string str(RSTRING_CSTR(mrb, item));
                     ports.push_back(str);
                 }
             }
@@ -68,7 +68,7 @@ static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self)
         {
         case MRB_TT_STRING:
             {
-                std::regex reg(RSTR_PTR(mrb_str_ptr(argv[idx])));
+                std::regex reg(RSTRING_CSTR(mrb, argv[idx]));
                 std::list<std::string> temp(list);
                 list.clear();
                 for(auto & str : temp)
@@ -88,7 +88,7 @@ static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self)
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        std::string reg_str(RSTR_PTR(mrb_str_ptr(item)));
+                        std::string reg_str(RSTRING_CSTR(mrb, item));
                         regs.push_back(std::regex(reg_str, std::regex_constants::icase));
                     }
                 }
@@ -130,7 +130,7 @@ static mrb_value mrb_smon_pipelist(mrb_state* mrb, mrb_value self)
         {
         case MRB_TT_STRING:
             {
-                std::regex reg(RSTR_PTR(mrb_str_ptr(argv[idx])));
+                std::regex reg(RSTRING_CSTR(mrb, argv[idx]));
                 std::list<std::string> temp(list);
                 list.clear();
                 for(auto & str : temp)
@@ -150,7 +150,7 @@ static mrb_value mrb_smon_pipelist(mrb_state* mrb, mrb_value self)
                 {
                     if(MRB_TT_STRING == mrb_type(item))
                     {
-                        std::string reg_str(RSTR_PTR(mrb_str_ptr(item)));
+                        std::string reg_str(RSTRING_CSTR(mrb, item));
                         regs.push_back(std::regex(reg_str, std::regex_constants::icase));
                     }
                 }
@@ -203,19 +203,19 @@ mrb_value mrb_smon_send(mrb_state * mrb, mrb_value self)
         switch(argc)
         {
         case 1:
-            if(MRB_TT_STRING == mrb_type(argv[0])) { data = RSTR_PTR(mrb_str_ptr(argv[0])); }
+            if(MRB_TT_STRING == mrb_type(argv[0])) { data = RSTRING_CSTR(mrb, argv[0]); }
             else                                   { bin  = get_bedit_ptr(argv[0]);         }
             break;
         case 2:
             if(MRB_TT_INTEGER == mrb_type(argv[0]))
             {
                 idx = mrb_integer(argv[0]);
-                if(MRB_TT_STRING == mrb_type(argv[1])) { data = RSTR_PTR(mrb_str_ptr(argv[1])); }
+                if(MRB_TT_STRING == mrb_type(argv[1])) { data = RSTRING_CSTR(mrb, argv[1]); }
                 else                                   { bin  = get_bedit_ptr(argv[1]);         }
             }
             else if(MRB_TT_INTEGER == mrb_type(argv[1]))
             {
-                if(MRB_TT_STRING == mrb_type(argv[0])) { data = RSTR_PTR(mrb_str_ptr(argv[0])); }
+                if(MRB_TT_STRING == mrb_type(argv[0])) { data = RSTRING_CSTR(mrb, argv[0]); }
                 else                                   { bin  = get_bedit_ptr(argv[0]);         }
                 timer = mrb_integer(argv[1]);
             } else { }
@@ -225,7 +225,7 @@ mrb_value mrb_smon_send(mrb_state * mrb, mrb_value self)
                &&(MRB_TT_INTEGER == mrb_type(argv[2])))
             {
                 idx   = mrb_integer(argv[0]);
-                if(MRB_TT_STRING == mrb_type(argv[1])) { data = RSTR_PTR(mrb_str_ptr(argv[1])); }
+                if(MRB_TT_STRING == mrb_type(argv[1])) { data = RSTRING_CSTR(mrb, argv[1]); }
                 else                                   { bin  = get_bedit_ptr(argv[1]);         }
                 timer = mrb_integer(argv[2]);
             }

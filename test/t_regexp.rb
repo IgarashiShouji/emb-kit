@@ -15,3 +15,8 @@ test('CppRegexp.reg_replace (text, regexp, replacement)', 'tXst') { CppRegexp.re
 test('CppRegexp.reg_replace (texts, replacement, regexps)', ['t--t', 'r-g', '-23']) { CppRegexp.reg_replace(['test', 'reg', '123'], '-', ['e', 's'], '1') }
 test('CppRegexp.reg_split', ['123', '456', '789']) { CppRegexp.reg_split('123,456:789', ',', ':') }
 test('CppRegexp.reg_select', [1, 3]) { [CppRegexp.reg_select('cmd2', ['cmd1', 'cmd2', 'cmd3']), CppRegexp.reg_select('cmd4', ['cmd1', 'cmd2'], 'cmd3')] }
+test('a part of a long String', [true, true]) do
+  text = ('a' * 30) + 'END' + ('X' * 30)
+  pat  = 'END$' + ('Y' * 30)
+  [CppRegexp.new('END$').match(text[0, 33]), CppRegexp.new(pat[0, 4]).match(text[0, 33])]
+end
