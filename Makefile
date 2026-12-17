@@ -30,7 +30,7 @@ MRUBY_VERSION    := 4.1.1
 OPENXLSX_VERSION := v0.5.1
 QRCODE_VERSION   := v1.8.0
 LZ4_VERSION      := v1.11.1
-MYUTIL_VERSION   := 901aa09
+MYUTIL_VERSION   := 76d1095
 
 # <clone>/.embkit-version holds the version that is checked out
 MRUBY_STAMP    := mruby/.embkit-version

@@ -100,16 +100,14 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 | `OpenXLSX/` | <https://github.com/troldal/OpenXLSX> | v0.5.1 |
 | `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
 | `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
-| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 901aa09 |
+| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 76d1095 |
 
 The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ..., `MYUTIL_VERSION`).
 After changing one, `make` checks out that version in the existing clone and rebuilds what uses it
 (`<directory>/.embkit-version` records the version that is checked out).
 
 Fixes for a third party version are kept in `patches/<directory>/<version>-*.patch` and are
-applied after the checkout (now: mruby 4.1.1, writing to `NUL` on Windows; MyUtilities 901aa09,
-`BinaryControl::get` of `CppUtilities.hpp` reads the bytes after the end of the data as 0 instead of
-reading out of the buffer).
+applied after the checkout (now: mruby 4.1.1, writing to `NUL` on Windows).
 
 mruby is built for each target in `mruby/build/` with the settings in `mruby-config/`.
 OpenXLSX is built in `build/<target>/OpenXLSX/` as one static library together with its
@@ -372,7 +370,7 @@ $ ekit bin test.bin 0:wW
 #### hex2bin: hex data to a binary file
 
 ~~~text
-$ echo '1, 7.0' | ekit csv bF | ekit hex2bin test.bin
+echo '1, 7.0' | ekit csv bF | ekit hex2bin test.bin
 ~~~
 
 ### Binary editor (`edit`)
