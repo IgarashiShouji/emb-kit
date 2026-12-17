@@ -855,7 +855,7 @@ static void mrb_xlsx_context_free(mrb_state * mrb, void * ptr);
 
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.06";
+static const char *  SoftwareRevision = "0.15.07";
 static const struct mrb_data_type mrb_core_context_type =
 {
     "mrb_core_context",         mrb_core_context_free
@@ -4632,7 +4632,7 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
     regs.push_back(std::regex("TO1=[0-9]+", std::regex::icase));
     regs.push_back(std::regex("TO2=[0-9]+", std::regex::icase));
     regs.push_back(std::regex("TO3=[0-9]+", std::regex::icase));
-    regs.push_back(std::regex("rts",  std::regex::icase));
+    regs.push_back(std::regex("rts(=(true|false))?", std::regex::icase));
     regs.push_back(std::regex("[0-9]+", std::regex::icase));
     act.push_back( [&](std::string & arg) { info.stop = SerialControl::one;    } );
     act.push_back( [&](std::string & arg) { info.stop = SerialControl::two;    } );

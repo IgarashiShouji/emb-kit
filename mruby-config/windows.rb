@@ -1,5 +1,5 @@
 # host build (mrbc etc.) uses the same settings as the Linux build
-load File.expand_path('default.rb', __dir__)
+load File.expand_path('host.rb', __dir__)
 
 MRuby::CrossBuild.new("cross-mingw") do |conf|
   conf.toolchain :gcc

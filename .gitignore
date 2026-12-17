@@ -1,11 +1,21 @@
-# build outputs
+# build outputs (make)
+/build/
+# third party sources (downloaded by make)
+/mruby/
+/OpenXLSX/
+/QR-Code-generator/
+/lz4/
+# separate repository (downloaded by make)
+/MyUtilities/
+# mruby gem lock files
+/mruby-config/*.lock
+# outputs of the old Makefile.* (no longer made)
 /Objects/
 /Objects-mxe/
 /Objects-aarch64/
 /smon
 /smon.exe
 /smon-aarch64
-# generated from Source/*.rb and Source/help.txt
 /Source/default_options.c
 /Source/default_script.c
 /Source/help.txt.compress

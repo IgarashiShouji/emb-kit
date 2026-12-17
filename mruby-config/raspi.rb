@@ -1,5 +1,5 @@
 # host build (mrbc etc.) uses the same settings as the Linux build
-load File.expand_path('default.rb', __dir__)
+load File.expand_path('host.rb', __dir__)
 
 # Raspberry Pi (aarch64 Linux): same gems and defines as the Linux host build
 MRuby::CrossBuild.new("cross-aarch64") do |conf|
