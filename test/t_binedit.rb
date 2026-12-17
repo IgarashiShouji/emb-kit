@@ -23,6 +23,28 @@ test('set / get',
   b.set(0, 'cbsSwWiIdDfFaAhH', [85, 85, -2, -2, 258, 258, -4, -4, 0x01020304, 0x01020304, 7.0, 7.0, '01234', '01234', 'aa55', 'aa55'])
   b.get(0, 'cbsSwWiIdDfFa5A5h2H2')
 end
+test('set / get: 64 bit, double', ['FEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE080706050403020101020304050607080000000000001C403FB999999999999A',
+                                     [-2, -2, 0x0102030405060708, 0x0102030405060708, 7.0, 0.1]]) do
+  b = BinEdit.new
+  b.set(0, 'jJqQvV', [-2, -2, 0x0102030405060708, 0x0102030405060708, 7.0, 0.1])
+  [b.dump, b.get(0, 'jJqQvV')]
+end
+test('get q over the Integer: Float, set back', [18446744073709551615.0, 'FFFFFFFFFFFFFFFF', 'FFFFFFFFFFFFFFFF']) do
+  v = BinEdit.new('FFFFFFFFFFFFFFFF').get(0, 'q')     # one value: not an Array
+  b = BinEdit.new; b.set(0, 'q', [v])
+  c = BinEdit.new; c.set(0, 'Q', ['18446744073709551615'])
+  [v, b.dump, c.dump]
+end
+test('set aN AN hN HN: cut or filled with 0', ['414200004443424101020003020178797A', ['AB', 'ABCD', '010200', '010203', 'xyz']]) do
+  b = BinEdit.new
+  b.set(0, 'a4A4h3H3a', ['AB', 'ABCDEF', '0102', '010203040506', 'xyz'])
+  [b.dump, b.get(0, 'a4A4h3H3a3')]
+end
+test('get after the end: 0', [[1, 0], [0, 0.0]]) { [BinEdit.new('01').get(0, 'iq'), BinEdit.new('').get(0, 'bF')] }
+test('set numbers from strings', '00FBFFFFFF00286BEE0C00') do
+  b = BinEdit.new; b.set(0, 'b i d w', ['0', '-5', '4000000000', ' 1 2']); b.dump
+end
+test('get a without length: RuntimeError', RuntimeError) { begin; BinEdit.new('01').get(0, 'a'); rescue => e; e.class; end }
 test('toArray / toHexString', [[1, 2, -2, -2], '0102FEFFFFFE']) do
   [BinEdit.toArray('0102 FEFF FFFE', 'bb sS'), BinEdit.toHexString([1, 2, -2, -2], 'bbsS')]
 end

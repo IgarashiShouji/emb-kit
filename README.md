@@ -572,9 +572,22 @@ bin.pos(0)                          # set the position
 
 BinEdit.toArray('0102 FEFF FFFE', 'bb sS')     # => [1, 2, -2, -2]
 BinEdit.toHexString([1, 2, -2, -2], 'bbsS')    # => "0102FEFFFFFE"
+
+bin = BinEdit.new
+bin.set(0, 'jQvV', [-2, 0x0102030405060708, 7.0, 0.1])
+bin.get(0, 'jQvV')                  # => [-2, 72623859790382856, 7.0, 0.1]
+bin.set(0, 'a4h3', ['AB', '0102'])  # "AB" and 2 bytes of 0, then 010200
 ~~~
 
-A number after `a`, `A`, `h`, `H` is the length. Spaces in the format are ignored.
+The formats are the same as for [`ekit conv`](#data-conversion-conv-csv-bin-hex2bin)
+(MyUtilities `CppUtilities.hpp`). Spaces in the format are ignored.
+
+- A number after `a`, `A`, `h`, `H` is the length. `get` needs it. In `set` the value is cut or
+  filled with 0 to that length; without it the whole value is written.
+- `get` reads the bytes after the end of the data as 0.
+- `get` of `q` / `Q` over the mruby Integer (2^63 or more) gives a Float, as Integer overflow does;
+  `set` of that Float gives the same bytes back.
+- `set` takes Integer, Float or String (decimal) values; `get` of one value gives the value, not an Array.
 
 | Format | Type | Format | Type |
 | --- | --- | --- | --- |
@@ -583,7 +596,10 @@ A number after `a`, `A`, `h`, `H` is the length. Spaces in the format are ignore
 | `w` | unsigned 16 bit, little endian | `W` | unsigned 16 bit, big endian |
 | `i` | signed 32 bit, little endian | `I` | signed 32 bit, big endian |
 | `d` | unsigned 32 bit, little endian | `D` | unsigned 32 bit, big endian |
+| `j` | signed 64 bit, little endian | `J` | signed 64 bit, big endian |
+| `q` | unsigned 64 bit, little endian | `Q` | unsigned 64 bit, big endian |
 | `f` | float, little endian | `F` | float, big endian |
+| `v` | double, little endian | `V` | double, big endian |
 | `a` | text | `A` | text, reversed byte order |
 | `h` | hex string | `H` | hex string, reversed byte order |
 

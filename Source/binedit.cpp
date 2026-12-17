@@ -990,193 +990,132 @@ uint32_t BinaryControl::dump_big(mrb_int address, mrb_int size, std::string & ou
     return cnt;
 }
 
+namespace
+{
+    /* number formats: lower case little endian, upper case big endian */
+    struct NumFormat { size_t size; char kind; bool big; };   /* kind: 's' signed, 'u' unsigned, 'f' float */
+    bool num_format(char ch, NumFormat & fmt)
+    {
+        switch(ch)
+        {
+        case 'c': fmt = { 1, 's', false }; return true;
+        case 'b': fmt = { 1, 'u', false }; return true;
+        case 's': fmt = { 2, 's', false }; return true;
+        case 'w': fmt = { 2, 'u', false }; return true;
+        case 'i': fmt = { 4, 's', false }; return true;
+        case 'd': fmt = { 4, 'u', false }; return true;
+        case 'j': fmt = { 8, 's', false }; return true;
+        case 'q': fmt = { 8, 'u', false }; return true;
+        case 'f': fmt = { 4, 'f', false }; return true;
+        case 'v': fmt = { 8, 'f', false }; return true;
+        case 'S': fmt = { 2, 's', true  }; return true;
+        case 'W': fmt = { 2, 'u', true  }; return true;
+        case 'I': fmt = { 4, 's', true  }; return true;
+        case 'D': fmt = { 4, 'u', true  }; return true;
+        case 'J': fmt = { 8, 's', true  }; return true;
+        case 'Q': fmt = { 8, 'u', true  }; return true;
+        case 'F': fmt = { 4, 'f', true  }; return true;
+        case 'V': fmt = { 8, 'f', true  }; return true;
+        default:  return false;
+        }
+    }
+
+    /* a format split into items: a number format, or a/A/h/H with its length (-1: no length) */
+    struct FormatItem { char ch; long long len; };
+    std::vector<FormatItem> split_format(const std::string & format)
+    {
+        std::vector<FormatItem> items;
+        for(auto ch : format)
+        {
+            if(('0' <= ch) && (ch <= '9'))
+            {
+                if(!items.empty() && (nullptr != strchr("aAhH", items.back().ch)))
+                {
+                    auto & len = items.back().len;
+                    len = ((len < 0) ? 0 : (len * 10)) + (ch - '0');
+                }
+            }
+            else
+            {
+                NumFormat fmt;
+                if(num_format(ch, fmt) || ((ch != '\0') && (nullptr != strchr("aAhH", ch)))) { items.push_back({ ch, -1 }); }
+            }
+        }
+        return items;
+    }
+
+    std::string trim_spaces(const char * ptr, size_t len)
+    {
+        std::string str;
+        for(size_t idx = 0; idx < len; idx ++) { if(' ' != ptr[idx]) { str += ptr[idx]; } }
+        return str;
+    }
+}
+
 bool BinaryControl::get(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array)
 {
-    auto state = ' ';
-    std::string num;
-    auto format = format_ + ' ';
-    auto act_c = [&]()
+    auto get_num = [&](const NumFormat & fmt)
     {
-        Byte temp;
-        temp.buff[0] = data[address];
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.val));
-        address += 1;
-    };
-    auto act_b = [&]()
-    {
-        Byte temp;
-        temp.buff[0] = data[address];
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.data));
-        address += 1;
-    };
-    auto act_s = [&]()
-    {
-        Word temp;
-        std::memcpy(&(temp.buff[0]), &(data[address]), 2);
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.int16));
-        address += 2;
-    };
-    auto act_w = [&]()
-    {
-        Word temp;
-        std::memcpy(&(temp.buff[0]), &(data[address]), 2);
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.uint16));
-        address += 2;
-    };
-    auto act_i = [&]()
-    {
-        DWord temp;
-        std::memcpy(&(temp.buff[0]), &(data[address]), 4);
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<int32_t>(temp.uint32)));
-        address += 4;
-    };
-    auto act_d = [&]()
-    {
-        DWord temp;
-        std::memcpy(&(temp.buff[0]), &(data[address]), 4);
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<uint32_t>(temp.uint32)));
-        address += 4;
-    };
-    auto act_f = [&]()
-    {
-        DWord temp;
-        std::memcpy(&(temp.buff[0]), &(data[address]), 4);
-        mrb_ary_push(mrb, array, mrb_float_value(mrb, temp.value));
-        address += 4;
-    };
-    auto act_S = [&]()
-    {
-        Word temp;
-        for(auto idx = 0; idx < 2; idx ++)
+        uint64_t raw = 0;
+        for(size_t idx = 0; idx < fmt.size; idx ++)
         {
-            temp.buff[idx] = data[address + (1-idx)];
+            /* the bytes after the end of the data are read as 0 */
+            size_t at = address + (fmt.big ? (fmt.size - 1 - idx) : idx);
+            uint64_t byte = ((at < length) ? data[at] : 0);
+            raw |= (byte << (8 * idx));
         }
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.int16));
-        address += 2;
-    };
-    auto act_W = [&]()
-    {
-        Word temp;
-        for(auto idx = 0; idx < 2; idx ++)
+        mrb_value val;
+        if('f' == fmt.kind)
         {
-            temp.buff[idx] = data[address + (1-idx)];
+            if(4 == fmt.size) { float  v; uint32_t r = static_cast<uint32_t>(raw); std::memcpy(&v, &r, 4); val = mrb_float_value(mrb, v); }
+            else              { double v;                                          std::memcpy(&v, &raw, 8); val = mrb_float_value(mrb, v); }
         }
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, temp.uint16));
-        address += 2;
-    };
-    auto act_I = [&]()
-    {
-        DWord temp;
-        for(auto idx = 0; idx < 4; idx ++)
+        else if('s' == fmt.kind)
         {
-            temp.buff[idx] = data[address + (3-idx)];
-        }
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<int32_t>(temp.uint32)));
-        address += 4;
-    };
-    auto act_D = [&]()
-    {
-        DWord temp;
-        for(auto idx = 0; idx < 4; idx ++)
-        {
-            temp.buff[idx] = data[address + (3-idx)];
-        }
-        mrb_ary_push(mrb, array, mrb_int_value(mrb, static_cast<uint32_t>(temp.uint32)));
-        address += 4;
-    };
-    auto act_F = [&]()
-    {
-        DWord temp;
-        for(auto idx = 0; idx < 4; idx ++)
-        {
-            temp.buff[idx] = data[address + (3-idx)];
-        }
-        mrb_ary_push(mrb, array, mrb_float_value(mrb, temp.value));
-        address += 4;
-    };
-    std::map<char, std::function<void()>> act2 =
-    {
-        {'c', act_c},
-        {'b', act_b},
-        {'s', act_s}, {'S', act_S},
-        {'w', act_w}, {'W', act_W},
-        {'i', act_i}, {'I', act_I},
-        {'d', act_d}, {'D', act_D},
-        {'f', act_f}, {'F', act_F},
-    };
-    auto act_a = [&]()
-    {
-        size_t size = stoi(num);
-        if(this->size() < (address + size))
-        {
-            if(address < this->size()) { size = this->size() - address; }
-            else { size = 0; }
-        }
-        char str[size + 1];
-        str[size] = '\0';
-        std::memcpy(str, &(data[address]), size);
-        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, str));
-        address += size;
-    };
-    auto act_A = [&]()
-    {
-        size_t size = stoi(num);
-        if(this->size() < (address + size))
-        {
-            if(address < this->size()) { size = this->size() - address; }
-            else { size = 0; }
-        }
-        char str[size + 1];
-        str[size] = '\0';
-        for(size_t idx = 0, top = size - 1; idx < size; idx ++)
-        {
-            str[top - idx] = data[address + idx];
-        }
-        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, str));
-        address += size;
-    };
-    auto act_h = [&]()
-    {
-        mrb_int addr = address;
-        mrb_int size = static_cast<unsigned int>(stoi(num));
-        std::string hex;
-        dump(addr, size, hex);
-        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, hex.c_str()));
-        address += size;
-    };
-    auto act_H = [&]()
-    {
-        mrb_int addr = address;
-        mrb_int size = static_cast<unsigned int>(stoi(num));
-        std::string hex;
-        dump_big(addr, size, hex);
-        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, hex.c_str()));
-        address += size;
-    };
-    std::map<char, std::function<void()>> act =
-    {
-        {'a', act_a}, {'A', act_A},
-        {'h', act_h}, {'H', act_H}
-    };
-    for(auto ch: format)
-    {
-        if(('0' <= ch) && (ch <= '9'))
-        {
-            num += ch;
+            auto shift = 64 - (8 * fmt.size);
+            int64_t v = static_cast<int64_t>(raw << shift) >> shift;
+            val = mrb_int_value(mrb, v);
         }
         else
         {
-            if(0 < act.count(state)) { (act[state])(); }
-            else { }
-            num.clear();
-            state = ' ';
-            if(0 < act2.count(ch))    { (act2[ch])(); }
-            else
-            {
-                static const char check[] = "aAhH";
-                if(nullptr != strchr(check, ch)) { state = ch; }
-                else { }
-            }
+            /* a 64 bit value over the mruby Integer is a Float, as the overflow of Integer */
+            if(static_cast<uint64_t>(MRB_INT_MAX) < raw) { val = mrb_float_value(mrb, static_cast<mrb_float>(raw)); }
+            else                                         { val = mrb_int_value(mrb, static_cast<mrb_int>(raw)); }
+        }
+        mrb_ary_push(mrb, array, val);
+        address += fmt.size;
+    };
+    auto get_text = [&](size_t size, bool reverse)
+    {
+        if(this->size() < (address + size))
+        {
+            if(address < this->size()) { size = this->size() - address; }
+            else { size = 0; }
+        }
+        std::string str(size, '\0');
+        for(size_t idx = 0; idx < size; idx ++) { str[reverse ? (size - 1 - idx) : idx] = data[address + idx]; }
+        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, str.c_str()));
+        address += size;
+    };
+    auto get_hex = [&](size_t size, bool reverse)
+    {
+        std::string hex;
+        if(reverse) { dump_big(address, size, hex); }
+        else        { dump(address, size, hex);     }
+        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, hex.c_str()));
+        address += size;
+    };
+    for(auto & item : split_format(format_))
+    {
+        NumFormat fmt;
+        if(num_format(item.ch, fmt)) { get_num(fmt); continue; }
+        if(item.len < 0) { throw std::invalid_argument(std::string("no length after '") + item.ch + "' in the format: " + format_); }
+        switch(item.ch)
+        {
+        case 'a': get_text(item.len, false); break;
+        case 'A': get_text(item.len, true);  break;
+        case 'h': get_hex(item.len, false);  break;
+        case 'H': get_hex(item.len, true);   break;
         }
     }
     pos = address;
@@ -1186,338 +1125,94 @@ bool BinaryControl::get(mrb_state * mrb, uint32_t address, std::string & format_
 mrb_int BinaryControl::set(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array)
 {
     mrb_int size = 0;
-    auto act_c = [&]()
+    auto put = [&](const uint8_t * bytes, size_t len, bool reverse)
     {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: { temp.val = static_cast<int8_t>(mrb_integer(item));                  } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.val = stoi(str); } break;
-            default:             { len = 0;                                                            } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+1) { this->resize(address+1); }
-                data[address] = temp.data;
-                address += 1; size += 1;
-            }
-        }
+        if(this->size() < address + len) { this->resize(address + len); }
+        for(size_t idx = 0; idx < len; idx ++) { data[address + idx] = bytes[reverse ? (len - 1 - idx) : idx]; }
+        address += len; size += len;
     };
-    auto act_b = [&]()
+    auto set_num = [&](const NumFormat & fmt, mrb_value item)
     {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
+        uint64_t raw = 0;
+        if('f' == fmt.kind)
         {
+            double v = 0;
             switch(mrb_type(item))
             {
-            case MRB_TT_INTEGER: { temp.data = static_cast<uint8_t>(mrb_integer(item));                 } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.data = stoi(str); } break;
-            default:             { len = 0;                                                             } break;
+            case MRB_TT_FLOAT:   v = mrb_float(item); break;
+            case MRB_TT_INTEGER: v = static_cast<double>(mrb_integer(item)); break;
+            case MRB_TT_STRING:  v = std::stod(trim_spaces(RSTRING_PTR(item), RSTRING_LEN(item))); break;
+            default:             return;
             }
-            if(0 < len)
-            {
-                if(this->size() < address+1) { this->resize(address+1); }
-                data[address] = temp.data;
-                address += 1; size += 1;
-            }
+            if(4 == fmt.size) { float f = static_cast<float>(v); uint32_t r; std::memcpy(&r, &f, 4); raw = r; }
+            else              { std::memcpy(&raw, &v, 8); }
         }
-    };
-    auto act_s = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
+        else
         {
             switch(mrb_type(item))
             {
-            case MRB_TT_INTEGER: { temp.int16 = static_cast<int16_t>(mrb_integer(item));                  } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.uint16 = stoi(str); } break;
-            default:             { len = 0;                                                               } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+2) { this->resize(address+2); }
-                std::memcpy(&(data[address]), &(temp.buff[0]), 2);
-                address += 2; size += 2;
-            }
-        }
-    };
-    auto act_w = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: { temp.uint16 = static_cast<uint16_t>(mrb_integer(item));                } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.uint16 = stoi(str); } break;
-            default:             { len = 0;                                                               } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+2) { this->resize(address+2); }
-                std::memcpy(&(data[address]), &(temp.buff[0]), 2);
-                address += 2; size += 2;
-            }
-        }
-    };
-    auto act_i = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: { temp.int32 = static_cast<int32_t>(mrb_integer(item));                 } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.int32 = stoi(str); } break;
-            default:             { len = 0;                                                              } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+4) { this->resize(address+4); }
-                std::memcpy(&(data[address]), &(temp.buff[0]), 4);
-                address += 4;
-                size += 4;
-            }
-        }
-    };
-    auto act_d = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: { temp.uint32 = static_cast<uint32_t>(mrb_integer(item));                } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.uint32 = stoi(str); } break;
-            default:             { len = 0;                                                               } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+4) { this->resize(address+4); }
-                std::memcpy(&(data[address]), &(temp.buff[0]), 4);
-                address += 4;
-                size += 4;
-            }
-        }
-    };
-    auto act_f = [&]()
-    {
-        DWord temp = { 0 };
-        auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
+            case MRB_TT_INTEGER: raw = static_cast<uint64_t>(mrb_integer(item)); break;
             case MRB_TT_FLOAT:
-                temp.value = static_cast<float>(mrb_float(item));
-                break;
-            case MRB_TT_INTEGER:
-                temp.value = static_cast<float>(mrb_integer(item));
+                {
+                    /* out of the 64 bit range: the nearest value (the Float of get 'q' comes back the same) */
+                    double v = mrb_float(item);
+                    if(v != v)                         { raw = 0; }
+                    else if(v <= -9223372036854775808.0) { raw = static_cast<uint64_t>(INT64_MIN); }
+                    else if(v < 0)                     { raw = static_cast<uint64_t>(static_cast<int64_t>(v)); }
+                    else if(18446744073709551615.0 <= v) { raw = UINT64_MAX; }
+                    else                               { raw = static_cast<uint64_t>(v); }
+                }
                 break;
             case MRB_TT_STRING:
-                temp.value  = stof(std::string(RSTR_PTR(mrb_str_ptr(item))));
+                {
+                    auto str = trim_spaces(RSTRING_PTR(item), RSTRING_LEN(item));
+                    if(!str.empty() && ('-' == str[0])) { raw = static_cast<uint64_t>(std::stoll(str)); }
+                    else                                { raw = std::stoull(str); }
+                }
                 break;
-            default:
-                len = 0;
-                break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+4) { this->resize(address+4); }
-                std::memcpy(&(data[address]), &(temp.buff[0]), 4);
-                address += 4;
-                size += 4;
+            default: return;
             }
         }
+        uint8_t bytes[8];
+        for(size_t idx = 0; idx < fmt.size; idx ++) { bytes[idx] = static_cast<uint8_t>(raw >> (8 * idx)); }
+        put(bytes, fmt.size, fmt.big);
     };
-    auto act_S = [&]()
+    for(auto & item : split_format(format_))
     {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
+        auto val = mrb_ary_shift(mrb, array);
+        if(mrb_nil_p(val)) { continue; }
+        NumFormat fmt;
+        if(num_format(item.ch, fmt)) { set_num(fmt, val); continue; }
+        if(MRB_TT_STRING != mrb_type(val)) { continue; }
+        std::string str(RSTRING_PTR(val), RSTRING_LEN(val));
+        switch(item.ch)
         {
-            switch(mrb_type(item))
+        case 'a':
+        case 'A':
             {
-            case MRB_TT_INTEGER: { temp.int16 = static_cast<int16_t>(mrb_integer(item));                  } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.uint16 = stoi(str); } break;
-            default:             { len = 0;                                                               } break;
+                /* aN, AN: N bytes, cut or filled with 0 */
+                if(0 <= item.len) { str.resize(item.len, '\0'); }
+                put(reinterpret_cast<const uint8_t *>(str.data()), str.size(), ('A' == item.ch));
             }
-            if(0 < len)
+            break;
+        case 'h':
+        case 'H':
             {
-                if(this->size() < address+2) { this->resize(address+2); }
-                for(auto idx = 0; idx < 2; idx ++) { data[address + (1-idx)] = temp.buff[idx]; }
-                address += 2; size += 2;
+                /* hN, HN: N bytes, cut or filled with 0 */
+                if(0 <= item.len)
+                {
+                    std::string hex;
+                    for(auto ch : str) { if(0xff != toValue(ch)) { hex += ch; } }
+                    hex.resize(item.len * 2, '0');
+                    str = hex;
+                }
+                auto sz = (str.size() / 2);
+                if(this->size() < address + sz) { this->resize(address + sz); }
+                auto w_size = (('H' == item.ch) ? write_big(address, str, sz) : write(address, str, sz));
+                address += w_size; size += w_size;
             }
+            break;
         }
-    };
-    auto act_W = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: { temp.uint16 = static_cast<uint16_t>(mrb_integer(item));                } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.uint16 = stoi(str); } break;
-            default:             { len = 0;                                                               } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+2) { this->resize(address+2); }
-                for(auto idx = 0; idx < 2; idx ++) { data[address + (1-idx)] = temp.buff[idx]; }
-                address += 2; size += 2;
-            }
-        }
-    };
-    auto act_I = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: { temp.int32 = static_cast<int32_t>(mrb_integer(item));                 } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.int32 = stoi(str); } break;
-            default:             { len = 0;                                                              } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+4) { this->resize(address+4); }
-                for(auto idx=0; idx<4; idx ++) { data[address + (3-idx)] = temp.buff[idx]; }
-                address += 4; size += 4;
-            }
-        }
-    };
-    auto act_D = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: { temp.uint32 = static_cast<uint32_t>(mrb_integer(item));                } break;
-            case MRB_TT_STRING:  { std::string str(RSTR_PTR(mrb_str_ptr(item))); temp.uint32 = stoi(str); } break;
-            default:             { len = 0;                                                               } break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+4) { this->resize(address+4); }
-                for(auto idx=0; idx<4; idx ++) { data[address + (3-idx)] = temp.buff[idx]; }
-                address += 4; size += 4;
-            }
-        }
-    };
-    auto act_F = [&]()
-    {
-        DWord temp = { 0 }; auto len = 1;
-        auto item = mrb_ary_shift(mrb, array);
-        if(!mrb_nil_p(item))
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_FLOAT:
-                temp.value  = static_cast<float>(mrb_float(item));
-                break;
-            case MRB_TT_INTEGER:
-                temp.value = static_cast<float>(mrb_integer(item));
-                break;
-            case MRB_TT_STRING:
-                temp.value  = stof(std::string(RSTR_PTR(mrb_str_ptr(item))));
-                break;
-                break;
-            default:
-                len = 0;
-                break;
-            }
-            if(0 < len)
-            {
-                if(this->size() < address+4) { this->resize(address+4); }
-                for(auto idx=0; idx<4; idx ++) { data[address + (3-idx)] = temp.buff[idx]; }
-                address += 4; size += 4;
-            }
-        }
-    };
-    auto act_a = [&]()
-    {
-        auto item = mrb_ary_shift(mrb, array);
-        if(MRB_TT_STRING == mrb_type(item))
-        {
-            char * msg = RSTR_PTR(mrb_str_ptr(item));
-            size_t msg_sz = strlen(msg);
-            if(this->size() < address+msg_sz) { this->resize(address+msg_sz); }
-            std::memcpy(&(data[address]), msg, msg_sz);
-            address += msg_sz; size += msg_sz;
-        }
-    };
-    auto act_A = [&]()
-    {
-        auto item = mrb_ary_shift(mrb, array);
-        if(MRB_TT_STRING == mrb_type(item))
-        {
-            char * msg = RSTR_PTR(mrb_str_ptr(item));
-            size_t msg_sz = strlen(msg);
-            if(this->size() < address+msg_sz) { this->resize(address+msg_sz); }
-            for(size_t idx = 0, top = msg_sz - 1; idx < msg_sz; idx ++)
-            {
-                data[address + idx] = msg[top - idx];
-            }
-            address += msg_sz; size += msg_sz;
-        }
-    };
-    auto act_h = [&]()
-    {
-        auto item = mrb_ary_shift(mrb, array);
-        if(MRB_TT_STRING == mrb_type(item))
-        {
-            std::string data(RSTR_PTR(mrb_str_ptr(item)));
-            auto sz = (data.size() / 2);
-            if(this->size() < address+sz) { this->resize(address+sz); }
-            auto w_size = write(address, data, (data.size() / 2));
-            address += w_size; size += w_size;
-        }
-    };
-    auto act_H = [&]()
-    {
-        auto item = mrb_ary_shift(mrb, array);
-        if(MRB_TT_STRING == mrb_type(item))
-        {
-            std::string data(RSTR_PTR(mrb_str_ptr(item)));
-            auto sz = (data.size() / 2);
-            if(this->size() < address+sz) { this->resize(address+sz); }
-            auto w_size = write_big(address, data, sz);
-            address += w_size; size += w_size;
-        }
-    };
-    std::map<std::string, std::function<void()>> act =
-    {
-        {"c", act_c},
-        {"b", act_b},
-        {"s", act_s}, {"S", act_S},
-        {"w", act_w}, {"W", act_W},
-        {"i", act_i}, {"I", act_I},
-        {"d", act_d}, {"D", act_D},
-        {"f", act_f}, {"F", act_F},
-        {"a", act_a}, {"A", act_A},
-        {"h", act_h}, {"H", act_H}
-    };
-    auto format = format_ + ' ';
-    for(auto t: format)
-    {
-        std::string key; key += t;
-        if(0 < act.count(key)) { (act[key])(); }
-        else { }
     }
     pos = address;
     return size;
