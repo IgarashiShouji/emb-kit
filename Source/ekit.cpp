@@ -7,7 +7,7 @@
  *
  * (c) 2026 Shouji, Igarashi.
  *
- *   ekit SUBCOMMAND [options] [arguments]       (ek is the same)
+ *   ekit SUBCOMMAND [options] [arguments]       (a link named ek works the same)
  *
  * mon, send, edit and run use the application (the built-in mruby scripts and the mruby
  * classes) with the same option names as the smon command line (smon_options()).

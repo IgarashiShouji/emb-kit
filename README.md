@@ -5,13 +5,13 @@ It monitors half duplex serial lines, sends test data, calculates checksums,
 converts data, and runs test sequences written in mruby.
 
 ~~~text
-ekit SUBCOMMAND [options] [arguments]      # ek is the same
+ekit SUBCOMMAND [options] [arguments]
 ~~~
 
 It runs on Linux (x86_64), Windows (x86_64) and Raspberry Pi (aarch64).
 Each one is a single statically linked executable: copy the file and run it.
-The same executable called `ek` is a short name of `ekit`, and called `smon` it takes the
-command line of smon, the tool it grew from ([smon command line](#smon-command-line)).
+Called `smon`, the same executable takes the command line of smon, the tool it grew from
+([smon command line](#smon-command-line)).
 
 ## Contents
 
@@ -74,7 +74,7 @@ make help           # all targets and options
 | `clean` | remove `build/` |
 | `clean-linux`, `clean-windows`, `clean-raspi` | remove one target |
 
-Each target folder also gets `ek` and `smon` (symbolic links to `ekit`, or copies of `ekit.exe`
+Each target folder also gets `smon` (a symbolic link to `ekit`, or a copy of `ekit.exe`
 on Windows) and `test/` (the [self test](#self-test)).
 
 | Option | Default | Meaning |
@@ -114,11 +114,11 @@ dependencies pugixml and miniz, which cmake downloads in the versions that OpenX
 ## Install
 
 Copy the one file to the target machine. No other files are needed.
-Make `ek` and `smon` as links (or copies) of it if you use those names.
+Make `smon` as a link (or a copy) of it if you use the smon command line.
 
 ~~~text
 scp build/raspi/ekit pi@raspberrypi:~/bin/
-ssh pi@raspberrypi 'cd ~/bin && ln -sf ekit ek && ln -sf ekit smon'
+ssh pi@raspberrypi 'cd ~/bin && ln -sf ekit smon'
 ~~~
 
 - Linux / Raspberry Pi: the user needs read/write access to the serial device,
@@ -133,7 +133,7 @@ Copy the whole `build/<target>/` folder to the target machine and run the test t
 it lists which features work in that environment.
 
 ~~~text
-scp -r build/raspi pi@raspberrypi:~/embkit     # ekit, ek, smon and test/
+scp -r build/raspi pi@raspberrypi:~/embkit     # ekit, smon and test/
 ssh pi@raspberrypi ~/embkit/test/run.sh        # Linux / Raspberry Pi
 test\run.bat                                   # Windows (in the copied windows folder)
 ~~~

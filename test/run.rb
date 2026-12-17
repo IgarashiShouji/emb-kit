@@ -4,7 +4,7 @@
 #   test\run.bat [PORT_A [PORT_B]]          (Windows)
 #   ekit run test/run.rb [PORT_A [PORT_B]]  (the same)
 #
-# ekit, ek and smon must be next to each other (they are the same binary).
+# ekit and smon must be next to each other (they are the same binary).
 #
 # Runs every test/t_*.rb and prints one line per check:
 #   [ OK ] works   [ NG ] does not work   [SKIP] not tested in this environment   [INFO] environment

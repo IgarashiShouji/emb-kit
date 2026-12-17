@@ -1,5 +1,5 @@
 #
-# smon build (all targets are built on a Linux PC)
+# embkit (ekit) build (all targets are built on a Linux PC)
 #
 #   make            build all targets: linux, windows, raspi
 #   make linux      Linux (x86_64)          -> build/linux/smon
@@ -105,7 +105,7 @@ help:
 	@echo '  linux           build/linux/ekit        Linux x86_64'
 	@echo '  windows         build/windows/ekit.exe  Windows x86_64 (MXE)'
 	@echo '  raspi           build/raspi/ekit        Raspberry Pi aarch64'
-	@echo '                  (each also gets ek and smon: the same binary, and test/: the self test)'
+	@echo '                  (each also gets smon: the same binary, and test/: the self test)'
 	@echo '  deps            download third party sources'
 	@echo '  doc             doxygen document'
 	@echo '  clean           remove build/'
@@ -200,8 +200,8 @@ $(1)_CXXFLAGS := -std=c++17 $$($(1)_CFLAGS) $$($(1)_INC)
 $(1)_OBJS     := $$(addprefix $$($(1)_OBJDIR)/,$(COMMON_OBJS) $$($(1)_PLATFORM))
 
 $(1)_TEST     := $$(patsubst test/%,build/$(1)/test/%,$(TEST_SRC) test/$$(if $$(filter %.exe,$$($(1)_EXE)),run.bat,run.sh))
-# the same binary as ek and smon: symbolic links (Linux, Raspberry Pi) or copies (Windows)
-$(1)_ALIASES  := $$(addprefix build/$(1)/,$$(subst ekit,ek,$$($(1)_EXE)) $$(subst ekit,smon,$$($(1)_EXE)))
+# the same binary as smon: a symbolic link (Linux, Raspberry Pi) or a copy (Windows)
+$(1)_ALIASES  := $$(addprefix build/$(1)/,$$(subst ekit,smon,$$($(1)_EXE)))
 
 $(1): $$($(1)_BIN) $$($(1)_ALIASES) $$($(1)_TEST)
 

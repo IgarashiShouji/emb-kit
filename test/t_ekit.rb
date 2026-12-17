@@ -11,7 +11,6 @@ test('help misc', ->(r) { r[1] == 0 && r[0].split("\n").size > 100 }) { t_ekit('
 test('unknown sub command: status 1', ->(r) { r[1] == 1 && r[0].include?('unknown sub command: foo') }) { t_ekit('foo') }
 test('version', /\Aekit Revision [0-9.]+\n *mruby Revision/) { t_ekit('version')[0] }
 test('-v', /\Aekit Revision [0-9.]+\n/) { t_ekit('-v')[0] }
-test('called as ek', /\Aekit Revision/) { t_run(t_bin('ek'), 'version')[0] }
 test('called as smon: old command line', /\Asmon Revision/) { t_smon('-v')[0] }
 
 # check codes: the same values as smon -c / --crc8 / -s
