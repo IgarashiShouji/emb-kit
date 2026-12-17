@@ -1,7 +1,7 @@
 /**
- * Serial Control Class on boost library
+ * Serial Control Class on Windows (Win32 API)
  *
- * @file    SerialControl.cpp
+ * @file    mingw-SerialControl.cpp
  * @brief   Serial Control Class
  * @author  Shouji, Igarashi
  *
@@ -10,18 +10,26 @@
 
 #include "Entity.hpp"
 #include "SerialControl.hpp"
-#include <boost/asio.hpp>
-#include <thread>
+#include <atomic>
 #include <chrono>
+#include <cstring>
+#include <regex>
+#include <stdexcept>
+#include <string>
+#include <thread>
 #include <stdio.h>
 #include <windows.h>
 #include <iostream>
 
 using namespace MyEntity;
-using namespace boost::asio;
 using namespace std;
 
-class SerialControlBoost : public SerialControl
+/**
+ * Serial port with overlapped I/O.
+ * read() waits in one thread while send() is called from another thread,
+ * so the handle is opened with FILE_FLAG_OVERLAPPED (same as boost::asio).
+ */
+class SerialControlWin : public SerialControl
 {
 private:
     enum RtsCtrl
@@ -30,105 +38,200 @@ private:
         clear_RTS = 4,
     };
 protected:
-    boost::asio::io_service     io;
-    boost::asio::serial_port    port;
     struct Profile profile;
     bool rts;
     unsigned char bit_num;
-    HANDLE  handle;
+    std::atomic<HANDLE> handle;
 
 public:
-    SerialControlBoost(const char * name, struct Profile & prof);
-    virtual ~SerialControlBoost(void);
+    SerialControlWin(const char * name, struct Profile & prof);
+    virtual ~SerialControlWin(void);
     virtual std::size_t read(unsigned char * data, std::size_t size);
     virtual std::size_t send(unsigned char * data, std::size_t size);
     virtual bool rts_status(void) const;
     virtual void setRTS(bool rts);
     virtual void close(void);
+
+protected:
+    static std::runtime_error error(const std::string & msg, DWORD code);
+    static std::size_t transfer(HANDLE h, bool is_read, unsigned char * data, std::size_t size);
 };
 
-SerialControlBoost::SerialControlBoost(const char * name, struct Profile & prof)
-  : port(io, name), profile(prof), rts(true), bit_num(1 + 8), handle(port.native_handle())
+std::runtime_error SerialControlWin::error(const std::string & msg, DWORD code)
+{
+    char text[256] = {0};
+    FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, text, sizeof(text), nullptr);
+    std::string str(text);
+    while((0 < str.size()) && (('\r' == str.back()) || ('\n' == str.back()))) { str.pop_back(); }
+    return std::runtime_error(msg + ": " + str);
+}
+
+SerialControlWin::SerialControlWin(const char * name, struct Profile & prof)
+  : profile(prof), rts(true), bit_num(1 + 8), handle(INVALID_HANDLE_VALUE)
 {
     bit_num += profile.stop;
     bit_num += (profile.parity != none ? 1 : 0);
-    port.set_option(serial_port_base::baud_rate(profile.baud));
-    port.set_option(serial_port_base::character_size(8));
-    port.set_option(serial_port_base::flow_control(serial_port_base::flow_control::none));
+    if(0 == profile.baud)
+    {
+        throw std::invalid_argument(std::string("baud rate is 0: ") + name);
+    }
+
+    /* COM10 and above need the "\\.\" prefix */
+    std::string path(name);
+    if(std::regex_match(path, std::regex("COM[0-9]+", std::regex::icase)))
+    {
+        path = "\\\\.\\" + path;
+    }
+    HANDLE h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    if(INVALID_HANDLE_VALUE == h)
+    {
+        throw error(std::string("open: ") + name, GetLastError());
+    }
+
+    /* same settings as boost::asio::serial_port */
+    DCB dcb;
+    std::memset(&dcb, 0, sizeof(dcb));
+    dcb.DCBlength = sizeof(DCB);
+    if(!GetCommState(h, &dcb))
+    {
+        auto code = GetLastError();
+        CloseHandle(h);
+        throw error("GetCommState", code);
+    }
+    dcb.fBinary           = TRUE;
+    dcb.fNull             = FALSE;
+    dcb.fAbortOnError     = FALSE;
+    dcb.BaudRate          = profile.baud;
+    dcb.ByteSize          = 8;
+    dcb.fOutxCtsFlow      = FALSE;      /* flow control: none */
+    dcb.fOutxDsrFlow      = FALSE;
+    dcb.fTXContinueOnXoff = TRUE;
+    dcb.fDtrControl       = DTR_CONTROL_ENABLE;
+    dcb.fDsrSensitivity   = FALSE;
+    dcb.fOutX             = FALSE;
+    dcb.fInX              = FALSE;
+    dcb.fRtsControl       = RTS_CONTROL_ENABLE;
     switch(profile.parity)
     {
-        case none:  port.set_option(serial_port_base::parity(serial_port_base::parity::none));  break;
-        case odd:   port.set_option(serial_port_base::parity(serial_port_base::parity::odd));   break;
-        case even:  port.set_option(serial_port_base::parity(serial_port_base::parity::even));  break;
-        default: break;
+        case odd:   dcb.fParity = TRUE;  dcb.Parity = ODDPARITY;  break;
+        case even:  dcb.fParity = TRUE;  dcb.Parity = EVENPARITY; break;
+        case none:
+        default:    dcb.fParity = FALSE; dcb.Parity = NOPARITY;   break;
     }
-    switch(profile.stop)
+    dcb.StopBits = (two == profile.stop ? TWOSTOPBITS : ONESTOPBIT);
+    if(!SetCommState(h, &dcb))
     {
-        case one: port.set_option(serial_port_base::stop_bits(serial_port_base::stop_bits::one)); break;
-        case two: port.set_option(serial_port_base::stop_bits(serial_port_base::stop_bits::two)); break;
-        default: break;
+        auto code = GetLastError();
+        CloseHandle(h);
+        throw error(std::string("SetCommState: ") + name, code);
     }
+
+    /* read returns when at least 1 byte is received and the line is idle for 1 ms */
+    COMMTIMEOUTS timeouts;
+    timeouts.ReadIntervalTimeout         = 1;
+    timeouts.ReadTotalTimeoutMultiplier  = 0;
+    timeouts.ReadTotalTimeoutConstant    = 0;
+    timeouts.WriteTotalTimeoutMultiplier = 0;
+    timeouts.WriteTotalTimeoutConstant   = 0;
+    if(!SetCommTimeouts(h, &timeouts))
+    {
+        auto code = GetLastError();
+        CloseHandle(h);
+        throw error(std::string("SetCommTimeouts: ") + name, code);
+    }
+    handle.store(h);
     setRTS(false);
 }
 
-SerialControlBoost::~SerialControlBoost(void)
+SerialControlWin::~SerialControlWin(void)
 {
     close();
 }
 
-std::size_t SerialControlBoost::read(unsigned char * data, std::size_t size)
+/**
+ * overlapped ReadFile / WriteFile and wait for completion
+ */
+std::size_t SerialControlWin::transfer(HANDLE h, bool is_read, unsigned char * data, std::size_t size)
 {
-    std::size_t len = 0;
-    try
+    OVERLAPPED ov;
+    std::memset(&ov, 0, sizeof(ov));
+    ov.hEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    if(nullptr == ov.hEvent)
     {
-        if(port.is_open())
-        {
-            len = port.read_some(buffer(data, size));
+        return 0;
+    }
+    DWORD len = 0;
+    BOOL  ok  = (is_read ? ReadFile(h, data, static_cast<DWORD>(size), &len, &ov)
+                         : WriteFile(h, data, static_cast<DWORD>(size), &len, &ov));
+    if(!ok)
+    {
+        len = 0;
+        if(ERROR_IO_PENDING == GetLastError())
+        {   /* PurgeComm() in close() aborts the wait */
+            if(!GetOverlappedResult(h, &ov, &len, TRUE))
+            {
+                len = 0;
+            }
         }
-    } catch(...) { }
-    return len;
+    }
+    CloseHandle(ov.hEvent);
+    return static_cast<std::size_t>(len);
 }
 
-std::size_t SerialControlBoost::send(unsigned char * data, std::size_t size)
+std::size_t SerialControlWin::read(unsigned char * data, std::size_t size)
+{
+    HANDLE h = handle.load();
+    if(INVALID_HANDLE_VALUE == h)
+    {
+        return 0;
+    }
+    return transfer(h, true, data, size);
+}
+
+std::size_t SerialControlWin::send(unsigned char * data, std::size_t size)
 {
     size_t wr_size = 0;
-    try
+    HANDLE h = handle.load();
+    if(INVALID_HANDLE_VALUE != h)
     {
-        if(port.is_open())
+        setRTS(true);
+        unsigned int send_time = (((bit_num * 1000000) / profile.baud) * size) + ((2 * 100000) / profile.baud);
+        while(wr_size < size)
         {
-            setRTS(true);
-            unsigned int send_time = (((bit_num * 1000000) / profile.baud) * size) + ((2 * 100000) / profile.baud);
-            wr_size = port.write_some(buffer(data, size));
-            std::this_thread::sleep_for(std::chrono::microseconds(send_time));
-            setRTS(false);
+            auto len = transfer(h, false, &(data[wr_size]), size - wr_size);
+            if(0 == len) { break; }
+            wr_size += len;
         }
-    } catch(...) { }
+        std::this_thread::sleep_for(std::chrono::microseconds(send_time));
+        setRTS(false);
+    }
     return wr_size;
 }
 
-bool SerialControlBoost::rts_status(void) const
+bool SerialControlWin::rts_status(void) const
 {
     return rts;
 }
 
-void SerialControlBoost::setRTS(bool rts)
+void SerialControlWin::setRTS(bool rts)
 {
     if(profile.rtsctrl)
     {
-        if(INVALID_HANDLE_VALUE != handle)
+        HANDLE h = handle.load();
+        if(INVALID_HANDLE_VALUE != h)
         {
             if(rts)
             {
                 if(!this->rts)
                 {   /* RTS: false -> true */
-                    EscapeCommFunction(handle, set_RTS);
+                    EscapeCommFunction(h, set_RTS);
                 }
             }
             else
             {
                 if(this->rts)
                 {   /* RTS: true -> false */
-                    EscapeCommFunction(handle, clear_RTS);
+                    EscapeCommFunction(h, clear_RTS);
                 }
             }
         }
@@ -136,25 +239,19 @@ void SerialControlBoost::setRTS(bool rts)
     this->rts = rts;
 }
 
-void SerialControlBoost::close(void)
+void SerialControlWin::close(void)
 {
-    try
+    HANDLE h = handle.exchange(INVALID_HANDLE_VALUE);
+    if(INVALID_HANDLE_VALUE != h)
     {
-        if(port.is_open())
-        {
-            if(INVALID_HANDLE_VALUE != handle)
-            {
-                SetCommMask(handle, EV_ERR);
-                PurgeComm(handle, PURGE_TXABORT | PURGE_RXABORT | PURGE_TXCLEAR | PURGE_RXCLEAR);
-                handle = INVALID_HANDLE_VALUE;
-            }
-            port.close();
-        }
-    } catch(...) { }
+        SetCommMask(h, EV_ERR);
+        PurgeComm(h, PURGE_TXABORT | PURGE_RXABORT | PURGE_TXCLEAR | PURGE_RXCLEAR);
+        CloseHandle(h);
+    }
 }
 
 
 SerialControl * SerialControl::createObject(const std::string & name, SerialControl::Profile & profile)
 {
-    return new SerialControlBoost(name.c_str(), profile);
+    return new SerialControlWin(name.c_str(), profile);
 }

@@ -1,5 +1,6 @@
 # build outputs
 /Objects/
+/Objects-mxe/
 /smon
 /smon.exe
 # generated from Source/*.rb and Source/help.txt

@@ -11,12 +11,15 @@ if [ ! -d OpenXLSX ]; then
   #git checkout b80da42d1454f361c29117095ebe1989437db390 -b test
   cd ..
 fi
-[ ! -d OpenXLSX/build ] && mkdir -p OpenXLSX/build
-cd OpenXLSX/build/
+# Windows (MXE) is built in its own directory so that it does not overwrite the Linux build
+BUILD_DIR=build
+[ "MXE" = "$SYSTEM" ] && BUILD_DIR=build-mxe
+[ ! -d OpenXLSX/$BUILD_DIR ] && mkdir -p OpenXLSX/$BUILD_DIR
+cd OpenXLSX/$BUILD_DIR/
 case $SYSTEM in
   "MXE")
     echo "MXE Build System"
-    cmake -DCMAKE_TOOLCHAIN_FILE=../../mingw.cmake --target OpenXLSX --config Reselese ..
+    cmake -DCMAKE_TOOLCHAIN_FILE=../../mingw.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-include cstdint" ..
     make -j$(($(grep processor /proc/cpuinfo | wc -l) + 1))
     ;;
   "MINGW")

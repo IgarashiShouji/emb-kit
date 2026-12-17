@@ -1,3 +1,6 @@
+# host build (mrbc etc.) uses the same settings as the Linux build
+load File.expand_path('default.rb', __dir__)
+
 MRuby::CrossBuild.new("cross-mingw") do |conf|
   conf.toolchain :gcc
 
@@ -13,7 +16,8 @@ MRuby::CrossBuild.new("cross-mingw") do |conf|
   conf.linker.command   = conf.cc.command
   conf.linker.flags     += [ '-static', '-Os', '-pipe' ]
   #conf.linker.libraries += [ 'setupapi', 'ksguid', 'ole32', 'winmm', 'dsound', 'ws2_32', 'readline', 'tinfo' ]
-  conf.linker.libraries += [ 'setupapi', 'ksguid', 'ole32', 'winmm', 'dsound', 'ws2_32', 'readline', 'ncurses' ]
+  # MXE has no readline: mirb is built without it
+  conf.linker.libraries += [ 'setupapi', 'ksguid', 'ole32', 'winmm', 'dsound', 'ws2_32' ]
 
   conf.test_runner do |t|
     thisdir = File.absolute_path( File.dirname(__FILE__) )
