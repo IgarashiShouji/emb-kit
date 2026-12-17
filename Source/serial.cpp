@@ -356,6 +356,22 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
         auto args = str_split( port, reg);
         auto name = *(args.begin());
         args.pop_front();
+        if(device_port_name(name))
+        {   /* i2c:BUS,ADDRESS[,r=N], spi:DEVICE[,HZ][,modeN][,r=N]: GAP= and TO1= .. TO3= as for a serial port */
+            std::list<std::string> rest;
+            for(auto arg : args)
+            {
+                bool is_timer = false;
+                for(size_t r_idx = 5; r_idx <= 8; r_idx ++)
+                {
+                    if(std::regex_match(arg, regs[r_idx])) { (act[r_idx])(arg); is_timer = true; break; }
+                }
+                if(!is_timer) { rest.push_back(arg); }
+            }
+            com[idx] = device_port_open(name, rest);
+        }
+        else
+        {
         for(auto arg : args)
         {
             for(size_t idx=0, max=regs.size(); idx < max; idx++)
@@ -368,6 +384,7 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
             }
         }
         com[idx] = SerialControl::createObject(name.c_str(), info);
+        }
         cache[idx].buff  = static_cast<unsigned char *>(std::malloc(cache_size));
         cache[idx].cnt   = 0;
         cache[idx].state = WAKEUP;

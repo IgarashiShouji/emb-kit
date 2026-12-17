@@ -245,6 +245,7 @@ ekit.exe mon COM10,1200,odd,one COM12,19200,none,two COM14,9600,odd,one,GAP=20,T
 ~~~
 
 `PORT` is a device file (`/dev/ttyUSB0`, `/dev/pts/3`) on Linux and Raspberry Pi, or `COMn` on Windows.
+On Linux it can also be an [I2C or SPI device](#i2c-and-spi-ports-linux).
 `SETTING`s follow the port, separated by commas. Upper and lower case are the same.
 
 | Setting | Meaning | Default |
@@ -259,6 +260,33 @@ ekit.exe mon COM10,1200,odd,one COM12,19200,none,two COM14,9600,odd,one,GAP=20,T
 The data bits are always 8, with no flow control.
 A setting that is not given takes the value of the port before it in the list
 (the first port takes the default).
+
+#### I2C and SPI ports (Linux)
+
+An I2C device or an SPI device can be a port too: it answers what is sent, so `mon`, `send` and
+`Smon` show the data read as the data received, with the time.
+
+| Port | Send | Settings |
+| --- | --- | --- |
+| `i2c:BUS,ADDRESS[,r=N]` | write the data to the device; `r=N`: then read `N` bytes after a repeated start | `BUS`: `1`, `i2c-1` or `/dev/i2c-1` |
+| `spi:DEVICE[,HZ][,modeN][,r=N]` | full duplex transfer (as many bytes received as sent); `r=N`: write, then read `N` bytes (chip select kept active) | `DEVICE`: `0.0`, `spidev0.0` or `/dev/spidev0.0`; `HZ`: `1000000`, `500k`, `1M` (default 1 MHz); mode 0 to 3 (default 0) |
+
+`GAP=` and `TO1=` .. `TO3=` work as for a serial port. A transfer that fails (no ACK) prints the
+error and the monitor goes on.
+
+~~~text
+$ ekit send i2c:1,0x08,r=4 00 F0          # register 00, then F0: 4 bytes each
+Date: 2026/12/18 00:04:11.105
+        31[ms]: Send: 00 --  Rcv , TO1, TO2, TO3: (30[ms]) --> 03EC0006
+      1030[ms]: Send: F0 --  Rcv , TO1, TO2, TO3: (30[ms]) --> 3E120E27
+$ ekit mon i2c:1,0x08,r=2 spi:0.0         # then type 0:00 and 1:A55A (MOSI and MISO connected)
+0:i2c:1,0x08,r=2:        997[ms]: Send: 00
+0:i2c:1,0x08,r=2:       1026[ms]: 03EC
+1:spi:0.0       :       1495[ms]: Send: A55A
+1:spi:0.0       :       1525[ms]: A55A
+~~~
+
+Serial ports and these ports can be in one `mon` (e.g. `ekit mon i2c:1,0x50,r=16 /dev/ttyUSB0,9600`).
 
 #### Output
 
@@ -959,6 +987,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/device.cpp` | mruby classes `Gpio`, `I2c`, `Spi` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
 | `Source/linux-device.cpp`, `mingw-device.cpp` | GPIO, I2C, SPI for Linux / Raspberry Pi (Windows: not supported) |
+| `Source/device-port.cpp` | `i2c:` and `spi:` ports of `mon`, `send` and `Smon` |
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |

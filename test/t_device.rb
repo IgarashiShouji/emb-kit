@@ -23,6 +23,8 @@ if $t_windows
   test_raise('Spi.new: not supported on Windows',  RuntimeError, /not supported/) { Spi.new('0.0') }
   test('Gpio.chips: none', []) { Gpio.chips }
   test('ekit gpio get: status 1', ->(v) { v[1] == 1 && v[0] =~ /not supported/ }) { t_ekit('gpio get 17') }
+  test('ekit send i2c:...: not supported', ->(v) { v[1] == 1 && v[0] =~ /not supported/ }) { t_ekit('send i2c:1,0x50 00') }
+  test_raise('Smon.new(spi:...): not supported', RuntimeError, /not supported/) { Smon.new(['spi:0.0']) }
 else
   # ------------------------------------------------------------------ GPIO
   t_group('gpio')
@@ -79,6 +81,8 @@ else
   t_info('buses', buses.empty? ? 'none' : buses.map { |b| "/dev/#{b}" }.join(', '))
   test_raise('I2c.new: no bus', RuntimeError, /i2c-99/) { I2c.new(99, 0x50) }
   test('ekit i2c: no address', ->(v) { v[1] == 1 && v[0] =~ /no address/ }) { t_ekit('i2c 99 00') }
+  test('ekit send i2c:BUS (no address): status 1', ->(v) { v[1] == 1 && v[0] =~ /no address/ }) { t_ekit('send i2c:99 00') }
+  test('ekit send i2c:...: no bus', ->(v) { v[1] == 1 && v[0] =~ /i2c-99/ }) { t_ekit('send i2c:99,0x50 00') }
   i2c = t_env('EKIT_TEST_I2C')
   if i2c.nil?
     t_skip('scan / read / write', 'set EKIT_TEST_I2C=BUS,ADDR[,REG] (REG: a register that may be written)')
@@ -91,6 +95,8 @@ else
     data = nil
     test('transfer: register, then 4 bytes', ->(v) { v.length == 4 }) { data = I2c.open(bus, addr) { |d| d.transfer([reg], 4) } }
     test('ekit i2c: the same data', ->(v) { v[1] == 0 && data && v[0].strip == data.dump }) { t_ekit("i2c #{bus},#{addr} %02X r:4" % reg) }
+    test('ekit send i2c:BUS,ADDR,r=4: the same data', ->(v) { v[1] == 0 && data && v[0].include?("--> #{data.dump}") }) { t_ekit("send i2c:#{bus},#{addr},r=4 %02X" % reg) }
+    test('ekit send i2c: no answer', ->(v) { v[0] =~ /0x7F.*error/ && v[0] =~ /No Recived/ }) { t_ekit("send i2c:#{bus},0x7F,r=1 00") }
     if i2c[2]
       test('write the value read back', ->(v) { v[0] == v[1] }) do
         I2c.open(bus, addr) do |d|
@@ -110,6 +116,8 @@ else
   test_raise('Spi.new: no device', RuntimeError, /spidev99/) { Spi.new('99.0') }
   test_raise('Spi.new: speed 10X', RuntimeError, /speed is like/) { Spi.new('99.0', '10X') }
   test('ekit spi -s 10X: usage error', ->(v) { v[1] != 0 }) { t_ekit('spi -s 10X 99.0 00') }
+  test('ekit send spi:...: no device', ->(v) { v[1] == 1 && v[0] =~ /spidev99/ }) { t_ekit('send spi:99.0 00') }
+  test('ekit send spi:...,r=x: bad option', ->(v) { v[1] == 1 && v[0] =~ /r=x/ }) { t_ekit('send spi:99.0,r=x 00') }
   spi = t_env('EKIT_TEST_SPI')
   if spi.nil?
     t_skip('transfer', 'set EKIT_TEST_SPI=DEV[,loop] (loop: MOSI and MISO connected)')
@@ -121,5 +129,22 @@ else
     test('ekit spi', ->(v) { v[1] == 0 && (!loop || v[0].strip == 'A55A') }) { t_ekit("spi #{dev},500k,mode0 A55A") }
     test('ekit spi -s 10M -m 3', ->(v) { v[1] == 0 && (!loop || v[0].strip == 'DEADBEEF') }) { t_ekit("spi -s 10M -m 3 #{dev} DEADBEEF") }
     test('Spi.new(dev, "2M", 1)', [2000000, 1]) { Spi.open(dev, '2M', 1) { |s| [s.speed, s.mode] } }
+    test('ekit send spi:DEV,1M,mode0', ->(v) { v[1] == 0 && v[0] =~ /--> [0-9A-F]{8}/ && (!loop || v[0].include?('--> A55A0102')) }) { t_ekit("send spi:#{dev},1M,mode0 A55A0102") }
+    test('ekit send spi:DEV,r=2: write, then read 2 bytes', ->(v) { v[1] == 0 && v[0] =~ /--> [0-9A-F]{4}\b/ }) { t_ekit("send spi:#{dev},r=2 9F") }
+    test('Smon: spi port, send and read', ->(v) { v.is_a?(String) && v.length == 8 && (!loop || v == 'DEADBEEF') }) do
+      got = nil                         # Smon.open gives the Smon, not the value of the block
+      Smon.open(["spi:#{dev}"]) do |smon|
+        smon.send(0, 'DEADBEEF')
+        bin = BinEdit.new
+        10.times do
+          st = smon.read_wait(bin)
+          if st == Smon::GAP && bin.length > 0
+            got = bin.dump
+            break
+          end
+        end
+      end
+      got
+    end
   end
 end
