@@ -14,9 +14,8 @@
 #include "PipeList.hpp"
 #include "lz4.h"
 #include "qrcodegen.hpp"
+#include "CmdOptions.hpp"
 
-#include <boost/program_options.hpp>
-#include <boost/filesystem.hpp>
 #include <sstream>
 #include <string>
 #include <list>
@@ -29,7 +28,11 @@
 #include <filesystem>
 #include <time.h>
 #include <algorithm>
+#include <system_error>
 
+#include <sys/stat.h>
+
+#include <atomic>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -852,7 +855,7 @@ static void mrb_xlsx_context_free(mrb_state * mrb, void * ptr);
 
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.03";
+static const char *  SoftwareRevision = "0.15.04";
 static const struct mrb_data_type mrb_core_context_type =
 {
     "mrb_core_context",         mrb_core_context_free
@@ -890,7 +893,7 @@ protected:
     mrb_state *                             mrb_main;
     std::string                             prog;
     static Application *                    obj;
-    boost::program_options::variables_map & opts;
+    const CmdOptions &                      opts;
     std::vector<std::string> &              args;
     std::vector<size_t>                     timer;
     unsigned int                            id;
@@ -932,7 +935,7 @@ private:
 
 public:
     static Application * getObject(mrb_state * mrb);
-    Application(std::string & program, boost::program_options::variables_map & optmap, std::vector<std::string> & arg)
+    Application(std::string & program, const CmdOptions & optmap, std::vector<std::string> & arg)
       : mrb_main(nullptr), prog(program), opts(optmap), args(arg), timer(4), id(1), core(nullptr)
     {
         obj = this;
@@ -949,13 +952,14 @@ public:
         if( is_gets.load() ) { is_cin_open.store(false); }
         if(nullptr != core)  { delete core; core = nullptr; }
         std::lock_guard<std::mutex> lock(mtx_init);
-        for(auto & item : res)
+        /* ~Object() erases itself from res: take each one out before delete */
+        while(!res.empty())
         {
-            auto key = item.first;
-            delete res[key];
-            res[key] = nullptr;
+            auto it = res.begin();
+            Object * item = it->second;
+            res.erase(it);
+            delete item;
         }
-        res.clear();
     }
 
     mrb_value core_get_args(mrb_state * mrb, mrb_value self)
@@ -1003,8 +1007,6 @@ public:
         {
             auto watch_cin = [&]()
             {
-                cin_th.detach();
-                is_gets.store(true);
                 while(is_cin_open.load())
                 {
                     try
@@ -1026,7 +1028,9 @@ public:
                 }
                 is_gets.store(false);
             };
+            is_gets.store(true);
             cin_th= std::thread(watch_cin);
+            cin_th.detach();
         }
         SerialMonitor * smon = nullptr;
         BinaryControl * bin  = nullptr;
@@ -1642,6 +1646,23 @@ mrb_value mrb_core_exists(mrb_state* mrb, mrb_value self)
     return mrb_bool_value(true);
 }
 
+/**
+ * last write time of the file as ctime() string
+ * (throws std::filesystem::filesystem_error like boost::filesystem::last_write_time)
+ */
+static std::string file_timestamp(const std::string & path)
+{
+    struct stat st;
+    if(0 != ::stat(path.c_str(), &st))
+    {
+        throw std::filesystem::filesystem_error("last_write_time", path, std::error_code(errno, std::generic_category()));
+    }
+    time_t ftime = st.st_mtime;
+    std::ostringstream timestamp;
+    timestamp << ctime(&ftime);
+    return timestamp.str();
+}
+
 mrb_value mrb_core_file_timestamp(mrb_state* mrb, mrb_value self)
 {
     mrb_int argc; mrb_value * argv;
@@ -1653,10 +1674,7 @@ mrb_value mrb_core_file_timestamp(mrb_state* mrb, mrb_value self)
         case MRB_TT_STRING:
             {
                 std::string path( RSTR_PTR(mrb_str_ptr(argv[0])) );
-                auto ftime = boost::filesystem::last_write_time(path);
-                std::ostringstream timestamp;
-                timestamp << ctime(&ftime);
-                return mrb_str_new_cstr(mrb, (timestamp.str()).c_str());
+                return mrb_str_new_cstr(mrb, file_timestamp(path).c_str());
             }
             break;
         case MRB_TT_ARRAY:
@@ -1668,10 +1686,7 @@ mrb_value mrb_core_file_timestamp(mrb_state* mrb, mrb_value self)
                     if(MRB_TT_STRING == mrb_type(item))
                     {
                         std::string path( RSTR_PTR(mrb_str_ptr(item)) );
-                        auto ftime = boost::filesystem::last_write_time(path);
-                        std::ostringstream timestamp;
-                        timestamp << ctime(&ftime);
-                        mrb_ary_push(mrb, arry, mrb_str_new_cstr(mrb, (timestamp.str()).c_str()));
+                        mrb_ary_push(mrb, arry, mrb_str_new_cstr(mrb, file_timestamp(path).c_str()));
                     }
                     else
                     {
@@ -1692,10 +1707,7 @@ mrb_value mrb_core_file_timestamp(mrb_state* mrb, mrb_value self)
         if(MRB_TT_STRING == mrb_type(argv[idx]))
         {
             std::string path( RSTR_PTR(mrb_str_ptr(argv[idx])) );
-            auto ftime = boost::filesystem::last_write_time(path);
-            std::ostringstream timestamp;
-            timestamp << ctime(&ftime);
-            mrb_ary_push(mrb, arry, mrb_str_new_cstr(mrb, (timestamp.str()).c_str()));
+            mrb_ary_push(mrb, arry, mrb_str_new_cstr(mrb, file_timestamp(path).c_str()));
         }
         else
         {
@@ -4990,33 +5002,28 @@ int main(int argc, char * argv[])
 {
     try
     {
-        boost::program_options::options_description desc("smon.exe [Options]");
-        desc.add_options()
-            ("comlist",                                                         "print com port list"                             )
-            ("pipelist",                                                        "print pipe name list"                            )
-            ("gap,g",           boost::program_options::value<unsigned int>(),  "time out tick. Default   30 ( 30 [ms])"          )
-            ("timer,t",         boost::program_options::value<unsigned int>(),  "time out tick. Default  300 (300 [ms])"          )
-            ("timer2",          boost::program_options::value<unsigned int>(),  "time out tick. Default  500 (500 [ms])"          )
-            ("timer3",          boost::program_options::value<unsigned int>(),  "time out tick. Default 1000 (  1 [s])"           )
-            ("crc,c",           boost::program_options::value<std::string>(),   "calclate modbus RTU CRC"                         )
-            ("crc8",            boost::program_options::value<std::string>(),   "calclate CRC8"                                   )
-            ("sum,s",           boost::program_options::value<std::string>(),   "calclate checksum of XOR"                        )
-            ("FLOAT,F",         boost::program_options::value<std::string>(),   "hex to float value"                              )
-            ("float,f",         boost::program_options::value<std::string>(),   "litle endian hex to float value"                 )
-            ("oneline,1",                                                       "1 line command"                                  )
-            ("bin-edit,2",                                                      "binary command editor"                           )
-            ("makeQR,3",        boost::program_options::value<std::string>(),   "make QR code of svg"                             )
-            ("read-bin-to-xlsx",                                                "read binary to xlsx file"                        )
-            ("mruby-script,m",  boost::program_options::value<std::string>(),   "execute mruby script"                            )
-            ("version,v",                                                       "print version"                                   )
-            ("help,h",                                                          "help"                                            )
-            ("help-misc",                                                       "display of exsample and commet, ext class ...etc");
-        boost::program_options::variables_map argmap;
-
-        auto const parsing_result = parse_command_line( argc, argv, desc );
-        store( parsing_result, argmap );
-        notify( argmap );
-
+        CmdOptions desc("smon.exe [Options]");
+        desc.add("comlist",          CmdOptions::NoArg,  "print com port list"                             )
+            .add("pipelist",         CmdOptions::NoArg,  "print pipe name list"                            )
+            .add("gap,g",            CmdOptions::UInt,   "time out tick. Default   30 ( 30 [ms])"          )
+            .add("timer,t",          CmdOptions::UInt,   "time out tick. Default  300 (300 [ms])"          )
+            .add("timer2",           CmdOptions::UInt,   "time out tick. Default  500 (500 [ms])"          )
+            .add("timer3",           CmdOptions::UInt,   "time out tick. Default 1000 (  1 [s])"           )
+            .add("crc,c",            CmdOptions::String, "calclate modbus RTU CRC"                         )
+            .add("crc8",             CmdOptions::String, "calclate CRC8"                                   )
+            .add("sum,s",            CmdOptions::String, "calclate checksum of XOR"                        )
+            .add("FLOAT,F",          CmdOptions::String, "hex to float value"                              )
+            .add("float,f",          CmdOptions::String, "litle endian hex to float value"                 )
+            .add("oneline,1",        CmdOptions::NoArg,  "1 line command"                                  )
+            .add("bin-edit,2",       CmdOptions::NoArg,  "binary command editor"                           )
+            .add("makeQR,3",         CmdOptions::String, "make QR code of svg"                             )
+            .add("read-bin-to-xlsx", CmdOptions::NoArg,  "read binary to xlsx file"                        )
+            .add("mruby-script,m",   CmdOptions::String, "execute mruby script"                            )
+            .add("version,v",        CmdOptions::NoArg,  "print version"                                   )
+            .add("help,h",           CmdOptions::NoArg,  "help"                                            )
+            .add("help-misc",        CmdOptions::NoArg,  "display of exsample and commet, ext class ...etc");
+        desc.parse(argc, argv);
+        auto & argmap = desc;
         if(argmap.count("version"))
         {
             std::cout << "smon Revision " << SoftwareRevision << std::endl;
@@ -5039,12 +5046,13 @@ int main(int argc, char * argv[])
             std::cout << desc << std::endl;
             std::vector<unsigned char> text(10*1024*1024);
             auto size = LZ4_decompress_safe(reinterpret_cast<const char *>(help_comp), reinterpret_cast<char *>(&(text[0])), help_comp_size, text.size());
+            if(size < 0) { size = 0; }
             text[size] = '\0';
             std::cout << &(text[0]) << std::endl;
             return 0;
         }
         std::vector<std::string> arg;
-        for(auto const& str : collect_unrecognized(parsing_result.options, boost::program_options::include_positional))
+        for(auto const& str : argmap.positional())
         {
             arg.push_back(str);
         }

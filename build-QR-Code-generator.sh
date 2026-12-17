@@ -3,7 +3,7 @@
 if [ ! -d QR-Code-generator ]; then
   git clone https://github.com/nayuki/QR-Code-generator.git
   cd QR-Code-generator
-  git checkout -b v1.8.0
+  git checkout v1.8.0 -b v1.8.0
 else
   cd QR-Code-generator
 fi

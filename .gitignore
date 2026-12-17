@@ -1,0 +1,8 @@
+# build outputs
+/Objects/
+/smon
+/smon.exe
+# generated from Source/*.rb and Source/help.txt
+/Source/default_options.c
+/Source/default_script.c
+/Source/help.txt.compress

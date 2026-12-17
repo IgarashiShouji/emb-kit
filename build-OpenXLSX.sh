@@ -27,7 +27,7 @@ case $SYSTEM in
   *)
     echo 'Linux System'
     # cmake --target OpenXLSX --config Reselese ..
-    cmake ..
+    cmake -DCMAKE_CXX_FLAGS="-include cstdint" ..
     make -j$(($(grep processor /proc/cpuinfo | wc -l) + 1))
     ;;
 esac
