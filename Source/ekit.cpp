@@ -596,7 +596,7 @@ const SubCommand sub_commands[] =
       "send DATA one by one and show the response (no DATA: send the lines typed in)", sub_send },
     { "edit",    "",        "",
       "binary command editor (type help in it)", sub_edit },
-    { "ports",   "",        "[--pipe] [REGEX...]",
+    { "ports",   "comlist", "[--pipe] [REGEX...]",
       "list the serial ports (or named pipes) that match every REGEX", sub_ports },
     { "crc",     "",        "[-t crc16|crc8|crc32|sum|xsum] HEX...",
       "check code of hex data (default: MODBUS CRC16)", sub_crc },
@@ -647,7 +647,9 @@ void print_help(const std::string & cmd)
     for(auto & sub : sub_commands)
     {
         std::string head = sub.name;
-        std::cout << "  " << head << std::string(10 - head.size(), ' ') << sub.summary << std::endl;
+        std::cout << "  " << head << std::string(10 - head.size(), ' ') << sub.summary;
+        if(0 < std::strlen(sub.alias)) { std::cout << " (also: " << sub.alias << ")"; }
+        std::cout << std::endl;
     }
     std::cout << std::endl;
     std::cout << "\"" << cmd << " help SUBCOMMAND\" or \"" << cmd << " SUBCOMMAND -h\" shows the options." << std::endl;

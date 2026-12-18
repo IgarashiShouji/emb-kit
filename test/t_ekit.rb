@@ -11,6 +11,8 @@ test('help misc', ->(r) { r[1] == 0 && r[0].split("\n").size > 100 }) { t_ekit('
 test('unknown sub command: status 1', ->(r) { r[1] == 1 && r[0].include?('unknown sub command: foo') }) { t_ekit('foo') }
 test('version', /\Aekit Revision [0-9.]+\n *mruby Revision/) { t_ekit('version')[0] }
 test('-v', /\Aekit Revision [0-9.]+\n/) { t_ekit('-v')[0] }
+test('comlist: the same as ports', ->(r) { r[0][1] == 0 && r[0] == r[1] }) { [t_ekit('comlist'), t_ekit('ports')] }
+test('help: aliases', ->(r) { r =~ /^  mon .*\(also: monitor\)$/ && r =~ /^  ports .*\(also: comlist\)$/ }) { t_ekit('help')[0] }
 test('license: MIT and the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AMIT License\n\nCopyright \(c\) 2018-[0-9]+ Shouji Igarashi\n/ && %w[mruby OpenXLSX pugixml miniz QR LZ4].all? { |s| r[0] =~ /^#{s}/ } }) { t_ekit('license') }
 test('license -t: only the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AThird-party software in ekit\n/ && !r[0].include?('Shouji Igarashi\n') }) { t_ekit('license -t') }
 test('test -l: the self test in the binary', ->(r) { r[1] == 0 && r[0] =~ /^run\.rb / && r[0] =~ /^t_ekit\.rb / && r[0] =~ /^data\// }) { t_ekit('test -l') }

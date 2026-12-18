@@ -213,7 +213,7 @@ tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 | `ekit mon [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT...` | [serial monitor](#serial-monitor-mon) | `smon PORT...` |
 | `ekit send [timer options] PORT [DATA...]` | [one shot send](#one-shot-send-send) | `smon -1` |
 | `ekit edit` | [binary editor](#binary-editor-edit) | `smon -2`, `smon` |
-| `ekit ports [--pipe] [REGEX...]` | serial ports (or named pipes) | `--comlist`, `--pipelist` |
+| `ekit ports [--pipe] [REGEX...]` (`comlist`) | serial ports (or named pipes) | `--comlist`, `--pipelist` |
 | `ekit crc [-t crc16\|crc8\|crc32\|sum\|xsum] HEX...` | check code | `-c`, `--crc8`, `-s` |
 | `ekit conv [-d] [-f FILE \| -x HEX] ARG...` | [hex data to values](#data-conversion-conv-csv-bin-hex2bin) | `-F`, `-f`; bin2format `-m conv` |
 | `ekit csv [-f FILE] FORMAT` | values (CSV) to hex data | bin2format `-m csv` |
@@ -343,7 +343,7 @@ Without `DATA`, the lines typed in are sent (`quit` to end).
 | `ekit crc -t sum 010203` | `FA: 010203` | checksum (two's complement of the byte sum) |
 | `ekit crc 0102 0304` | one line each | several data |
 | `ekit qr text > qr.svg` | SVG | QR code of the text |
-| `ekit ports [REGEX...]` | port names | serial ports (with the USB serial ID on Linux) that match every REGEX |
+| `ekit ports [REGEX...]` | port names | serial ports (with the USB serial ID on Linux) that match every REGEX; `ekit comlist` is the same |
 | `ekit ports --pipe [REGEX...]` | pipe names | named pipes (Windows) |
 | `ekit version` | version | versions of ekit and the libraries |
 | `ekit license` | license text | the license of ekit and of the software in it (`-t`: only those) |
