@@ -12,6 +12,7 @@
  * conv, bin, csv and hex2bin are bin2format of MyUtilities (bin2format.cpp).
  * mon, send, edit and run use the application (the built-in mruby scripts and the mruby
  * classes) with the same option names as the smon command line (smon_options()).
+ * gitdiff is gitdiff.cpp (with linux-git.cpp or mingw-git.cpp).
  * ports, crc, qr, pack, test, version and help are done here.
  */
 
@@ -20,6 +21,7 @@
 #include "PipeList.hpp"
 #include "bin2format.hpp"
 #include "device.hpp"
+#include "gitdiff.hpp"
 #include "pack.hpp"
 #include <chrono>
 #include <filesystem>
@@ -562,6 +564,68 @@ int sub_test(const std::string & cmd, const SubCommand & sub, int argc, char * a
     }
 }
 
+/* ---------------------------------------------------------------- gitdiff */
+int sub_gitdiff(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("repo,r",         CmdOptions::String, "repository (default: the current directory)")
+        .add("encoding,e",     CmdOptions::String, "encodings of the files, tried in this order (default: UTF-8,CP932), e.g. GB18030,UTF-8")
+        .add("title,t",        CmdOptions::String, "title: TITLE PATH: A(ENC),B(ENC) at the top")
+        .add("output,o",       CmdOptions::String, "output directory (default: the current directory)")
+        .add("width-size,w",   CmdOptions::String, "width of the text: 0 (auto, default), WIDTH or WIDTH,RATIO (RATIO: % of A, default 60)")
+        .add("tab-size,T",     CmdOptions::UInt,   "tab size (default 4)")
+        .add("font-family,f",  CmdOptions::String, "font family (default monospace)")
+        .add("font-size,s",    CmdOptions::UInt,   "font size (default 12)")
+        .add("start-line,S",   CmdOptions::UInt,   "first line shown (default 1)")
+        .add("line-count,c",   CmdOptions::UInt,   "lines shown (default 100000)")
+        .add("display-lineno", CmdOptions::NoArg,  "line numbers of the display at the left")
+        .add("enable-diplay-lineno", CmdOptions::NoArg, "the same as --display-lineno (gitlogdiff)")
+        .add("disable-lineno", CmdOptions::NoArg,  "no line numbers of the files")
+        .add("list,l",         CmdOptions::NoArg,  "only list the files that differ");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    auto & pos = opts.positional();
+    if(pos.size() < 2) { return usage_error(cmd, sub, "give two revisions"); }
+    try
+    {
+        gitdiff::Options go;
+        go.a = pos[0];
+        go.b = pos[1];
+        for(size_t idx = 2; idx < pos.size(); idx ++) { go.filters.push_back(gitdiff::arg_to_utf8(pos[idx])); }
+        if(opts.count("repo"))   { go.repo    = gitdiff::arg_to_utf8(opts["repo"].as<std::string>());   }
+        if(opts.count("output")) { go.out_dir = gitdiff::arg_to_utf8(opts["output"].as<std::string>()); }
+        if(opts.count("title"))  { go.title   = gitdiff::arg_to_utf8(opts["title"].as<std::string>()); go.has_title = true; }
+        if(opts.count("font-family")) { go.font = gitdiff::arg_to_utf8(opts["font-family"].as<std::string>()); }
+        std::string enc = opts.count("encoding") ? opts["encoding"].as<std::string>() : "UTF-8,CP932";
+        std::smatch m;
+        static const std::regex item("[^,]+");
+        for(auto it = std::sregex_iterator(enc.begin(), enc.end(), item); it != std::sregex_iterator(); ++ it) { go.encodings.push_back(it->str()); }
+        if(go.encodings.empty()) { return usage_error(cmd, sub, "no encoding"); }
+        if(opts.count("width-size"))
+        {
+            static const std::regex w(R"(^([0-9]+)(?:,([0-9]+))?$)");
+            auto s = opts["width-size"].as<std::string>();
+            if(!std::regex_match(s, m, w)) { return usage_error(cmd, sub, "bad width: " + s); }
+            go.width = std::stoul(m[1].str());
+            if(m[2].matched) { go.ratio = std::stoul(m[2].str()); }
+            if(100 < go.ratio) { return usage_error(cmd, sub, "bad ratio: " + s); }
+        }
+        if(opts.count("tab-size"))   { go.tab       = opts["tab-size"].as<unsigned int>();   }
+        if(opts.count("font-size"))  { go.font_size = opts["font-size"].as<unsigned int>();  }
+        if(opts.count("start-line")) { go.start     = opts["start-line"].as<unsigned int>(); }
+        if(opts.count("line-count")) { go.count     = opts["line-count"].as<unsigned int>(); }
+        if(0 == go.tab) { go.tab = 1; }
+        go.disp_no = (0 < opts.count("display-lineno")) || (0 < opts.count("enable-diplay-lineno"));
+        go.line_no = (0 == opts.count("disable-lineno"));
+        go.list    = (0 < opts.count("list"));
+        return gitdiff::run(go);
+    }
+    catch(const std::exception & exp)
+    {
+        std::cerr << exp.what() << std::endl;
+        return 1;
+    }
+}
+
 /* ---------------------------------------------------------------- version, help */
 int sub_version(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
 {
@@ -614,6 +678,8 @@ const SubCommand sub_commands[] =
       "I2C (Linux): list the addresses that answer, or write / read in one transaction, e.g. i2c 1,0x50 0000 r:16", sub_i2c },
     { "spi",     "",        "[-s HZ] [-m MODE] DEVICE[,HZ][,modeN] HEX [r:N]|r:N...",
       "SPI (Linux): send each HEX and show the data received (HEX r:N: send, then read N bytes)", sub_spi },
+    { "gitdiff", "",        "[-r REPO] [-e ENC,...] [-t TITLE] [-o DIR] [options] A B [REGEX...]",
+      "diff of git revisions A and B as SVG files, one for each file (REGEX: only the paths that match one)", sub_gitdiff },
     { "qr",      "",        "TEXT",
       "QR code of TEXT as SVG", sub_qr },
     { "run",     "",        "[-g ms] [-t ms] [--timer2 ms] [--timer3 ms] SCRIPT[,SCRIPT...] [ARGS...]",

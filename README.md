@@ -26,6 +26,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
   - [Data conversion (`conv`, `csv`, `bin`, `hex2bin`)](#data-conversion-conv-csv-bin-hex2bin)
   - [GPIO, I2C, SPI (`gpio`, `i2c`, `spi`)](#gpio-i2c-spi-gpio-i2c-spi)
+  - [Diff of git revisions as SVG (`gitdiff`)](#diff-of-git-revisions-as-svg-gitdiff)
   - [Binary editor (`edit`)](#binary-editor-edit)
   - [smon command line](#smon-command-line)
 - [mruby scripting](#mruby-scripting)
@@ -44,6 +45,8 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   for log files, binary files and CSV (bin2format)
 - GPIO, I2C and SPI of Linux / Raspberry Pi, from the command line and from mruby
 - Binary editor (interactive) and QR code (SVG) generator
+- Diff of two git revisions as SVG files, side by side, in any text encoding (UTF-8, CP932, GB18030, ...);
+  the Windows binary reads the repository itself, without the git command
 - mruby scripting for test sequences, with binary, regexp, thread, serial, GPIO / I2C / SPI and xlsx classes
 
 ## Build
@@ -54,7 +57,7 @@ All targets are built on a Linux PC. Windows and Raspberry Pi are cross builds.
 
 | Target | Toolchain | Notes |
 | --- | --- | --- |
-| all | `make`, `cmake`, `git`, `ruby`, `flock`, `gcc` / `g++` (C++17) | `ruby` runs the mruby build |
+| all | `make`, `cmake`, `git`, `ruby`, `flock`, `curl`, `gcc` / `g++` (C++17) | `ruby` runs the mruby build, `curl` downloads libiconv |
 | `linux` | host `gcc` / `g++` | static glibc and libstdc++ (`libc.a`, `libstdc++.a`) |
 | `windows` | [MXE](https://mxe.cc/) `x86_64-w64-mingw32.static` (in `/opt/mxe`) | |
 | `raspi` | `aarch64-unknown-linux-gnu-gcc` / `g++` (e.g. Gentoo `crossdev`) with static glibc | |
@@ -106,6 +109,8 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 | `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
 | `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
 | `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 76d1095 |
+| `libgit2/` | <https://github.com/libgit2/libgit2> | v1.9.8 (Windows only) |
+| `libiconv/` | <https://ftp.gnu.org/gnu/libiconv/> | 1.19 (release archive, checked with its SHA-256) |
 
 The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ..., `MYUTIL_VERSION`).
 After changing one, `make` checks out that version in the existing clone and rebuilds what uses it
@@ -118,6 +123,9 @@ mruby is built for each target in `mruby/build/` with the settings in `mruby-con
 OpenXLSX is built in `build/<target>/OpenXLSX/` as one static library together with its
 dependencies pugixml and miniz, which cmake downloads in the versions that OpenXLSX pins
 (and nowide for Windows).
+libiconv is built for each target in `build/<target>/libiconv/` (a static library: the
+encodings do not depend on the system), and libgit2 for Windows in `build/windows/libgit2/`
+without network support (no HTTPS, no SSH: it only reads a repository).
 
 ## Install
 
@@ -227,6 +235,7 @@ tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 | `ekit gpio [options] chips\|get\|set\|wait ...` | [GPIO](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
 | `ekit i2c BUS scan`, `ekit i2c BUS,ADDRESS DATA\|r:N...` | [I2C](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
 | `ekit spi [-s HZ] [-m MODE] DEVICE DATA [r:N]...` | [SPI](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
+| `ekit gitdiff [options] A B [REGEX...]` | [diff of git revisions as SVG](#diff-of-git-revisions-as-svg-gitdiff) | |
 | `ekit qr TEXT` | QR code (SVG) | `-3` |
 | `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) (`SCRIPT`: a `.rb` file or a [pack](#script-pack-pack)) | `-m` |
 | `ekit pack PACK.lz4 FILE\|DIR...`, `ekit pack -l\|-x DIR PACK` | [script pack](#script-pack-pack): scripts in one LZ4 file | |
@@ -504,6 +513,48 @@ $ ekit spi -s 10M -m 1 /dev/spidev0.0 A55A r:2
 `DEVICE` is `0.0`, `spidev0.0` or `/dev/spidev0.0`, optionally with the clock (`1000000`, `500k`,
 `1M`; default 1 MHz) and `modeN` (default mode 0). `-s` and `-m` take the same values and win over them. Each `HEX` is one transfer; `HEX r:N` sends
 `HEX` and reads `N` bytes in the same transfer; `r:N` alone reads `N` bytes (0x00 sent).
+
+### Diff of git revisions as SVG (`gitdiff`)
+
+`ekit gitdiff A B` writes the diff of the git revisions `A` and `B` as SVG files, one for each
+file that differs: `diff.000.NAME.svg`, `diff.001.NAME.svg`, ... (from gitlogdiff). `A` is on the
+left and `B` on the right, with the line numbers of both, and the changed lines are marked:
+
+| Color | Meaning |
+| --- | --- |
+| yellow (A) / gray (B) | changed lines |
+| green (A) / gray (B) | lines only in A |
+| gray (A) / pink (B) | lines only in B |
+
+```sh
+ekit gitdiff HEAD^ HEAD                          # every file that differs
+ekit gitdiff -t 'release: ' v1.0 v1.1 '\.c$'     # only the paths that match a REGEX, with a title
+ekit gitdiff -r ../work -o svg -e CP932,UTF-8 HEAD~3 HEAD
+ekit gitdiff -l HEAD^ HEAD                       # only list the files
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-r REPO` | repository (default: the current directory) |
+| `-e ENC,...` | encodings of the files, tried in this order (default `UTF-8,CP932`); any name that libiconv knows, e.g. `GB18030,UTF-8`, `CP1252` |
+| `-t TITLE` | title line `TITLE PATH: A(ENC),B(ENC)`; an encoding that is not the first of `-e` is red (`binary`: not text, `none`: the revision does not have the file) |
+| `-o DIR` | output directory (made if missing; default: the current directory) |
+| `-w WIDTH[,RATIO]` | width of the text (`0`: auto); `RATIO`: % of A (default 60) |
+| `-T N`, `-f FONT`, `-s N` | tab size (4), font family (`monospace`), font size (12) |
+| `-S N`, `-c N` | the first line and the number of lines shown |
+| `--display-lineno`, `--disable-lineno` | line numbers of the display at the left; no line numbers of the files |
+
+How the repository is read:
+
+| Binary | Back end |
+| --- | --- |
+| Linux, Raspberry Pi | the `git` command (`git diff --no-renames -U0`, `git cat-file`) |
+| Windows | libgit2 in the binary: no git command needed, e.g. in a batch file where git is not in `PATH` |
+
+Both give the same files (renames are a deleted file and an added file). The text is converted
+to UTF-8 with libiconv, which is in every binary. On Windows the command line arguments are taken
+as UTF-16, so a title or a path in any language works. A repository owned by another user is
+refused, as by git (`safe.directory`).
 
 ### Binary editor (`edit`)
 
@@ -996,12 +1047,14 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/device.cpp` | mruby classes `Gpio`, `I2c`, `Spi` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
 | `Source/linux-device.cpp`, `mingw-device.cpp` | GPIO, I2C, SPI for Linux / Raspberry Pi (Windows: not supported) |
+| `Source/gitdiff.cpp` | `gitdiff`: encodings and SVG |
+| `Source/linux-git.cpp`, `mingw-git.cpp` | `gitdiff` back ends: the git command (Linux / Raspberry Pi), libgit2 (Windows) |
 | `Source/device-port.cpp` | `i2c:` and `spi:` ports of `mon`, `send` and `Smon` |
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |
-| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `pack.hpp`: script pack, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
+| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `pack.hpp`: script pack, `gitdiff.hpp`: `gitdiff`, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
@@ -1010,7 +1063,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |
 | `examples/` | example mruby scripts for `ekit run` ([examples/README.md](examples/README.md)) |
 | `LICENSE`, `THIRD-PARTY-NOTICES.txt` | license of ekit, licenses of the third party software (shown by `ekit license`) |
-| `test/` | self test (`run.rb`, `t_*.rb`, `data/`): LZ4 compressed into the binary (`ekit test`) |
+| `test/` | self test (`run.rb`, `t_*.rb`, `data/`; `data/gitrepo`: a small repository for `gitdiff`): LZ4 compressed into the binary (`ekit test`) |
 | `test-script/` | mruby script samples |
 | `build/` | build outputs (not committed) |
 
@@ -1019,6 +1072,6 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 ekit is released under the [MIT License](LICENSE). Copyright (c) 2018-2026 Shouji Igarashi.
 
 The binaries contain third party software (mruby, OpenXLSX with pugixml, miniz and nowide,
-QR Code generator library, LZ4) and the C/C++ runtime of the tool chain (statically linked).
+QR Code generator library, LZ4, GNU libiconv, and libgit2 in the Windows binary) and the C/C++ runtime of the tool chain (statically linked).
 Their licenses are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), and `ekit license`
 prints them from the binary, so a copy of the binary carries them.

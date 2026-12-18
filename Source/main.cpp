@@ -9,6 +9,7 @@
  */
 
 #include "embkit.hpp"
+#include "gitdiff.hpp"
 #include "pack.hpp"
 
 /* -- prototypes for mruby interfaces -- */
@@ -24,7 +25,7 @@ static mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.28";
+static const char *  SoftwareRevision = "0.15.29";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -672,6 +673,7 @@ void print_version(const std::string & name)
     std::cout << "    OpenXLSX Revision " EMBKIT_OPENXLSX_VERSION << std::endl;
     std::cout << "    QR-Code-generator Revision " EMBKIT_QRCODE_VERSION << std::endl;
     std::cout << "    lz4 Revision " LZ4_VERSION_STRING << std::endl;
+    std::cout << gitdiff::library_versions();
 }
 
 const char * software_revision(void)

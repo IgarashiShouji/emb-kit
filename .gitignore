@@ -5,6 +5,8 @@
 /OpenXLSX/
 /QR-Code-generator/
 /lz4/
+/libgit2/
+/libiconv/
 # separate repository (downloaded by make)
 /MyUtilities/
 # mruby gem lock files
