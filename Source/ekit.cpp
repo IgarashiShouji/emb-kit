@@ -30,6 +30,8 @@ extern "C"
 {
 extern const char    test_comp[];
 extern unsigned int  test_comp_size;
+extern const char    license_comp[];       /* LICENSE, THIRD-PARTY-NOTICES.txt */
+extern unsigned int  license_comp_size;
 }
 
 namespace
@@ -567,6 +569,23 @@ int sub_version(const std::string & cmd, const SubCommand & sub, int argc, char 
     return 0;
 }
 
+int sub_license(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    CmdOptions opts("options");
+    opts.add("third-party,t", CmdOptions::NoArg, "only the licenses of the software in ekit (THIRD-PARTY-NOTICES.txt)");
+    if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
+    auto files = pack::decode(license_comp, license_comp_size, "license");
+    bool first = true;
+    for(auto & file : files)
+    {
+        if(opts.count("third-party") && ("LICENSE" == file.first)) { continue; }
+        if(!first) { std::cout << std::endl; }
+        std::cout << file.second;
+        first = false;
+    }
+    return 0;
+}
+
 int sub_help(const std::string & cmd, const SubCommand & sub, int argc, char * argv[]);
 
 const SubCommand sub_commands[] =
@@ -605,6 +624,8 @@ const SubCommand sub_commands[] =
       "self test in this binary (PORT_A: TX-RX loop back, PORT_A PORT_B: connected); -x DIR writes the scripts", sub_test },
     { "version", "",        "",
       "versions of ekit and the libraries", sub_version },
+    { "license", "",        "[-t]",
+      "the license of ekit (MIT) and of the software in it (-t: only those)", sub_license },
     { "help",    "",        "[SUBCOMMAND | misc]",
       "this help, the help of a sub command, or examples and the mruby test script (misc)", sub_help },
 };

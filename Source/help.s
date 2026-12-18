@@ -28,4 +28,14 @@ test_comp:
 test_comp_size:
     .long _sizeof_test_comp
 
+    .balign 4
+    .global license_comp
+license_comp:
+    .incbin "license.compress"
+    .set _sizeof_license_comp, . - license_comp
+    .balign 4
+    .global license_comp_size
+license_comp_size:
+    .long _sizeof_license_comp
+
     .section ".text"

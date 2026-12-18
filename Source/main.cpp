@@ -24,7 +24,7 @@ static mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.25";
+static const char *  SoftwareRevision = "0.15.26";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */

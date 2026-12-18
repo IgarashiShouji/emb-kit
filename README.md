@@ -32,6 +32,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   - [Script pack (`pack`)](#script-pack-pack)
 - [Known issues](#known-issues)
 - [Repository layout](#repository-layout)
+- [License](#license)
 
 ## Features
 
@@ -226,6 +227,7 @@ tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 | `ekit pack PACK.lz4 FILE\|DIR...`, `ekit pack -l\|-x DIR PACK` | [script pack](#script-pack-pack): scripts in one LZ4 file | |
 | `ekit test [-l \| -x DIR \| -d DIR] [PORT_A [PORT_B]]` | [self test](#self-test) in the binary | |
 | `ekit version` (`-v`) | versions | `-v` |
+| `ekit license [-t]` | [license](#license) of ekit and of the software in it | |
 | `ekit help [SUBCOMMAND \| misc]` (`-h`) | help; `misc`: examples and the mruby test script | `-h`, `--help-misc` |
 
 - `ekit SUBCOMMAND -h` shows the options of the sub command.
@@ -344,6 +346,7 @@ Without `DATA`, the lines typed in are sent (`quit` to end).
 | `ekit ports [REGEX...]` | port names | serial ports (with the USB serial ID on Linux) that match every REGEX |
 | `ekit ports --pipe [REGEX...]` | pipe names | named pipes (Windows) |
 | `ekit version` | version | versions of ekit and the libraries |
+| `ekit license` | license text | the license of ekit and of the software in it (`-t`: only those) |
 
 ### Data conversion (`conv`, `csv`, `bin`, `hex2bin`)
 
@@ -997,7 +1000,17 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
-| `tools/lz4pack.c` | build tool for the `--help-misc` text and the self test (LZ4; `-a`: a script pack) |
+| `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack) |
+| `LICENSE`, `THIRD-PARTY-NOTICES.txt` | license of ekit, licenses of the third party software (shown by `ekit license`) |
 | `test/` | self test (`run.rb`, `t_*.rb`, `data/`): LZ4 compressed into the binary (`ekit test`) |
 | `test-script/` | mruby script samples |
 | `build/` | build outputs (not committed) |
+
+## License
+
+ekit is released under the [MIT License](LICENSE). Copyright (c) 2018-2026 Shouji Igarashi.
+
+The binaries contain third party software (mruby, OpenXLSX with pugixml, miniz and nowide,
+QR Code generator library, LZ4) and the C/C++ runtime of the tool chain (statically linked).
+Their licenses are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), and `ekit license`
+prints them from the binary, so a copy of the binary carries them.

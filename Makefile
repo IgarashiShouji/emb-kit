@@ -180,6 +180,9 @@ $(GEN)/help.txt.compress: Source/help.txt test-script/test1.rb $(TOOLS)/lz4pack 
 # self test for "ekit test": test/*.rb and test/data/* as an archive (names relative to test/)
 $(GEN)/test.compress: $(TEST_SRC) $(TOOLS)/lz4pack | $(GEN)
 	cd test && ../$(TOOLS)/lz4pack -a ../$@ $(patsubst test/%,%,$(TEST_SRC))
+# license for "ekit license": LICENSE and THIRD-PARTY-NOTICES.txt as an archive
+$(GEN)/license.compress: LICENSE THIRD-PARTY-NOTICES.txt $(TOOLS)/lz4pack | $(GEN)
+	$(TOOLS)/lz4pack -a $@ LICENSE THIRD-PARTY-NOTICES.txt
 
 # ------------------------------------------------------------------------------------------ per target rules
 define TARGET_RULES
@@ -242,7 +245,7 @@ $$($(1)_OBJDIR)/%.o: $(GEN)/%.c | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.c | $$($(1)_OBJDIR)
 	$$($(1)_CC) $$($(1)_CFLAGS) -c -o $$@ $$<
-$$($(1)_OBJDIR)/help.o: Source/help.s Source/help.txt $(GEN)/help.txt.compress $(GEN)/test.compress | $$($(1)_OBJDIR)
+$$($(1)_OBJDIR)/help.o: Source/help.s Source/help.txt $(GEN)/help.txt.compress $(GEN)/test.compress $(GEN)/license.compress | $$($(1)_OBJDIR)
 	$$($(1)_CC) -c $$($(1)_ASFLAGS) -Wa,-I,Source -Wa,-I,$(GEN) -o $$@ $$<
 $$($(1)_OBJDIR)/qrcodegen.o: $(QRCODE_SRC) $(QRCODE_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
