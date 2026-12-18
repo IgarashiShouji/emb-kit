@@ -1,0 +1,2 @@
+# Windows batch files keep CRLF (they are copied to build/windows/test)
+*.bat text eol=crlf

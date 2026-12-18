@@ -1,38 +1,557 @@
-# Serial Monitor & Serial Test Utinitis (half duplex)
+# embkit (ekit)
 
-This is a data monitor for half duplex serial comminication running on respi, linux and Windows.
+`ekit` is a command line tool for embedded development on the PC side.
+It monitors half duplex serial lines, sends test data, calculates checksums,
+converts data, and runs test sequences written in mruby.
+
+~~~text
+ekit SUBCOMMAND [options] [arguments]
+~~~
+
+It runs on Linux (x86_64), Windows (x86_64) and Raspberry Pi (aarch64).
+Each one is a single statically linked executable: copy the file and run it.
+Called `smon`, the same executable takes the command line of smon, the tool it grew from
+([smon command line](#smon-command-line)).
+
+## Contents
+
+- [Features](#features)
+- [Build](#build)
+- [Install](#install)
+- [Self test](#self-test)
+- [Usage](#usage)
+  - [Sub commands](#sub-commands)
+  - [Serial monitor (`mon`)](#serial-monitor-mon)
+  - [One shot send (`send`)](#one-shot-send-send)
+  - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
+  - [Data conversion (`conv`, `csv`, `bin`, `hex2bin`)](#data-conversion-conv-csv-bin-hex2bin)
+  - [GPIO, I2C, SPI (`gpio`, `i2c`, `spi`)](#gpio-i2c-spi-gpio-i2c-spi)
+  - [Binary editor (`edit`)](#binary-editor-edit)
+  - [smon command line](#smon-command-line)
+- [mruby scripting](#mruby-scripting)
+  - [Script pack (`pack`)](#script-pack-pack)
+- [Known issues](#known-issues)
+- [Repository layout](#repository-layout)
+
+## Features
+
+- Monitor several serial ports at the same time, with a time stamp and gap / time out events
+- Send data from the keyboard while monitoring, or as a one shot command
+- RTS control for RS-485 style half duplex lines
+- CRC32 / CRC16 (MODBUS) / CRC8 / checksum / XOR sum
+- Data conversion between hex data and values (8 to 64 bit integers, float, double, text),
+  for log files, binary files and CSV (bin2format)
+- GPIO, I2C and SPI of Linux / Raspberry Pi, from the command line and from mruby
+- Binary editor (interactive) and QR code (SVG) generator
+- mruby scripting for test sequences, with binary, regexp, thread, serial, GPIO / I2C / SPI and xlsx classes
 
 ## Build
 
-- Linux enviroment
+All targets are built on a Linux PC. Windows and Raspberry Pi are cross builds.
 
-~~~
- # make -f Makefile.linux
+### Requirements
+
+| Target | Toolchain | Notes |
+| --- | --- | --- |
+| all | `make`, `cmake`, `git`, `ruby`, `flock`, `gcc` / `g++` (C++17) | `ruby` runs the mruby build |
+| `linux` | host `gcc` / `g++` | static glibc and libstdc++ (`libc.a`, `libstdc++.a`) |
+| `windows` | [MXE](https://mxe.cc/) `x86_64-w64-mingw32.static` (in `/opt/mxe`) | |
+| `raspi` | `aarch64-unknown-linux-gnu-gcc` / `g++` (e.g. Gentoo `crossdev`) with static glibc | |
+
+On Gentoo, the Raspberry Pi toolchain can be made with `crossdev --target aarch64-unknown-linux-gnu`.
+
+### Make targets
+
+~~~text
+make                # linux, windows and raspi
+make -j8            # the same, in parallel
+make linux          # one target
+make windows raspi  # some targets
+make help           # all targets and options
 ~~~
 
-- Rasbery Pi
-~~~
- # make -f Makefile.raspi
+| Target | Output |
+| --- | --- |
+| `linux` | `build/linux/ekit` |
+| `windows` | `build/windows/ekit.exe` |
+| `raspi` | `build/raspi/ekit` |
+| `deps` | download the third party sources only |
+| `doc` | Doxygen document (`doxygen Doxyfile`) |
+| `clean` | remove `build/` |
+| `clean-linux`, `clean-windows`, `clean-raspi` | remove one target |
+
+Each target folder also gets `smon` (a symbolic link to `ekit`, or a copy of `ekit.exe`
+on Windows). The binary is stripped; `build/<target>/obj/ekit` (`ekit.exe`) is the same binary
+with the debug information (for gdb). The [self test](#self-test) is in the binary.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `LINUX_MARCH` | (none) | CPU specific optimization for `linux`, e.g. `LINUX_MARCH=-march=native` |
+| `RASPI_MARCH` | (none) | CPU specific optimization for `raspi`, e.g. `RASPI_MARCH=-mcpu=cortex-a76` (Raspberry Pi 5 only) |
+| `MXE_DIR` | `/opt/mxe` | MXE install directory |
+| `WINDOWS_PREFIX` | `x86_64-w64-mingw32.static-` | Windows toolchain prefix |
+| `RASPI_PREFIX` | `aarch64-unknown-linux-gnu-` | Raspberry Pi toolchain prefix |
+
+Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
+
+### Third party sources
+
+`make` downloads these into the repository directory on the first build (they are not committed):
+
+| Directory | Source | Version |
+| --- | --- | --- |
+| `mruby/` | <https://github.com/mruby/mruby> | 4.1.1 (with its submodule Prism) |
+| `OpenXLSX/` | <https://github.com/troldal/OpenXLSX> | v0.5.1 |
+| `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
+| `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
+| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 76d1095 |
+
+The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ..., `MYUTIL_VERSION`).
+After changing one, `make` checks out that version in the existing clone and rebuilds what uses it
+(`<directory>/.embkit-version` records the version that is checked out).
+
+Fixes for a third party version are kept in `patches/<directory>/<version>-*.patch` and are
+applied after the checkout (now: mruby 4.1.1, writing to `NUL` on Windows).
+
+mruby is built for each target in `mruby/build/` with the settings in `mruby-config/`.
+OpenXLSX is built in `build/<target>/OpenXLSX/` as one static library together with its
+dependencies pugixml and miniz, which cmake downloads in the versions that OpenXLSX pins
+(and nowide for Windows).
+
+## Install
+
+Copy the one file to the target machine. No other files are needed.
+Make `smon` as a link (or a copy) of it if you use the smon command line.
+
+~~~text
+scp build/raspi/ekit pi@raspberrypi:~/bin/
+ssh pi@raspberrypi 'cd ~/bin && ln -sf ekit smon'
 ~~~
 
-- WSL + MXE
-~~~
- # make -f Makefile.cross-wsl
+- Linux / Raspberry Pi: the user needs read/write access to the serial device,
+  e.g. add the user to the `dialout` (or `uucp`) group, or `sudo chmod a+rw /dev/ttyUSB0`.
+- Raspberry Pi: the binary needs Linux kernel 6.1 or later.
+- Windows: give the port as `COMn` (`COM10` and above are opened as `\\.\COM10` automatically).
+
+## Self test
+
+The self test is in the binary (LZ4 compressed, like the `--help-misc` text): copy `ekit`
+(`ekit.exe`) and `smon` to the target machine and run `ekit test` there.
+It lists which features work in that environment.
+
+~~~text
+scp build/raspi/ekit pi@raspberrypi:~/bin/     # smon: ln -s ekit ~/bin/smon
+ssh pi@raspberrypi ~/bin/ekit test             # Linux / Raspberry Pi
+ekit test                                      # Windows
 ~~~
 
-When Permission Error; execution of access append command.
+`ekit test` writes the scripts to a temporary directory, runs them and removes the directory.
 
+| Command | Meaning |
+| --- | --- |
+| `ekit test [PORT_A [PORT_B]]` | run the self test |
+| `ekit test -d DIR [PORT_A [PORT_B]]` | run it in `DIR` and keep the scripts, `work/` and `result.txt` there |
+| `ekit test -x DIR` | write the scripts to `DIR` only (no run): an example for your own scripts; `ekit run DIR/run.rb` runs them |
+| `ekit test -l` | list the files of the self test |
+
+Each check prints one line, and the summary lists the checks that did not pass:
+
+~~~text
+[INFO] env      platform  (Linux aarch64 (Raspberry Pi 5 Model B Rev 1.0))
+[OK  ] binedit  set / get
+[OK  ] serial   open (no port): RuntimeError  (RuntimeError: open: /dev/ttyEMBKIT-NONE: No such file or directory)
+[SKIP] serial   send / receive  (no port given: ...)
+
+summary: 113 OK, 0 NG, 1 SKIP
 ~~~
- # sudo chmod a+rw /dev/ttyUSB0
+
+| Mark | Meaning |
+| --- | --- |
+| `OK` | works |
+| `NG` | does not work (the exit status is 1) |
+| `SKIP` | not tested here (e.g. no serial port given) |
+| `INFO` | environment: version, platform, serial ports |
+
+With `-d DIR`, the same lines are written to `DIR/result.txt` to keep a record, and temporary
+files go to `DIR/work/`.
+
+Serial ports are tested only when given on the command line (same strings as for `ekit mon`):
+
+| Command | Test |
+| --- | --- |
+| `ekit test` | no serial port |
+| `ekit test /dev/ttyUSB0` | loop back: connect TX and RX of the port |
+| `ekit test /dev/ttyUSB0 /dev/ttyUSB1` | two ports connected to each other (null modem cable) |
+| `ekit test COM3 COM4` | the same on Windows |
+
+GPIO, I2C and SPI are tested with a device only when these environment variables are set
+(without them, only the checks that do not touch a device are done):
+
+| Variable | Test |
+| --- | --- |
+| `EKIT_TEST_GPIO=OUT[,IN]` | drive pin `OUT` 1 and 0; `IN`: a pin connected to `OUT` (levels and edges) |
+| `EKIT_TEST_I2C=BUS,ADDR[,REG]` | scan and read the device at `ADDR`; `REG`: a register that may be written (the value read is written back) |
+| `EKIT_TEST_SPI=DEV[,loop]` | transfers; `loop`: MOSI and MISO are connected (the data comes back) |
+
+~~~text
+EKIT_TEST_GPIO=23,24 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
 ~~~
 
+The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
+area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon,
+GPIO / I2C / SPI).
+`make` puts them into the binary (`tools/lz4pack -a`). They can also be run from the source
+tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
-# Use Case
+## Usage
 
-'smon -h' is help option of command functions.<br>
-see:
+### Sub commands
+
+| Sub command | Meaning | smon |
+| --- | --- | --- |
+| `ekit mon [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT...` | [serial monitor](#serial-monitor-mon) | `smon PORT...` |
+| `ekit send [timer options] PORT [DATA...]` | [one shot send](#one-shot-send-send) | `smon -1` |
+| `ekit edit` | [binary editor](#binary-editor-edit) | `smon -2`, `smon` |
+| `ekit ports [--pipe] [REGEX...]` | serial ports (or named pipes) | `--comlist`, `--pipelist` |
+| `ekit crc [-t crc16\|crc8\|crc32\|sum\|xsum] HEX...` | check code | `-c`, `--crc8`, `-s` |
+| `ekit conv [-d] [-f FILE \| -x HEX] ARG...` | [hex data to values](#data-conversion-conv-csv-bin-hex2bin) | `-F`, `-f`; bin2format `-m conv` |
+| `ekit csv [-f FILE] FORMAT` | values (CSV) to hex data | bin2format `-m csv` |
+| `ekit bin [-a] FILE [ADDR:FORMAT[:COUNT]...]` | binary file as values | bin2format `-m bin` |
+| `ekit hex2bin [-f FILE] OUTFILE` | hex data to a binary file | bin2format `-m out` |
+| `ekit gpio [options] chips\|get\|set\|wait ...` | [GPIO](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
+| `ekit i2c BUS scan`, `ekit i2c BUS,ADDRESS DATA\|r:N...` | [I2C](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
+| `ekit spi [-s HZ] [-m MODE] DEVICE DATA [r:N]...` | [SPI](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
+| `ekit qr TEXT` | QR code (SVG) | `-3` |
+| `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) (`SCRIPT`: a `.rb` file or a [pack](#script-pack-pack)) | `-m` |
+| `ekit pack PACK.lz4 FILE\|DIR...`, `ekit pack -l\|-x DIR PACK` | [script pack](#script-pack-pack): scripts in one LZ4 file | |
+| `ekit test [-l \| -x DIR \| -d DIR] [PORT_A [PORT_B]]` | [self test](#self-test) in the binary | |
+| `ekit version` (`-v`) | versions | `-v` |
+| `ekit help [SUBCOMMAND \| misc]` (`-h`) | help; `misc`: examples and the mruby test script | `-h`, `--help-misc` |
+
+- `ekit SUBCOMMAND -h` shows the options of the sub command.
+- Without a sub command, `ekit` prints the help and the exit status is 1.
+- `smon -F 3F800000` is `ekit conv -x 3F800000 F` (the value is printed with 7 digits:
+  `1.0000000`).
+
+### Serial monitor (`mon`)
+
+~~~text
+ekit mon [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT[,SETTING...] [PORT[,SETTING...]...]
 ~~~
-smon.exe [Options] [Device File]:
+
+~~~text
+ekit mon /dev/ttyUSB0,9600,none,one /dev/ttyUSB1
+ekit.exe mon COM10,1200,odd,one COM12,19200,none,two COM14,9600,odd,one,GAP=20,TO1=100,TO2=200,TO3=500
+~~~
+
+`PORT` is a device file (`/dev/ttyUSB0`, `/dev/pts/3`) on Linux and Raspberry Pi, or `COMn` on Windows.
+On Linux it can also be an [I2C or SPI device](#i2c-and-spi-ports-linux).
+`SETTING`s follow the port, separated by commas. Upper and lower case are the same.
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| a number (`9600`, `115200`, `250000`, ...) | baud rate. Linux / Raspberry Pi also accept rates that are not standard | `1200` |
+| `none`, `even`, `odd` | parity | `odd` |
+| `one`, `two` | stop bits | `one` |
+| `rts`, `rts=true`, `rts=false` | RTS control: RTS is on while sending, and off while receiving | `rts=true` |
+| `GAP=ms` | gap time out: end of a frame | `30` (or `-g`) |
+| `TO1=ms`, `TO2=ms`, `TO3=ms` | time out 1 / 2 / 3 after the last received byte | `300`, `500`, `1000` (or `-t`, `--timer2`, `--timer3`) |
+
+The data bits are always 8, with no flow control.
+A setting that is not given takes the value of the port before it in the list
+(the first port takes the default).
+
+#### I2C and SPI ports (Linux)
+
+An I2C device or an SPI device can be a port too: it answers what is sent, so `mon`, `send` and
+`Smon` show the data read as the data received, with the time.
+
+| Port | Send | Settings |
+| --- | --- | --- |
+| `i2c:BUS,ADDRESS[,r=N]` | write the data to the device; `r=N`: then read `N` bytes after a repeated start | `BUS`: `1`, `i2c-1` or `/dev/i2c-1` |
+| `spi:DEVICE[,HZ][,modeN][,r=N]` | full duplex transfer (as many bytes received as sent); `r=N`: write, then read `N` bytes (chip select kept active) | `DEVICE`: `0.0`, `spidev0.0` or `/dev/spidev0.0`; `HZ`: `1000000`, `500k`, `1M` (default 1 MHz); mode 0 to 3 (default 0) |
+
+`GAP=` and `TO1=` .. `TO3=` work as for a serial port. A transfer that fails (no ACK) prints the
+error and the monitor goes on.
+
+~~~text
+$ ekit send i2c:1,0x08,r=4 00 F0          # register 00, then F0: 4 bytes each
+Date: 2026/12/18 00:04:11.105
+        31[ms]: Send: 00 --  Rcv , TO1, TO2, TO3: (30[ms]) --> 03EC0006
+      1030[ms]: Send: F0 --  Rcv , TO1, TO2, TO3: (30[ms]) --> 3E120E27
+$ ekit mon i2c:1,0x08,r=2 spi:0.0         # then type 0:00 and 1:A55A (MOSI and MISO connected)
+0:i2c:1,0x08,r=2:        997[ms]: Send: 00
+0:i2c:1,0x08,r=2:       1026[ms]: 03EC
+1:spi:0.0       :       1495[ms]: Send: A55A
+1:spi:0.0       :       1525[ms]: A55A
+~~~
+
+Serial ports and these ports can be in one `mon` (e.g. `ekit mon i2c:1,0x50,r=16 /dev/ttyUSB0,9600`).
+
+#### Output
+
+Each line shows the port index, the port, the time in ms, and the received data in hex or the event.
+A `Date:` line is printed at the start and every minute.
+
+~~~text
+Date: 2026/12/17 14:07:44.826
+0:/dev/ttyUSB1,115200:         31[ms]: GAP
+0:/dev/ttyUSB1,115200:        300[ms]: TO1
+0:/dev/ttyUSB1,115200:        499[ms]: TO2
+0:/dev/ttyUSB1,115200:        999[ms]: TO3
+0:/dev/ttyUSB1,115200:       1065[ms]: 0103000000010A
+0:/dev/ttyUSB1,115200:       1335[ms]: TO1
+~~~
+
+#### Input while monitoring
+
+Type a line and press Enter:
+
+| Input | Action |
+| --- | --- |
+| `11223344`, `11 22 33 44` | send the hex data to port 0 (characters that are not hex are ignored) |
+| `tx:text` | send the text as is |
+| `1:11223344` | send to port 1 (the index in the port list) |
+| `quit` | exit |
+
+### One shot send (`send`)
+
+Send each data to the port in turn and print what is received until the time outs.
+
+~~~text
+ekit send [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT[,SETTING...] DATA [DATA...]
+~~~
+
+~~~text
+ekit send /dev/ttyUSB0,9600 0103000000010A
+ekit.exe send COM11,9600,odd,one,GAP=80,TO1=100,TO2=200,TO3=500 tx:1234 11223344 01020304
+~~~
+
+`DATA` is hex (`11223344`, `'11 22 33'`) or text (`tx:text`).
+Without `DATA`, the lines typed in are sent (`quit` to end).
+
+### Utilities (`crc`, `qr`, `ports`, `version`)
+
+| Command | Output | Meaning |
+| --- | --- | --- |
+| `ekit crc 010300000001` | `840A: 010300000001` | CRC16 for MODBUS RTU |
+| `ekit crc -t crc8 0102` | `BB: 0102` | CRC8 |
+| `ekit crc -t crc32 0102` | `XXXXXXXX: 0102` | CRC32 |
+| `ekit crc -t xsum 010203` | `00: 010203` | XOR sum |
+| `ekit crc -t sum 010203` | `FA: 010203` | checksum (two's complement of the byte sum) |
+| `ekit crc 0102 0304` | one line each | several data |
+| `ekit qr text > qr.svg` | SVG | QR code of the text |
+| `ekit ports [REGEX...]` | port names | serial ports (with the USB serial ID on Linux) that match every REGEX |
+| `ekit ports --pipe [REGEX...]` | pipe names | named pipes (Windows) |
+| `ekit version` | version | versions of ekit and the libraries |
+
+### Data conversion (`conv`, `csv`, `bin`, `hex2bin`)
+
+These are bin2format of [MyUtilities](https://github.com/IgarashiShouji/MyUtilities)
+(`bin2format.cpp`, Revision 0.08.05) as sub commands, with the same arguments and output.
+
+A `FORMAT` is a list of these letters. Lower case is little endian, upper case is big endian.
+
+| Letter | Value | Letter | Value |
+| --- | --- | --- | --- |
+| `c` | 8 bit signed | `b` | 8 bit unsigned |
+| `s` / `S` | 16 bit signed | `w` / `W` | 16 bit unsigned |
+| `i` / `I` | 32 bit signed | `d` / `D` | 32 bit unsigned |
+| `j` / `J` | 64 bit signed | `q` / `Q` | 64 bit unsigned |
+| `f` / `F` | float | `v` / `V` | double |
+| `aN` / `AN` | N bytes of text | `hN` / `HN` | N bytes as hex |
+
+Bytes after the end of the data are read as 0.
+
+#### conv: hex data to values
+
+Each line of the input (the standard input, `-f FILE`, or `-x HEX`) is hex data,
+printed as the values of the `FORMAT` separated by `, ` (`-d`: the hex data first).
+The other arguments are applied to each line in order:
+
+| Argument | Meaning |
+| --- | --- |
+| `FORMAT` | print the values |
+| `/REGEX/` | only the lines that match |
+| `s/REGEX/TEXT/` | replace (`$1` is a group) |
+| `p/REGEX/TEXT/` | print the replaced line before the values |
+| `/REGEX/:FORMAT` | print the values in `FORMAT` if the hex data matches |
+
+~~~text
+$ ekit conv -x 3F800000 F
+1.0000000
+$ echo 00010102 | ekit conv Wh2
+1, 0102
+$ ekit conv -d -x 0001010203040506 wWh4
+0001010203040506, 256, 258, 03040506
+$ cat modbus.log
+Tx: 10:00:00.000 - 010400000001
+Rx: 10:00:00.050 - 0104020A7A
+$ ekit conv -f modbus.log '/[TR]x/' 's/^.* - //' '/^010400/:bbWW' '/^010402/:bbbW'
+1, 4, 0, 1
+1, 4, 2, 2682
+$ ekit conv -f modbus.log '/[TR]x/' 'p/^(\w+):.* - .*/$1: /' 's/^.* - //' bbh2
+Tx: 1, 4, 0000
+Rx: 1, 4, 020A
+~~~
+
+#### csv: values to hex data
+
+~~~text
+$ echo '1, 7.0' | ekit csv bF
+0140E00000
+~~~
+
+`/REGEX/` and `s/REGEX/TEXT/` can be given before the `FORMAT` as for `conv`.
+
+#### bin: a binary file as values
+
+~~~text
+ekit bin [-a] FILE ADDR:FORMAT[:COUNT] ...
+~~~
+
+| Command | Meaning |
+| --- | --- |
+| `16:h8` | from address 16 (decimal) |
+| `0010h:h8:4` | from address 0x10, 4 lines |
+| `00.0h:h16` | addresses 0x000, 0x010, ..., 0x0F0 (`.` is any hex digit) |
+| `00[01]0h:h16`, `00[0-4]0h:h16` | addresses 0x000 and 0x010, 0x000 to 0x040 |
+| `10{3}h:h16` | address 0x1000 (`{3}`: the digit before it 3 times) |
+
+`-a` prints the address of each line. Without commands, they are read from the standard input
+until `end`.
+
+~~~text
+$ ekit bin -a test.bin 0000h:h8:2
+00000000: 0102030405060708
+00000008: 090A0B0C0D0E0F10
+$ ekit bin test.bin 0:wW
+513, 772
+~~~
+
+#### hex2bin: hex data to a binary file
+
+~~~text
+echo '1, 7.0' | ekit csv bF | ekit hex2bin test.bin
+~~~
+
+### GPIO, I2C, SPI (`gpio`, `i2c`, `spi`)
+
+On Linux (Raspberry Pi), with the kernel devices: `/dev/gpiochipN` (GPIO character device),
+`/dev/i2c-N` (i2c-dev) and `/dev/spidevB.C` (spidev). No library is needed. The user must be
+able to open them (on Raspberry Pi OS the groups `gpio`, `i2c` and `spi`). On Windows they print
+"not supported".
+
+#### gpio
+
+~~~text
+$ ekit gpio chips                       # the GPIO chips; (header): the chip of the 40 pin header
+/dev/gpiochip0 [gpio-brcmstb@107d508500] 32 lines
+/dev/gpiochip4 [pinctrl-rp1] 54 lines (header)
+$ ekit gpio get 17 22                   # read pins (they become inputs)
+17: 0
+22: 0
+$ ekit gpio -b up get 27                # with the pull up (up, down or off)
+27: 1
+$ ekit gpio set 17=1 26=0               # drive pins
+$ ekit gpio -t 200 -n 2 wait 27 both    # wait for 2 edges, time out 200 ms (exit status 1)
+27: time out
+~~~
+
+`wait` prints a line for each edge: the pin, `rising` or `falling`, the time and, from the second
+edge, the time from the edge before, e.g. `27: falling 5123.004211520 (+0.000150208)`.
+
+A pin is the line number of the chip (on Raspberry Pi the GPIO number, not the pin of the header).
+Without `-c CHIP`, the chip of the 40 pin header is used: `pinctrl-rp1` (Pi 5), `pinctrl-bcm2711`
+(Pi 4) or `pinctrl-bcm2835` (Pi 3 and before), else `gpiochip0`. The time of `wait` is the kernel
+time stamp of the edge (seconds of `CLOCK_MONOTONIC`). At the end the pins are given back to the
+system; a driven pin keeps its level (`--hold ms` keeps the pins for a while before the end).
+
+#### i2c
+
+~~~text
+$ ekit i2c 1 scan                       # the addresses that answer (a read of 1 byte, 0x08 to 0x77)
+0x08
+0x09
+0x0A
+0x0B
+$ ekit i2c 1,0x08 00 r:16               # write 00, then read 16 bytes after a repeated start
+03EC00060C0000000000000000000000
+$ ekit i2c /dev/i2c-1,0x50 w:0000 r:16  # w: is optional
+~~~
+
+The arguments after `BUS,ADDRESS` are the messages of one transaction (`I2C_RDWR`): a repeated
+start between them and one stop at the end. `HEX` or `w:HEX` writes, `r:N` reads `N` bytes and
+prints them. `BUS` is `1`, `i2c-1` or `/dev/i2c-1`; `ADDRESS` is `0x50`, `50h` or `80`.
+
+#### spi
+
+~~~text
+$ ekit spi 0.0 9F000000                 # full duplex: send 4 bytes, print the 4 bytes received
+00000000
+$ ekit spi 0.0,500k,mode3 9F r:3        # send 9F, then read 3 bytes (chip select kept active)
+$ ekit spi -s 10M -m 1 /dev/spidev0.0 A55A r:2
+~~~
+
+`DEVICE` is `0.0`, `spidev0.0` or `/dev/spidev0.0`, optionally with the clock (`1000000`, `500k`,
+`1M`; default 1 MHz) and `modeN` (default mode 0). `-s` and `-m` take the same values and win over them. Each `HEX` is one transfer; `HEX r:N` sends
+`HEX` and reads `N` bytes in the same transfer; `r:N` alone reads `N` bytes (0x00 sent).
+
+### Binary editor (`edit`)
+
+`ekit edit` starts an interactive binary editor. Type a line and press Enter.
+A line that is not a command is appended to the buffer as hex.
+
+| Command | Meaning |
+| --- | --- |
+| `HEX` (`01 04 03E8`) | append the data |
+| `dump` | print the buffer as hex |
+| `dump N` | print N bytes per line with the address |
+| `dump N sum` / `xsum` / `crc8` / `crc16` / `crc32` | ... and the check code of each line |
+| `offset ADDR` | address printed by `dump N` (hex) |
+| `len` | print the length |
+| `clear` | clear the buffer |
+| `sum`, `xsum`, `crc8`, `crc16`, `crc32` | print the check code of the buffer |
+| `sum make`, `crc16 make`, ... | append the check code to the buffer |
+| `text` (or `tx`) | print the buffer as text |
+| `fmt:FORMAT:V1,V2,...` | append values in a format (see [`bin.set`](#binedit)), e.g. `fmt:wW:1,2` |
+| `pfmt FORMAT` | print the buffer as values in a format, e.g. `pfmt wW` |
+| `load FILE` | append the file |
+| `save FILE` | save the buffer to the file |
+| `compress`, `uncompress` | LZ4 compress / uncompress the buffer |
+| `compress FILE` | load an LZ4 compressed file |
+| `echo TEXT` | print the text |
+| `# ...` | comment |
+| `quit` | exit |
+
+~~~text
+01 04 03E8 001A F1B1
+crc16
+0000: CRC16
+clear
+01 04 03E8 001A
+crc16 make
+dump
+dump: 010403E8001AF1B1
+dump 16
+00000000: 010403E8001AF1B1
+offset 1000
+dump 16 sum
+00001000: 010403E8001AF1B1                 54
+quit
+~~~
+
+Commands can also be given from a file: `ekit edit < commands.txt`.
+
+### smon command line
+
+Called as `smon` (`smon.exe`), the executable takes the command line of smon as before.
+
+~~~text
+smon [options] [port...]
+~~~
+
+~~~text
 smon.exe [Options]:
   --comlist                 print com port list
   --pipelist                print pipe name list
@@ -48,725 +567,437 @@ smon.exe [Options]:
   -1 [ --oneline ]          1 line command
   -2 [ --bin-edit ]         binary command editor
   -3 [ --makeQR ] arg       make QR code of svg
-  --read-bin-to-xlsx        read binary to xlsx file
   -m [ --mruby-script ] arg execute mruby script
   -v [ --version ]          print version
   -h [ --help ]             help
   --help-misc               display of exsample and commet, ext class ...etc
 ~~~
 
-## Serial Monitor
+- Options and ports can be given in any order.
+- A long option can be shortened while it is unique: `--comli` is `--comlist`.
+- With no port and no option, `smon` starts the binary editor.
+- `smon -s '~:010203'` is the checksum (`ekit crc -t sum`), `smon -s 010203` the XOR sum.
+- `smon -F 3F800000` prints `1.000000: 3F800000` (big endian float), `smon -f 0000803F` the same
+  for little endian.
 
-Multi Monitor of Serial Port
+## mruby scripting
 
-ex)
-~~~
-smon.exe COM10,1200,odd,one COM12,19200,none,Two COM14,9600,Odd,One,Gap=20,TO1=100,TO2=200,TO3=500
-or
-smon /dev/ttyUSB0 /dev/ttyUSB1 /dev/ttyUSB3
-~~~
-
-~~~
-smon /dev/pts/9 /dev/pts/11                     │ smon /dev/pts/10 /dev/pts/12 
-Date: 2025/01/01 17:39:41.513                   │ Date: 2025/01/01 17:40:15.218
-0:/dev/pts/9 :         30[ms]: GAP              │ 1:/dev/pts/12:         30[ms]: GAP
-1:/dev/pts/11:         30[ms]: GAP              │ 0:/dev/pts/10:         30[ms]: GAP
-0:/dev/pts/9 :        300[ms]: TO1              │ 1:/dev/pts/12:        300[ms]: TO1
-1:/dev/pts/11:        300[ms]: TO1              │ 0:/dev/pts/10:        300[ms]: TO1
-0:/dev/pts/9 :        500[ms]: TO2              │ 1:/dev/pts/12:        499[ms]: TO2
-1:/dev/pts/11:        500[ms]: TO2              │ 0:/dev/pts/10:        499[ms]: TO2
-1:/dev/pts/11:       1000[ms]: TO3              │ 0:/dev/pts/10:        999[ms]: TO3
-0:/dev/pts/9 :       1000[ms]: TO3              │ 1:/dev/pts/12:        999[ms]: TO3
-11223344Date: 2025/01/01 17:40:31.563           │ 0:/dev/pts/10:      16860[ms]: 11223344
-                                                │ 0:/dev/pts/10:      17130[ms]: TO1
-0:/dev/pts/9 :      50580[ms]: Send: 11223344   │ 0:/dev/pts/10:      17330[ms]: TO2
-0:/dev/pts/9 :      50610[ms]: GAP              │ 0:/dev/pts/10:      17830[ms]: TO3
-0:/dev/pts/9 :      50880[ms]: TO1              │ 1:/dev/pts/12:      39898[ms]: 74657374313233
-0:/dev/pts/9 :      51080[ms]: TO2              │ 1:/dev/pts/12:      40168[ms]: TO1
-0:/dev/pts/9 :      51580[ms]: TO3              │ 1:/dev/pts/12:      40368[ms]: TO2
-1:tx:test123                                    │ 1:/dev/pts/12:      40868[ms]: TO3
-1:/dev/pts/11:      73645[ms]: Send: tx:test123 │ Date: 2025/01/01 17:41:05.269
-1:/dev/pts/11:      73675[ms]: GAP              │ 0:123456
-1:/dev/pts/11:      73945[ms]: TO1              │ 0:/dev/pts/10:      55523[ms]: Send: 123456
-1:/dev/pts/11:      74145[ms]: TO2              │ 0:/dev/pts/10:      55553[ms]: GAP
-1:/dev/pts/11:      74645[ms]: TO3              │ 0:/dev/pts/10:      55823[ms]: TO1
-0:/dev/pts/9 :      89221[ms]: 123456           │ 0:/dev/pts/10:      56023[ms]: TO2
-0:/dev/pts/9 :      89491[ms]: TO1              │ 0:/dev/pts/10:      56523[ms]: TO3
-0:/dev/pts/9 :      89691[ms]: TO2              │ 11 22 33 445566 09
-0:/dev/pts/9 :      90191[ms]: TO3              │ 0:/dev/pts/10:      76075[ms]: Send: 11 22 33 445566
-Date: 2025/01/01 17:41:21.612                   │  09
-0:/dev/pts/9 :     109736[ms]: 11223344556609   │ 0:/dev/pts/10:      76105[ms]: GAP
-0:/dev/pts/9 :     110006[ms]: TO1              │ 0:/dev/pts/10:      76375[ms]: TO1
-0:/dev/pts/9 :     110206[ms]: TO2              │ 0:/dev/pts/10:      76575[ms]: TO2
-0:/dev/pts/9 :     110706[ms]: TO3              │ 0:/dev/pts/10:      77075[ms]: TO3
-quit                                            │ quit
+~~~text
+ekit run script.rb [ARG...]
+ekit run lib.rb,test.rb [ARG...]    # several files, run in order
+ekit run app.lz4 [ARG...]           # a script pack (ekit pack): its .rb files in the order of the names
+ekit run -g 50 script.rb -x 1       # options of run before the script; -x 1 goes to the script
 ~~~
 
-- Stop Bit Options
+The script runs with [mruby 4.1](https://mruby.org/) and the classes below.
+All targets have the same gems: the `default` gem box (with `Regexp` of mruby-regexp) and `exit`.
+`ARG`s are given to the script by `Core.args`, options too: the script can have its own options.
+`smon -m script.rb [ARG...]` is the same.
 
-"one"<br>
-"two"<br>
+If a script raises an error, ekit prints it to stderr with the file name and line number and
+stops (the following files are not run). The exit status is 1 after an error, and the value
+given to `exit` otherwise.
 
-- Parity Options
-
-"none"<br>
-"even"<br>
-"odd"<br>
-
-- Timer Options
-
-"GAP=[0-9]+"<br>
-"TO1=[0-9]+"<br>
-"TO2=[0-9]+"<br>
-"TO3=[0-9]+"<br>
-
-- RTS Control Option
-
-"rts=true/false"<br>
-
-- boulad Speed
-
-"[0-9]+" <br>
-
-
-## Serial Send Command
-
-~~~
-smon -1 COM10 11223344 tx:test-string 123456
+~~~text
+$ ekit run lib.rb,main.rb
+trace (most recent call last):
+    [1] main.rb:2
+lib.rb:2:in helper: undefined method 'no_such_method' (NoMethodError)
+$ ekit run bad.rb
+bad.rb:3:0: syntax error, unexpected end of file
 ~~~
 
-~~~
-~~~
+### Script pack (`pack`)
 
-## Data Convert
+Several scripts can be put into one LZ4 compressed file (a pack, `.lz4`) and run as one:
+`ekit run` reads the pack in memory (nothing is written to the disk) and runs its `.rb` files
+in the order of the names.
 
-
-## Binary Edit Mode
-
-- execut command
-
-~~~
-smon
-or
-smon -2
-~~~
-
-- command list
-
-~~~
-  quit
-  echo
-  sum
-  xsum
-  crc8
-  crc16
-  crc32
-  dump
-  offset
-  len
-  clear
-  save
-  load
-  # xxx
+~~~text
+$ ekit pack app.lz4 app/                # every file under app/, names relative to app/
+app.lz4: 4 files (3 scripts), 168 bytes
+$ ekit pack -l app.lz4                  # list
+00_first.rb  44
+lib/a.rb  34
+main.rb  40
+note.txt  5  (not run)
+$ ekit run app.lz4 x -y                 # 00_first.rb, lib/a.rb, main.rb; Core.args is ["x", "-y"]
+$ ekit run lib.rb,app.lz4               # a pack can be one of several scripts
+$ smon -m app.lz4                       # the same with the smon command line
+$ ekit pack -x DIR app.lz4              # write the files to DIR
 ~~~
 
-ex)
+| Point | Meaning |
+| --- | --- |
+| files | `ekit pack PACK.lz4 FILE\|DIR...`: a file with its name as given, a directory as its files (names relative to it, sub directories too); `PACK` ends with `.lz4` |
+| order | the names, sorted: name the files for the order, e.g. `00_lib.rb`, `10_main.rb` (`lib/x.rb` comes before `main.rb`) |
+| other files | only the `.rb` files run; the other files are kept in the pack (`-x` writes them) |
+| errors | a script is shown as `app.lz4:main.rb:LINE` |
+| help | `ekit pack -h` |
+
+The [self test](#self-test) in the binary is a pack too (`ekit test -x DIR` writes it).
+
+The built-in scripts are good examples:
+[`Source/default_script.rb`](Source/default_script.rb) (the serial monitor) and
+[`Source/default_options.rb`](Source/default_options.rb) (the options, `send` and the binary editor).
+
+| Class | Overview |
+| --- | --- |
+| [Core](#core) | system functions |
+| [BinEdit](#binedit) | binary data |
+| [CppRegexp](#cppregexp) | regexp (C++ `std::regex`) |
+| [WorkerThread](#workerthread) | worker thread |
+| [Smon](#smon) | serial ports |
+| [Gpio, I2c, Spi](#gpio-i2c-spi) | GPIO, I2C, SPI of Linux (Raspberry Pi) |
+| [OpenXLSX](#openxlsx) | xlsx files |
+| [SvgSequence](#svgsequence) | sequence chart in SVG |
+
+### Core
+
+| Method | Returns |
+| --- | --- |
+| `Core.args` | arguments of the command line (ports and `ARG`s) as an array |
+| `Core.opts` | options as a hash with the names of the smon options, e.g. `{"gap"=>50, "mruby-script"=>"test.rb"}` |
+| `Core.prog` | path of the program |
+| `Core.date` | date and time, e.g. `"2026/12/17 14:50:03.975"` |
+| `Core.tick` | ms since the last call |
+| `Core.exists(path)` | `true` if the file exists |
+| `Core.timestamp(path)` | last write time of the file (`ctime()` format) |
+| `Core.makeQR(text)` | QR code as SVG text |
+| `Core.gets` | one line of the standard input (`nil` at the end) |
+| `Core.gets(smon, bin) { \|idx, state\| ... }` | one line of the standard input, calling the block on each serial event (see [Smon](#smon)) |
+| `Core.opt_send`, `Core.bin_cmd_editor`, `Core.checkOptions` | the `-1` mode, the binary editor, and the option handling at start up |
+
+### BinEdit
+
+~~~ruby
+bin = BinEdit.new                   # empty
+bin = BinEdit.new(16)               # 16 bytes of 0
+bin = BinEdit.new(16, 0xff)         # 16 bytes of 0xff
+bin = BinEdit.new('010203')         # from hex
+bin = BinEdit.new('file:test.bin')  # from a file
+bin = BinEdit.new(src)              # copy of src
+bin = BinEdit.new(src, 2)           # first 2 bytes of src
+bin = BinEdit.new(src, 2, 3)        # 3 bytes of src from address 2
+bin = BinEdit.new(['112233', src])  # '112233' followed by src
+
+bin.save('test.bin')
+bin.length
+bin.resize(10)
+bin.cat(src)                        # append src
+
+bin = BinEdit.new('010203040506070809')
+bin.dump                            # => "010203040506070809"
+bin.dump(2)                         # => "0102"
+bin.dump(2, 3)                      # => "030405"   (address 2, 3 bytes)
+
+bin.write(2, '112233')              # write hex at address 2
+bin.write(5, 'DDEEFF', 2)           # write 2 bytes at address 5
+bin.memset(0xff)                    # fill all
+bin.memset(0xAA, 3)                 # fill 3 bytes from address 0
+bin.memset(5, 0x55, 2)              # fill 2 bytes from address 5
+bin.memcpy(src)                     # copy src to address 0
+bin.memcpy(4, src)                  # copy src to address 4
+bin.memcpy(src, 2)                  # copy 2 bytes of src to address 0
+bin.memcpy(4, 2, src)               # copy src from address 2 to address 4
+bin.memcpy(4, src, 1)               # copy 1 byte of src to address 4
+bin.memcpy(4, 1, src, 2)            # copy 2 bytes of src from address 1 to address 4
+bin.memcmp(src)                     # 0 if equal (same arguments as memcpy)
 ~~~
-smon
-01 04 03E8 001A F1B1
-crc16
-0000: CRC16
-dump
-dump: 010403E8001AF1B1
-clear
-dump
-dump: 
-len
-length: 0
 
-01 04 03E8 001A
-dump
-dump: 010403E8001A
-crc16 make
-dump
-dump: 010403E8001AF1B1
-clear
+#### Check codes
 
-010403E8001AF1B1
-dump
-dump: 010403E8001AF1B1
-dump 16
-00000000: 010403E8001AF1B1
-offset 1000
-dump 16 sum
-00001000: 010403E8001AF1B1                 54
+~~~ruby
+bin = BinEdit.new('010203040506070809')
+bin.crc32   # => "40EFAB9E"     CRC32 (zlib, the same as crc32 of Python / PHP / zip)
+bin.crc32(2, 4)                     # CRC32 of 4 bytes from address 2
+bin.crc32(6, 3, bin.crc32(2, 4))    # continued: the same as bin.crc32(2, 7)
+bin.crc16   # => "0EB2"   CRC16 for MODBUS RTU
+bin.crc8    # => "98"     x8 + x7 + x6 + x4 + x2 + 1
+bin.sum     # => "D3"     two's complement of the byte sum (Intel HEX; S-record: one's complement, sum - 1)
+bin.xsum    # => "01"     XOR of all bytes
 ~~~
 
-# mruby exection mode
+#### Values in a format
 
-This is extended class on mruby for smon program.
+~~~ruby
+bin = BinEdit.new
+bin.set(0, 'cbsSwWiIdDfFaAhH', [85, 85, -2, -2, 258, 258, -4, -4, 0x01020304, 0x01020304, 7.0, 7.0, '01234', '01234', 'aa55', 'aa55'])
+bin.get(0, 'cbsSwWiIdDfFa5A5h2H2')
+# => [85, 85, -2, -2, 258, 258, -4, -4, 16909060, 16909060, 7.0, 7.0, "01234", "01234", "AA55", "AA55"]
+bin.get('bb')                       # from the current position (bin.pos)
+bin.pos(0)                          # set the position
 
-| Extened class | <center>Overview</center>       |
-|:--------------|:--------------------------------|
-| Core          | System methods.                 |
-| BinEdit       | Binary editor control           |
-| CppRegexp     | Regexp contorl                  |
-| WorkerThread  | Worker thread                   |
-| Smon          | Serial monitor control          |
-| OpenXLSX      | spread sheet read/write control |
+BinEdit.toArray('0102 FEFF FFFE', 'bb sS')     # => [1, 2, -2, -2]
+BinEdit.toHexString([1, 2, -2, -2], 'bbsS')    # => "0102FEFFFFFE"
 
-## Core Class
-
-### Core.gets
-
-Get standard input. You can listen for Smon and standard input.
+bin = BinEdit.new
+bin.set(0, 'jQvV', [-2, 0x0102030405060708, 7.0, 0.1])
+bin.get(0, 'jQvV')                  # => [-2, 72623859790382856, 7.0, 0.1]
+bin.set(0, 'a4h3', ['AB', '0102'])  # "AB" and 2 bytes of 0, then 010200
 ~~~
-ex1)
-str = Core.gets()
-ex2)
-Smon.open(Array.new(list_port)) do |smon|
-  bin = BinEdit.new()
+
+The formats are the same as for [`ekit conv`](#data-conversion-conv-csv-bin-hex2bin)
+(MyUtilities `CppUtilities.hpp`). Spaces in the format are ignored.
+
+- A number after `a`, `A`, `h`, `H` is the length. `get` needs it. In `set` the value is cut or
+  filled with 0 to that length; without it the whole value is written.
+- `get` reads the bytes after the end of the data as 0.
+- `get` of `q` / `Q` over the mruby Integer (2^63 or more) gives a Float, as Integer overflow does;
+  `set` of that Float gives the same bytes back.
+- `set` takes Integer, Float or String (decimal) values; `get` of one value gives the value, not an Array.
+
+| Format | Type | Format | Type |
+| --- | --- | --- | --- |
+| `c` | signed 8 bit | `b` | unsigned 8 bit |
+| `s` | signed 16 bit, little endian | `S` | signed 16 bit, big endian |
+| `w` | unsigned 16 bit, little endian | `W` | unsigned 16 bit, big endian |
+| `i` | signed 32 bit, little endian | `I` | signed 32 bit, big endian |
+| `d` | unsigned 32 bit, little endian | `D` | unsigned 32 bit, big endian |
+| `j` | signed 64 bit, little endian | `J` | signed 64 bit, big endian |
+| `q` | unsigned 64 bit, little endian | `Q` | unsigned 64 bit, big endian |
+| `f` | float, little endian | `F` | float, big endian |
+| `v` | double, little endian | `V` | double, big endian |
+| `a` | text | `A` | text, reversed byte order |
+| `h` | hex string | `H` | hex string, reversed byte order |
+
+#### Intel HEX, S-record
+
+The memory image of an Intel HEX or S-record file, and the image as one of them: what
+`objcopy -I ihex -O binary --gap-fill=0xff --pad-to=...` and `objcopy -I binary -O ihex / srec` do,
+without temporary files.
+
+~~~ruby
+app = BinEdit.hex('app.hex')                      # Intel HEX or S-record (found by the first character)
+                                                  # from the lowest address to the last data, gaps 0xFF
+BinEdit.hex_range('app.hex')                      # => [0x08000000, 0x08012345] (end: next to the last data)
+app = BinEdit.hex('app.hex', 0x08000000, 0x80000) # 512 KiB from 0x08000000, 0xFF where no data
+app = BinEdit.hex('app.mot', 0x08000000, 0x80000, 0x00)   # fill with 0x00
+
+img.save_ihex('image.hex')                        # address 0
+img.save_ihex('image.hex', 0x08000000)            # base address [, bytes in a line (16) [, start address (base)]]
+img.save_srec('image.srec', 0x08000000)           # base address [, bytes in a line (16) [, start address (base) [, S0 text (file name)]]]
+text = img.to_ihex(0x08000000)                    # the text, the same arguments without the file
+text = img.to_srec(0x08000000)
+~~~
+
+- The output is the same as objcopy (line ends CRLF): Intel HEX has extended segment address
+  records below 1 MiB and extended linear address records above, and the start address record
+  if it is not 0; S-record is S1, S2 or S3 by the last address, with the file name in S0.
+- `BinEdit.hex` with `base` and `size` raises an error if data is outside them
+  (`file: data at 0x... is outside ...`). To take a part, read all and copy:
+  `part = BinEdit.new(app, addr - BinEdit.hex_range('app.hex')[0], size)`.
+- A record with a wrong checksum raises an error with the file name and the line.
+
+A flash memory image made in memory (one script for the Makefile rule):
+
+~~~ruby
+# mkimage.rb: ekit run mkimage.rb OUT.bin
+img = BinEdit.new(0x200000, 0xFF)                         # 2 MiB of 0xFF
+img.memcpy(0x000000, BinEdit.hex('boot.hex', 0x00000000, 0x10000))
+img.memcpy(0x010000, BinEdit.hex('app.hex',  0x08000000, 0x80000))
+img.memcpy(0x090000, BinEdit.new('file:fpga.rbf'))
+img.set(0x000000 + 0xFFF0, 'dd', [0x80000, img.crc32(0x010000, 0x80000).to_i(16)])   # size and CRC32 of app
+out = Core.args[0]
+img.save(out)
+img.save_ihex(out.sub(/\.bin\z/, '.hex'))
+img.save_srec(out.sub(/\.bin\z/, '.srec'))
+~~~
+
+~~~make
+image.bin: boot.hex app.hex fpga.rbf mkimage.rb
+	ekit run mkimage.rb $@
+~~~
+
+#### Compress
+
+~~~ruby
+bin.compress      # LZ4
+bin.uncompress
+~~~
+
+### CppRegexp
+
+A list of regular expressions. A string matches with `match` when any of them matches,
+and with `grep` when all of them match.
+
+~~~ruby
+reg = CppRegexp.new('reg1', 'reg2')         # or CppRegexp.new(['reg1', 'reg2'])
+reg.length                                  # => 2
+reg.match('test reg1')                      # => true
+reg.match(['test', 'test1 reg1', 'test2 reg1 reg2', 'test3 reg2'])
+                                            # => ["test1 reg1", "test2 reg1 reg2", "test3 reg2"]
+reg.grep(['test', 'test1 reg1', 'test2 reg1 reg2', 'test3 reg2'])
+                                            # => ["test2 reg1 reg2"]
+reg.replace('reg', ['test1 reg1', 'test2 reg1 reg2'])
+                                            # => ["test1 reg", "test2 reg reg"]
+reg.select('reg2')                          # => 1  (index of the first match; length if none)
+CppRegexp.new([',', ':']).split('123,456:789')
+                                            # => ["123", "456", "789"]
+~~~
+
+Class methods take the regular expressions as arguments (strings or arrays):
+
+~~~ruby
+CppRegexp.reg_match('test reg 123', ['A', 'B'], '2')        # => true  (any matches)
+CppRegexp.reg_grep(['test', 'reg', '123'], ['e', 'g'])      # => ["reg"]  (all match)
+CppRegexp.reg_replace('test', 'e', 'X')                     # => "tXst"   (three strings: text, regexp, replacement)
+CppRegexp.reg_replace(['test', 'reg', '123'], '-', ['e', 's'], '1')
+                                                            # => ["t--t", "r-g", "-23"]  (texts, replacement, regexp...)
+CppRegexp.reg_split('123,456:789', ',', ':')                # => ["123", "456", "789"]
+CppRegexp.reg_select('cmd2', ['cmd1', 'cmd2', 'cmd3'])      # => 1
+CppRegexp.reg_select('cmd4', ['cmd1', 'cmd2'], 'cmd3')      # => 3  (no match)
+~~~
+
+### WorkerThread
+
+~~~ruby
+th = WorkerThread.run(count) { |th| ... }   # new thread that runs the block (count is given to th.start)
+WorkerThread.ms_sleep(10)                   # sleep 10 ms
+~~~
+
+| Method | Overview |
+| --- | --- |
+| `WorkerThread.new`, `th.start(count) { ... }` | create, and start the block in the thread |
+| `th.state` | `WorkerThread::STOP`, `WAKEUP`, `RUN`, `WAIT_JOIN` |
+| `th.wait`, `th.notify` | wait / wake up |
+| `th.synchronize { ... }` | run the block with the thread's mutex |
+| `th.join`, `th.stop` | wait for the end / stop |
+| `th.fifo_push(v)`, `th.fifo_pop`, `th.fifo_len`, `th.fifo_wait` | FIFO between threads |
+
+### Smon
+
+~~~ruby
+Smon.open(['/dev/ttyUSB0,9600', '/dev/ttyUSB1,9600']) do |smon|
+  bin = BinEdit.new
+  smon.send(0, '0103000000010A')          # send to port 0
   str = Core.gets(smon, bin) do |idx, state|
     case state
-    when Smon::GAP then
-      ...
-    else
-      ...
+    when Smon::GAP then print idx, ': ', bin.dump, "\n"   # a frame is received in bin
+    when Smon::TO1, Smon::TO2, Smon::TO3 then
     end
   end
-  print str, "\n"
-  ...
 end
 ~~~
 
-### Core.tick
-
-Get the execution time from the previous execution point.
-~~~
-ex)
-Core.tick
-...
-print Core.tick
-
-~~~
-
-### Core.date
-
-Get the date and time.
-~~~
-ex)
-print Core.date
-~~~
-
-### Core.exists
-
-Check for the existence of a file.
-~~~
-ex)
-if Core.exists('smon.exe') then
-~~~
-
-### Core.timestamp
-
-Get the file timestamp.
-~~~
-ex)
-print Core.timestamp('smon.exe')
-~~~
-
-### Core.makeQR
-
-Generate a QR code in SVG.
-~~~
-ex)
-print Core.makeQR('test')
-~~~
-
-### Core.args
-
-Gets the list of startup arguments.
-~~~
-ex)
-arg = Core.args
-print arg[0]
-~~~
-
-### Core.opts
-
-Get a list of startup options.
-~~~
-ex)
-opts = Core.opts
-print opts['gap']
-~~~
-
-### Core.prog
-
-Get the launch program path.
-~~~
-ex)
-print Core.prog
- => ./smon
-~~~
-
-### Core.opt_send
-
-serial data send of one line command
-~~~
-ex)
- # smon -1 com10 010203 112233
-~~~
-
-### Core.bin_cmd_editor
-
-binary edit mode
-~~~
-ex)
- # smon
-~~~
-
-### Core.checkOptions
-Runs at startup, checks startup options, and performs functions according to the options.
-
-
-## BinEdit
-
-### BinEdit.new, bin.save
-
-create a Binary Editor Resource.
-And save to file.
-~~~
-bin = BinEdit.new
-bin = BinEdit.new(num)
-bin = BinEdit.new('010203')
-bin = BinEdit.new(bin)              # copy from bin
-bin = BinEdit.new(['112233', bin])  # copy from '112233' and bin
-bin = BinEdit.new(bin, 2)           # 2 byte copy from bin
-bin = BinEdit.new(16, 0xff)         # 16 byte and fill data 0xff
-bin = BinEdit.new(bin, 2, 3)        # copy from bin[2..5]
-
-bin = BinEdit.new('file:test.bin')  # load binary file('test.bin')
-bin.save('test.bin')                # binary save to file('test.bin')
-~~~
-
-### bin.length
-
-get binary length.
-~~~
-bin = BinEdit.new('010203')
-print bin.length
-~~~
-
-### bin.resize
-
-change binary length.
-~~~
-bin = BinEdit.new('010203')
-bin.resize(10)
-~~~
-
-### bin.dump
-
-get binary hex data string.
-~~~
-bin = BinEdit.new('010203040506070809')
-print bin.dump          => 010203040506070809
-print bin.dump(2)       => 0102
-print bin.dump(2, 3)    => 030405
-~~~
-
-### bin.write
-
-write binary data.
-~~~
-bin.write('112233')
-bin.write(2, '112233')      # write from address 2
-bin.write('112233', 3)      # write size 3
-bin.write(2, '112233', 3)   # write from address 2 and size 3
-~~~
-
-### bin.memset
-
-set data to memory.
-~~~
-    bin.memset(0xff)          # set data(0xff)
-    bin.memset(0xAA, 10)      # set data(0xAA) and size(10)
-    bin.memset(5, 0x55, 3)    # set data(0x55) and size(3) from address(5)
-~~~
-
-### bin.memcpy
-
-data copy from binary data.
-~~~
-bin1 = BinEdit.new    # binary data 1
-bin2 = BinEdit.new    # binary data 2
-bin1.memcpy(bin2)             # copy binary data(bin2) to binary data(bin1).
-bin1.memcpy(16, bin2)         # copy binary data(bin2) to binary data(bin1) of address(16).
-bin1.memcpy(bin2, 10)         # copy binary data(bin2) of copy size(10) to binary data(bin1).
-bin1.memcpy(16, 2, bin2)      # copy binary data(bin2) of address(2) to binary data(bin1) of address(16).
-bin1.memcpy(16, bin2, 10)     # copy binary data(bin2) of of copy size(10) to binary data(bin1) of address(16).
-bin1.memcpy(16, 2, bin2, 10)  # copy binary data(bin2) of address(2) of copy size(10) to binary data(bin1) of address(16).
-~~~
-
-### bin.memcmp
-
-data compere of binary data.
-~~~
-bin1 = BinEdit.new    # binary data 1
-bin2 = BinEdit.new    # binary data 2
-bin1.memcmp(bin2)             # compare to binary data(bin2) to binary data(bin1).
-bin1.memcmp(16, bin2)         # compare to binary data(bin2) to binary data(bin1) of address(16).
-bin1.memcmp(bin2, 10)         # compare to binary data(bin2) of copy size(10) to binary data(bin1).
-bin1.memcmp(16, 2, bin2)      # compare to binary data(bin2) of address(2) to binary data(bin1) of address(16).
-bin1.memcmp(16, bin2, 10)     # compare to binary data(bin2) of of copy size(10) to binary data(bin1) of address(16).
-bin1.memcmp(16, 2, bin2, 10)  # compare to binary data(bin2) of address(2) of copy size(10) to binary data(bin1) of address(16).
-~~~
-
-### bin.set, bin.get, bin.pos
-
-set data with data format.
-And get data with data format.
-pos is set or get start position.
-~~~
-bin.set(0, 'cbsSwWiIdDfFaAhH', [85, 85, -2, -2, 258, 258, -4, -4, 0x01020304, 0x01020304, 7.0, 7.0, '01234', '01234', 'aa55', 'aa55'])
-bin.pos(0)
-arry = bin.get(0, 'cbsSwWiIdDfFa5A5h2H2')
-
-Format:
-c: signed char
-b: unsigned char
-s: signed short for litle endian
-S: signed short for big endian
-w: unsigned short for litle endian
-W: unsigned short for big endian
-i: signed long for litle endian
-I: signed long for big endian
-d: unsigned long for litle endian
-D: unsigned long for big endian
-f: float for litle endian
-F: float for big endian
-a: ascii data for litle endian
-A: ascii data for big endian
-h: hex string for litle endian
-H: hex string for big endian
-~~~
-
-### bin.crc32, bin.crc16, bin.crc8, bin.sum, bin.xsum
-
-Below is the checksum calculator.
-
-CRC32, CRC16(modbus), CRC8, Check Sum, XOR sum
-
-|   Function    |                   <center>Overview</center>                                       |
-|:--------------|:----------------------------------------------------------------------------------|
-| CRC32         | x32 + x26 + x23 + x22 + x16 + x12 + x11 + x10 + x8 + x7 + x5 + x4 + x2 + x + 1    |
-| CRC16(modbus) | CRC16 for MODBUS-RTU communication.                                               |
-| CRC8          | x8 + x7 + x6 + x4 + x2 + 1                                                        |
-| Check Sum     | byte sum (for srec, ihex)                                                         |
-| XOR sum       | modem communication 1 byte sum. for XMODEM (Checksum mode), HART etc.             |
-
-~~~
-bin = BinEdit.new('010203040506070809')
-print bin.crc32
-print bin.crc16
-print bin.crc8
-print bin.sum
-print bin.xsum
-~~~
-
-### bin.compress, bin.uncompress
-
-data compress and uncompress.
-complress is lz4 algolizm.
-~~~
-bin = BinEdit.new('010203040506070809FFFFFFFFFFFFFFFFFFFFFFFFFFFFFF010203040506070809')
-bin.compress();
-bin.uncompress();
-~~~
-
-### BinEdit.toArray, BinEdit.toHexString
-
-data convert functions.
-
-| Function            | Overview                              |
-|:--------------------|:--------------------------------------|
-| BinEdit.toArray     | convert of hex string to value array. |
-| BinEdit.toHexString | convert of value array to hex string. |
-
-~~~
-ex)
-print BinEdit.toArray('0102 FEFF FFFE 0100 0100 FCFFFFFF FFFFFFFC 01000000 00000001 00002041 41200000 5566 303132', 'bb sS wW iI dD fF h2 A3')
-print BinEdit.toHexString([1, 2, -2, -2, 1, 256, -4, -4, 1, 1, 10.0, 10.0, "5566", "210"], 'bbsSwWiIdDfFh2A3')
-~~~
-
-### Now testing.
-
-~~~
-BinEdit.readBinToXlsx
-~~~
-
-## CppRegexp
-
-This class is regexp utilities.
-Regexp is c++ algorithm.
-
-### CppRegexp.new
-
-~~~
-CppRegexp.new('reg')
-CppRegexp.new(['reg1', 'reg2'])
-CppRegexp.new('reg1, 'reg2')
-~~~
-
-### reg.length
-
-Return value is regexp array count.
-
-~~~
-reg = CppRegexp.new('reg')
-print reg.length
-  ==> 1
-reg = CppRegexp.new(['reg1', 'reg2'])
-print reg.length
-  ==> 2
-reg = CppRegexp.new('reg1, 'reg2')
-print reg.length
-  ==> 2
-~~~
-
-### reg.match
-
-This is search of string list of regex array match(matches any one).
-
-~~~
-reg = CppRegexp.new('reg')
-print reg.match('reg')
-  ==> true
-print reg.match('test')
-  ==> false
-
-reg = CppRegexp.new('reg1', 'reg2')
-or
-reg = CppRegexp.new(['reg1', 'reg2'])
-print reg.match(['test', 'test1 reg1', 'test2 reg1 reg2', 'test3 reg2', 'test4 reg'])
-  ==> ['test1 reg1', 'test2 reg1 reg2', 'test3 reg2']
-print reg.match('test', 'test1 reg1', 'test2 reg1 reg2', 'test3 reg2', 'test4 reg')
-  ==> ['test1 reg1', 'test2 reg1 reg2', 'test3 reg2']
-print reg.match('test', ['test1 reg1', 'test2 reg1 reg2'] , ['test3 reg2', 'test4 reg'])
-  ==> ['test1 reg1', 'test2 reg1 reg2', 'test3 reg2']
-~~~
-
-### reg.grep
-
-This is search of string list of regex array match(matches all).
-
-~~~
-reg = CppRegexp.new('reg')
-print reg.grep('reg')
-  ==> ['reg']
-print reg.grep('test')
-  ==> []
-
-reg = CppRegexp.new('reg1', 'reg2')
-or
-reg = CppRegexp.new(['reg1', 'reg2'])
-print reg.grep(['test', 'test1 reg1', 'test2 reg1 reg2', 'test3 reg2', 'test4 reg'])
-  ==> ['test2 reg1 reg2']
-print reg.grep('test', 'test1 reg', 'test2 reg1 reg2', 'test3 reg2', 'test4 reg')
-  ==> ['test2 reg1 reg2']
-print reg.grep('test', ['test1 reg', 'test2 reg1 reg2'] , ['test3 reg2', 'test4 reg'])
-  ==> ['test2 reg1 reg2']
-~~~
-
-### reg.replace
-
-This is replace string list to arg[0] by regex array match(mathes any one).
-
-~~~
-reg = CppRegexp.new('reg1', 'reg2')
-or
-reg = CppRegexp.new(['reg1', 'reg2'])
-
-print reg.replace('reg', ['test', 'test1 reg1', 'test2 reg1 reg2', 'test3 reg2', 'test4 reg'])
-  ==> ['test', 'test1 reg', 'test2 reg reg', 'test3 reg', 'test4 reg']
-print reg.replace('reg', 'test', ['test1 reg1', 'test2 reg1 reg2'], ['test3 reg2', 'test4 reg'])
-  ==> ['test', 'test1 reg', 'test2 reg reg', 'test3 reg', 'test4 reg']
-~~~
-
-### reg.split
-
-get string split by regex arry.
-
-~~~
-reg = CppRegexp.new([',', ':'])
-
-print reg.select('123,456:789')
-  ==> ['123', '456', '789']
-~~~
-
-### reg.select
-
-get matched index by regex.
-
-~~~
-reg = CppRegexp.new('reg1', 'reg2')
-or
-reg = CppRegexp.new(['reg1', 'reg2'])
-
-print reg.select('reg1')
-  ==> 0
-print reg.select('reg2')
-  ==> 1
-print reg.select('reg')
-  ==> 2
-print reg.select()
-  ==> 2
-~~~
-
-### CppRegexp.reg_match
-
-This is search of string list of regex array match(matches any one).
-
-~~~
-print CppRegexp.reg_match('test reg 123', ['A', 'B', '1'])              # -> true
-print CppRegexp.reg_match('test reg 123', ['A', 'B'], '2')              # -> true
-print CppRegexp.reg_match(['test', 'reg', '123'], ['A', 're', '2'])     # => ['reg', '123']
-print CppRegexp.reg_match(['test', 'reg', '123'], ['A', 'e'], '3')      # => ['reg', '123']
-~~~
-
-### CppRegexp.reg_grep
-
-This is search of string list of regex array match(matches all).
-
-~~~
-print CppRegexp.reg_match('test reg 123', ['A', 'B', '1'])              # -> true
-print CppRegexp.reg_match('test reg 123', ['A', 'B'], '2')              # -> true
-print CppRegexp.reg_match(['test', 'reg', '123'], ['A', 're', '2'])     # => ['reg', '123']
-print CppRegexp.reg_match(['test', 'reg', '123'], ['A', 'e'], '3')      # => ['reg', '123']
-~~~
-
-### CppRegexp.reg_replace
-
-This is replace string list to arg[0] by regex array match(mathes any one).
-
-~~~
-print CppRegexp.reg_replace('test', 'ex', 'A')                              # => tAt
-                                    ^^^  ^^^
-                                    |||  +++-  Replace String
-                                    +++------- Regex list
-
-print CppRegexp.reg_replace(['test', 'reg', '123'], 'A', ['e', 's'])        # => [ 'tAAt', 'rAg', '123' ]
-print CppRegexp.reg_replace(['test', 'reg', '123'], '-', ['e', 's'], '1')   # => [ 't--t', 'r-g', '-23' ]
-print CppRegexp.reg_replace(['test', 'reg', '123'], '-', 'A')               # => [ 'test', 'reg', '123' ]
-                                                    ^^^  ^^^
-                                                    |||  +++-  Regex list
-                                                    +++------- Replace String
-~~~
-
-### CppRegexp.reg_split
-
-get string split by regex arry.
-
-~~~
-print CppRegexp.reg_split('123,456:789', ',', ':')                      # => [ '123', '456', '789' ]
-print CppRegexp.reg_split('123,456:789', [',', ':'])                    # => [ '123', '456', '789' ]
-~~~
-
-### CppRegexp.reg_select
-
-get matched index by regex.
-
-~~~
-print CppRegexp.reg_split('cmd1', 'cmd1', 'cmd2', 'cmd3')               # => 0
-print CppRegexp.reg_split('cmd2', ['cmd1', 'cmd2', 'cmd3'])             # => 1
-print CppRegexp.reg_split('cmd4', ['cmd1', 'cmd2'], 'cmd3')             # => 3
-~~~
-
-### Now testting.
-
-~~~
-CppRegexp.compile
-CppRegexp.===
-CppRegexp.===
-CppRegexp.= 
-~~~
-
-## WorkerThread
-
-~~~
-WorkerThread.ms_sleep
-th = WorkerThread.new
-th.state
-th.run
-th.wait
-th.notify
-th.synchronize
-th.join
-th.stop
-WorkerThread.STOP
-WorkerThread.WAKEUP
-WorkerThread.RUN
-WorkerThread.WAIT_JOIN
-~~~
-
-## Smon
-
-~~~
-Smon.comlist
-Smon.pipelist
-mon = Smon.new
-mon.send
-mon.read
-mon.read_wait
-mon.close
-
-Smon.GAP
-Smon.TO1
-Smon.TO2
-Smon.TO3
-Smon.CLOSE
-Smon.CACHE_FULL
-Smon.NONE
-~~~
-
-Now testting.
-
-~~~
-CppRegexp.send_wait
-CppRegexp.wait_send
-~~~
-
-## OpenXLSX
-
-Now testting.
-
-~~~
-xlsx = OpenXLSX.new
-xlsx.create
-xlsx.open
-xlsx.sheet
-xlsx.sheet_names
-xlsx.setSheetName
-xlsx.set_value
-xlsx.cell
-xlsx.save
-~~~
-
-## SvgSequence
-
-Now testting.
-
-~~~
-log = SvgSequence.new
-log.setTitle
-log.setPage
-log.length
-log.add_actor
-log.act_life
-log.log_data
-log.inteval
-log.hedder
-log.prn_data
-log.fotter
-log.body
-~~~
+| Method / constant | Overview |
+| --- | --- |
+| `Smon.open(ports) { \|smon\| ... }` | open the ports (same strings as the command line), run the block, and close |
+| `Smon.new(ports)` | open the ports; close them with `smon.close` |
+| `Smon.comlist`, `Smon.pipelist` | serial ports / named pipes |
+| `smon.send(idx, data)` | send hex or `tx:text` to the port |
+| `smon.read_wait(bin)` | wait for an event and read the data into `bin` |
+| `smon.timer(Smon::CTIMER, ms)` | periodic timer event |
+| `smon.close` | close the ports |
+| `Smon::GAP`, `TO1`, `TO2`, `TO3` | events: gap and time outs |
+| `Smon::CTIMER`, `UTIMER`, `CACHE_FULL`, `CLOSE`, `NONE` | events: timer, buffer full, closed, none |
+
+A port that does not open raises `RuntimeError` (the message has the port and the OS error),
+and the ports opened before it are closed again. A script can rescue it and go on:
+
+~~~ruby
+['/dev/ttyUSB0', '/dev/ttyUSB1'].each do |port|
+  begin
+    Smon.open(port) { |smon| smon.send(0, '0103000000010A') }
+  rescue RuntimeError => e
+    puts "skip: #{e.message}"
+  end
+end
+~~~
+
+Errors in the C++ code of the other classes (BinEdit, OpenXLSX, ...) are raised as `RuntimeError` too.
+
+### Gpio, I2c, Spi
+
+~~~ruby
+Gpio.open do |gpio|                 # the chip of the 40 pin header (Gpio.open(4), Gpio.open('/dev/gpiochip4'))
+  gpio.out(17, 1)                   # drive (0, 1, true, false); the first out makes the pin an output
+  gpio.read(22)                     # => 0 or 1 (an output gives the level it drives)
+  gpio.read([22, 23])               # => [0, 1]
+  gpio.input(27, 'up')              # an input with the pull up ('up', 'down', 'off')
+  gpio.wait(27, 'rising', 1000)     # => ['rising', time_ns] or nil (time out); 'falling', 'both'
+  gpio.release(17)                  # give the pin back (it keeps its level)
+end
+Gpio.chips                          # => [['/dev/gpiochip4', 'pinctrl-rp1', 54], ...]
+Gpio.header_chip                    # => '/dev/gpiochip4'
+
+data = Raspi.gpio([22, 23, 24, 25]) # => [0, 1, 0, 0]
+Raspi.gpio([17, 26]) do |gpio|      # the same as Gpio.open
+  gpio.out(17, 1)
+  gpio.out(26, 0)
+end
+
+I2c.scan('/dev/i2c-1')              # => [8, 9, 10, 11]
+I2c.open('/dev/i2c-1', 0x50) do |eep|   # or I2c.open('1,0x50')
+  eep.write('0000' + '0123456789ABCDEF')    # hex String, BinEdit or Array of Integer
+  rd = eep.transfer('0000', 8)      # write, then read 8 bytes after a repeated start: BinEdit
+  rd.dump                           # => "0123456789ABCDEF"
+  eep.read(4)                       # read 4 bytes: BinEdit
+  eep.ack?                          # => true if the device answers; ack?(0x51): another address
+  eep.address = 0x51                # the address of the next accesses
+end
+
+Spi.open('/dev/spidev0.0', 1000000, 0) do |spi|  # or Spi.open('0.0', '1M', 0), Spi.open('0.0,1M,mode0')
+  spi.transfer('9F000000')          # full duplex: BinEdit of the 4 bytes received
+  spi.transfer('9F', 3)             # send 9F, then read 3 bytes (chip select kept active)
+  [spi.device, spi.speed, spi.mode]
+end
+~~~
+
+`open` with a block closes the device at the end of the block; without a block it is the same as
+`new`, and `close` closes it. The `wait` of a pin keeps watching its edges until another use of the
+pin, so the edges between two `wait`s are not lost. Errors (no device, no answer, ...) are raised
+as `RuntimeError` with the device and the reason, e.g. `i2c: /dev/i2c-1 address 0x50: Remote I/O error`.
+On Windows `new` raises "not supported".
+
+### OpenXLSX
+
+~~~ruby
+OpenXLSX.openBook('book.xlsx') do |xls|
+  xls.writeArray('Sheet1', 'A', 1, [1, 2, 3])        # A1..A3
+  list = xls.readArray('Sheet1', 'A', 1, 3)
+  xls.save
+end
+~~~
+
+Also: `OpenXLSX.new`, `xls.create(file) { }`, `xls.open(file) { }`, `xls.sheet(name) { }`,
+`xls.sheet_names` (array), `xls.setSheetName(name)`, `xls.set_value(cell, value)`, `xls.cell(cell)`, `xls.save`.
+
+### SvgSequence
+
+Makes a sequence chart of a communication log in SVG
+(`setTitle`, `setPage`, `add_actor`, `act_life`, `log_data`, `inteval`, `hedder`, `prn_data`, `fotter`, `body`).
+See [`Source/default_options.rb`](Source/default_options.rb).
+
+## Known issues
+
+- The static Linux / Raspberry Pi binaries need the glibc shared libraries at run time only for
+  `File.expand_path('~user')` and host name lookup in sockets (`getpwnam`, `getaddrinfo`).
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `Makefile` | build of all targets |
+| `Source/` | C++ sources and the built-in mruby scripts |
+| `Source/main.cpp` | application, `Core` class, program main |
+| `Source/ekit.cpp` | ekit sub commands |
+| `Source/bin2format.cpp` | `conv`, `csv`, `bin`, `hex2bin` (bin2format of MyUtilities, with `CppUtilities.hpp`) |
+| `Source/binedit.cpp`, `hexfile.cpp` (Intel HEX, S-record), `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
+| `Source/device.cpp` | mruby classes `Gpio`, `I2c`, `Spi` |
+| `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |
+| `Source/linux-device.cpp`, `mingw-device.cpp` | GPIO, I2C, SPI for Linux / Raspberry Pi (Windows: not supported) |
+| `Source/device-port.cpp` | `i2c:` and `spi:` ports of `mon`, `send` and `Smon` |
+| `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
+| `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
+| `Source/default_script.rb` | serial monitor |
+| `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |
+| `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `pack.hpp`: script pack, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
+| `mruby-config/` | mruby build settings for each target |
+| `patches/` | fixes applied to the third party sources |
+| `cmake/` | cmake toolchain files for the cross builds |
+| `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
+| `tools/lz4pack.c` | build tool for the `--help-misc` text and the self test (LZ4; `-a`: a script pack) |
+| `test/` | self test (`run.rb`, `t_*.rb`, `data/`): LZ4 compressed into the binary (`ekit test`) |
+| `test-script/` | mruby script samples |
+| `build/` | build outputs (not committed) |

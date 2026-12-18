@@ -1,5 +1,5 @@
 /**
- * Serial Control Class on linux system
+ * Serial Control Class on linux system (termios)
  *
  * @file    SerialControl.cpp
  * @brief   Serial Control Class
@@ -24,7 +24,8 @@
 #include <string>
 #include <thread>
 
-#include <boost/asio.hpp>
+#include <cerrno>
+#include <system_error>
 
 #include <fcntl.h>
 #include <iconv.h>
@@ -32,20 +33,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
 
 using namespace MyEntity;
 using namespace std;
-using namespace boost::asio;
+
+extern "C" int linux_set_custom_baud(int fd, unsigned int baud);   /* linux-termios2.c */
 
 
 /* --------------------------------------------------------------------------------<< Serial Control >>-------------------------------------------------------------------------------- */
 class SerialControlLinux : public SerialControl
 {
 protected:
-    boost::asio::io_service     io;
-    boost::asio::serial_port    port;
     struct Profile profile;
     bool rts;
     unsigned char bit_num;
@@ -61,40 +62,107 @@ public:
     virtual bool rts_status(void) const;
     virtual void setRTS(bool rts);
     virtual void close(void);
+
+protected:
+    static speed_t toSpeed(unsigned int baud);
+    void configure(void);
 };
 
-SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
-  : port(io, name), profile(prof), rts(true), bit_num(1 + 8), fd(port.native_handle()), rfd(-1), wfd(-1)
+/**
+ * standard baud rate -> termios speed (0: not a standard rate)
+ */
+speed_t SerialControlLinux::toSpeed(unsigned int baud)
 {
-#if 0
-    50  B50     1200    B1200   57600   B57600  1000000 B1000000
-    75  B75     1800    B1800   115200  B115200 1152000 B1152000
-    110 B110    2400    B2400   230400  B230400 1500000 B1500000
-    134 B134    4800    B4800   460800  B460800 2000000 B2000000
-    150 B150    9600    B9600   500000  B500000 2500000 B2500000
-    200 B200    19200   B19200  576000  B576000 3000000 B3000000
-    300 B300    38400   B38400  921600  B921600 3500000 B3500000
-    600 B600                                    4000000 B4000000
-#endif
-    bit_num += profile.stop;
-    bit_num += (profile.parity != none ? 1 : 0);
-    { int fds[2]; auto presult = ::pipe(&fds[0]); rfd = fds[0]; wfd = fds[1]; }
-    port.set_option(serial_port_base::baud_rate(profile.baud));
-    port.set_option(serial_port_base::character_size(8));
-    port.set_option(serial_port_base::flow_control(serial_port_base::flow_control::none));
+    switch(baud)
+    {
+    case 50:      return B50;       case 75:      return B75;       case 110:     return B110;
+    case 134:     return B134;      case 150:     return B150;      case 200:     return B200;
+    case 300:     return B300;      case 600:     return B600;      case 1200:    return B1200;
+    case 1800:    return B1800;     case 2400:    return B2400;     case 4800:    return B4800;
+    case 9600:    return B9600;     case 19200:   return B19200;    case 38400:   return B38400;
+    case 57600:   return B57600;    case 115200:  return B115200;   case 230400:  return B230400;
+    case 460800:  return B460800;   case 500000:  return B500000;   case 576000:  return B576000;
+    case 921600:  return B921600;   case 1000000: return B1000000;  case 1152000: return B1152000;
+    case 1500000: return B1500000;  case 2000000: return B2000000;  case 2500000: return B2500000;
+    case 3000000: return B3000000;  case 3500000: return B3500000;  case 4000000: return B4000000;
+    default: break;
+    }
+    return 0;
+}
+
+/**
+ * raw mode, 8bit, no flow control, parity / stop bit / baud rate from profile
+ * (same settings as boost::asio::serial_port)
+ */
+void SerialControlLinux::configure(void)
+{
+    struct termios ios;
+    if(0 != ::tcgetattr(fd, &ios))
+    {
+        throw std::system_error(errno, std::system_category(), "tcgetattr");
+    }
+    ios.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF);
+    ios.c_oflag &= ~OPOST;
+    ios.c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    ios.c_cflag &= ~(CSIZE | PARENB | PARODD | CSTOPB | CRTSCTS);
+    ios.c_cflag |= CS8 | CREAD | CLOCAL;
+    ios.c_cc[VMIN]  = 1;
+    ios.c_cc[VTIME] = 0;
     switch(profile.parity)
     {
-        case none:  port.set_option(serial_port_base::parity(serial_port_base::parity::none));  break;
-        case odd:   port.set_option(serial_port_base::parity(serial_port_base::parity::odd));   break;
-        case even:  port.set_option(serial_port_base::parity(serial_port_base::parity::even));  break;
-        default: break;
+        case odd:   ios.c_iflag &= ~(IGNPAR | PARMRK); ios.c_iflag |= INPCK; ios.c_cflag |= (PARENB | PARODD); break;
+        case even:  ios.c_iflag &= ~(IGNPAR | PARMRK); ios.c_iflag |= INPCK; ios.c_cflag |= PARENB;            break;
+        case none:
+        default:    ios.c_iflag |= IGNPAR;                                                                      break;
     }
-    switch(profile.stop)
+    if(two == profile.stop)
     {
-        case one: port.set_option(serial_port_base::stop_bits(serial_port_base::stop_bits::one)); break;
-        case two: port.set_option(serial_port_base::stop_bits(serial_port_base::stop_bits::two)); break;
-        default: break;
+        ios.c_cflag |= CSTOPB;
     }
+    speed_t speed = toSpeed(profile.baud);
+    ::cfsetispeed(&ios, (0 != speed ? speed : B38400));
+    ::cfsetospeed(&ios, (0 != speed ? speed : B38400));
+    if(0 != ::tcsetattr(fd, TCSANOW, &ios))
+    {
+        throw std::system_error(errno, std::system_category(), "tcsetattr");
+    }
+    if((0 == speed) && (0 != linux_set_custom_baud(fd, profile.baud)))
+    {
+        throw std::system_error(errno, std::system_category(), "baud rate " + std::to_string(profile.baud));
+    }
+}
+
+SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
+  : profile(prof), rts(true), bit_num(1 + 8), fd(-1), rfd(-1), wfd(-1)
+{
+    bit_num += profile.stop;
+    bit_num += (profile.parity != none ? 1 : 0);
+    if(0 == profile.baud)
+    {
+        throw std::invalid_argument(std::string("baud rate is 0: ") + name);
+    }
+    /* O_NONBLOCK: do not wait for DCD on open */
+    fd = ::open(name, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if(fd < 0)
+    {
+        throw std::system_error(errno, std::system_category(), std::string("open: ") + name);
+    }
+    try
+    {
+        configure();
+        int flags = ::fcntl(fd, F_GETFL);
+        if((flags < 0) || (0 != ::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)))
+        {
+            throw std::system_error(errno, std::system_category(), "fcntl");
+        }
+    }
+    catch(...)
+    {
+        ::close(fd);
+        fd = -1;
+        throw;
+    }
+    { int fds[2]; auto presult = ::pipe(&fds[0]); rfd = fds[0]; wfd = fds[1]; }
     setRTS(false);
 }
 
@@ -106,48 +174,62 @@ SerialControlLinux::~SerialControlLinux(void)
 std::size_t SerialControlLinux::read(unsigned char * data, std::size_t size)
 {
     size_t rd_size = 0;
-    try
+    const int sfd = fd;     /* close() may reset fd from another thread */
+    if((0 <= sfd) && (0 <= rfd))
     {
-        if(port.is_open())
+        fd_set readfds;
+        int max_fd = max(sfd, rfd);
+        int activity;
+        do
         {
-            fd_set readfds;
             FD_ZERO(&readfds);
             FD_SET(rfd, &readfds);
-            FD_SET(fd, &readfds);
-            int max_fd = max(fd, rfd);
-            int activity = select(max_fd + 1, &readfds, nullptr, nullptr, nullptr);
-            if(0 <= activity)
+            FD_SET(sfd, &readfds);
+            activity = select(max_fd + 1, &readfds, nullptr, nullptr, nullptr);
+        } while((activity < 0) && (EINTR == errno));
+        if(0 <= activity)
+        {
+            if(FD_ISSET(rfd, &readfds))
             {
-                if(FD_ISSET(rfd, &readfds))
+                ::close(wfd);
+                ::close(rfd);
+                wfd = rfd = -1;
+                return rd_size;
+            }
+            if(FD_ISSET(sfd, &readfds))
+            {
+                ssize_t len;
+                do { len = ::read(sfd, data, size); } while((len < 0) && (EINTR == errno));
+                if(0 < len)
                 {
-                    ::close(wfd);
-                    ::close(rfd);
-                    return rd_size;
-                }
-                if(FD_ISSET(fd, &readfds))
-                {
-                    rd_size = port.read_some(buffer(data, size));
+                    rd_size = static_cast<size_t>(len);
                 }
             }
         }
-    } catch(...) { }
+    }
     return rd_size;
 }
 
 std::size_t SerialControlLinux::send(unsigned char * data, std::size_t size)
 {
     size_t wr_size = 0;
-    try
+    if(0 <= fd)
     {
-        if((0 <= fd) && (port.is_open()))
+        setRTS(true);
+        unsigned int send_time = (((bit_num * 1000000) / profile.baud) * size) + ((2 * 100000) / profile.baud);
+        while(wr_size < size)
         {
-            setRTS(true);
-            unsigned int send_time = (((bit_num * 1000000) / profile.baud) * size) + ((2 * 100000) / profile.baud);
-            wr_size = port.write_some(buffer(data, size));
-            std::this_thread::sleep_for(std::chrono::microseconds(send_time));
-            setRTS(false);
+            auto len = ::write(fd, &(data[wr_size]), size - wr_size);
+            if(len < 0)
+            {
+                if(EINTR == errno) { continue; }
+                break;
+            }
+            wr_size += static_cast<size_t>(len);
         }
-    } catch(...) { }
+        std::this_thread::sleep_for(std::chrono::microseconds(send_time));
+        setRTS(false);
+    }
     return wr_size;
 }
 
@@ -184,8 +266,11 @@ void SerialControlLinux::close(void)
 {
     if(0 <= fd)
     {
-        uint8_t data[] = {"close"};
-        auto wlen = ::write(wfd, data, sizeof(data));
+        if(0 <= wfd)
+        {
+            uint8_t data[] = {"close"};
+            auto wlen = ::write(wfd, data, sizeof(data));
+        }
         ::close(fd);
         fd = -1;
     }

@@ -1,0 +1,17 @@
+diff --git a/mrbgems/mruby-io/ports/win/io_hal.c b/mrbgems/mruby-io/ports/win/io_hal.c
+index b41d1efb0..23563c58f 100644
+--- a/mrbgems/mruby-io/ports/win/io_hal.c
++++ b/mrbgems/mruby-io/ports/win/io_hal.c
+@@ -386,8 +386,11 @@ mrb_hal_io_write(mrb_state *mrb, int fd, const void *buf, size_t count)
+    * converting terminal output to UTF-16 and writing it through the wide
+    * character console API.  Keep using _write() for redirected output so
+    * files and pipes continue to receive the original bytes.
++   * _isatty() is also true for other character devices such as NUL, where
++   * WriteConsoleW() fails: ask GetConsoleMode() whether it is a console.
+    */
+-  if (_isatty(fd)) {
++  DWORD console_mode;
++  if (_isatty(fd) && GetConsoleMode((HANDLE)_get_osfhandle(fd), &console_mode)) {
+     HANDLE handle = (HANDLE)_get_osfhandle(fd);
+     const unsigned char *bytes = (const unsigned char*)buf;
+     size_t offset = 0;

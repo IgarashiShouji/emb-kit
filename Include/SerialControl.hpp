@@ -1,8 +1,8 @@
 /**
- * Serial Control Class on Boost Library
+ * Serial Control Class
  *
  * @file   SerialControl.hpp
- * @brief  Serial Control for half-duplex on boost library
+ * @brief  Serial Control for half-duplex
  * @author Shouji, Igarashi
  *
  * (c) 2018 Shouji, Igarashi.

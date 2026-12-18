@@ -1,0 +1,63 @@
+diff --git a/CppUtilities.hpp b/CppUtilities.hpp
+index f99d7e3..5b3bf94 100644
+--- a/CppUtilities.hpp
++++ b/CppUtilities.hpp
+@@ -1067,28 +1067,38 @@ inline size_t BinaryControl::get(std::list<ClsValue> & list, const std::string &
+     char state = ' ';
+     std::string num;
+     auto format = fmt + ' ';
+-    auto act_c = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int8,       data(address)); list.push_back(temp); };
+-    auto act_b = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint8,      data(address)); list.push_back(temp); };
+-    auto act_s = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int16,      data(address)); list.push_back(temp); };
+-    auto act_w = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint16,     data(address)); list.push_back(temp); };
+-    auto act_i = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int32,      data(address)); list.push_back(temp); };
+-    auto act_d = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint32,     data(address)); list.push_back(temp); };
+-    auto act_j = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int64,      data(address)); list.push_back(temp); };
+-    auto act_q = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint64,     data(address)); list.push_back(temp); };
+-    auto act_f = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_float,      data(address)); list.push_back(temp); };
+-    auto act_v = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_double,     data(address)); list.push_back(temp); };
+-    auto act_S = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_int16,  data(address)); list.push_back(temp); };
+-    auto act_W = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_uint16, data(address)); list.push_back(temp); };
+-    auto act_I = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_int32,  data(address)); list.push_back(temp); };
+-    auto act_D = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_uint32, data(address)); list.push_back(temp); };
+-    auto act_J = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_int64,  data(address)); list.push_back(temp); };
+-    auto act_Q = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_uint64, data(address)); list.push_back(temp); };
+-    auto act_F = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_float,  data(address)); list.push_back(temp); };
+-    auto act_V = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_double, data(address)); list.push_back(temp); };
++    /* bytes after the end of the data are read as 0 (embkit: no read out of the buffer) */
++    uint8_t tail[8];
++    auto at = [&](size_t addr) -> const uint8_t *
++    {
++        if(addr + sizeof(tail) <= size()) { return data(addr); }
++        std::memset(tail, 0, sizeof(tail));
++        if(addr < size()) { std::memcpy(tail, data(addr), size() - addr); }
++        return tail;
++    };
++    auto rest = [&](void) -> size_t { return (address < size() ? size() - address : 0); };
++    auto act_c = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int8,       at(address)); list.push_back(temp); };
++    auto act_b = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint8,      at(address)); list.push_back(temp); };
++    auto act_s = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int16,      at(address)); list.push_back(temp); };
++    auto act_w = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint16,     at(address)); list.push_back(temp); };
++    auto act_i = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int32,      at(address)); list.push_back(temp); };
++    auto act_d = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint32,     at(address)); list.push_back(temp); };
++    auto act_j = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_int64,      at(address)); list.push_back(temp); };
++    auto act_q = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_uint64,     at(address)); list.push_back(temp); };
++    auto act_f = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_float,      at(address)); list.push_back(temp); };
++    auto act_v = [&]() { ClsValue temp; address +=temp.set_data(ClsValue::type_double,     at(address)); list.push_back(temp); };
++    auto act_S = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_int16,  at(address)); list.push_back(temp); };
++    auto act_W = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_uint16, at(address)); list.push_back(temp); };
++    auto act_I = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_int32,  at(address)); list.push_back(temp); };
++    auto act_D = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_uint32, at(address)); list.push_back(temp); };
++    auto act_J = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_int64,  at(address)); list.push_back(temp); };
++    auto act_Q = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_uint64, at(address)); list.push_back(temp); };
++    auto act_F = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_float,  at(address)); list.push_back(temp); };
++    auto act_V = [&]() { ClsValue temp; address +=temp.set_data_big(ClsValue::type_double, at(address)); list.push_back(temp); };
+     std::map<char, std::function<void()>> act = {  {'c', act_c}, {'b', act_b}, {'s', act_s}, {'w', act_w}, {'i', act_i}, {'d', act_d}, {'j', act_j}, {'q', act_q}, {'f', act_f}, {'v', act_v},
+                                                                                {'S', act_S}, {'W', act_W}, {'I', act_I}, {'D', act_D}, {'J', act_J}, {'Q', act_Q}, {'F', act_F}, {'V', act_V} };
+-    auto act_a = [&]() { size_t len=stoi(num); len = (len <= (size()-address) ? len : size()-address); ClsValue temp; address += temp.set_data(    ClsValue::type_str, data(address), len); list.push_back(temp); };
+-    auto act_A = [&]() { size_t len=stoi(num); len = (len <= (size()-address) ? len : size()-address); ClsValue temp; address += temp.set_data_big(ClsValue::type_str, data(address), len); list.push_back(temp); };
++    auto act_a = [&]() { size_t len=stoi(num); len = (len <= rest() ? len : rest()); ClsValue temp; address += temp.set_data(    ClsValue::type_str, at(address), len); list.push_back(temp); };
++    auto act_A = [&]() { size_t len=stoi(num); len = (len <= rest() ? len : rest()); ClsValue temp; address += temp.set_data_big(ClsValue::type_str, at(address), len); list.push_back(temp); };
+     auto act_h = [&]() { std::string hex; address += dump(    hex, address, stoi(num)); ClsValue temp(hex); list.push_back(temp); };
+     auto act_H = [&]() { std::string hex; address += dump_big(hex, address, stoi(num)); ClsValue temp(hex); list.push_back(temp); };
+     std::map<char, std::function<void()>> act2 = { {'a', act_a}, {'A', act_A}, {'h', act_h}, {'H', act_H} };
