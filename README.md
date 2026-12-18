@@ -198,6 +198,11 @@ GPIO, I2C and SPI are tested with a device only when these environment variables
 EKIT_TEST_GPIO=23,24 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
 ~~~
 
+The test environment of this command (Raspberry Pi 5, a GreenPAK SLG46826V on I2C and two jumpers);
+the [examples](examples/README.md) use the same wiring:
+
+![Test setup: Raspberry Pi 5 with an SLG46826V on I2C-1, jumpers GPIO23-GPIO24 and MOSI-MISO](doc/test-setup.svg)
+
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
 area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon,
 GPIO / I2C / SPI).
@@ -596,6 +601,7 @@ The script runs with [mruby 4.1](https://mruby.org/) and the classes below.
 All targets have the same gems: the `default` gem box (with `Regexp` of mruby-regexp) and `exit`.
 `ARG`s are given to the script by `Core.args`, options too: the script can have its own options.
 `smon -m script.rb [ARG...]` is the same.
+Example scripts (I2C registers, SPI loop back, GPIO loop, GreenPAK NVM programming) are in [examples/](examples/README.md).
 
 If a script raises an error, ekit prints it to stderr with the file name and line number and
 stops (the following files are not run). The exit status is 1 after an error, and the value
@@ -1001,6 +1007,8 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack) |
+| `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |
+| `examples/` | example mruby scripts for `ekit run` ([examples/README.md](examples/README.md)) |
 | `LICENSE`, `THIRD-PARTY-NOTICES.txt` | license of ekit, licenses of the third party software (shown by `ekit license`) |
 | `test/` | self test (`run.rb`, `t_*.rb`, `data/`): LZ4 compressed into the binary (`ekit test`) |
 | `test-script/` | mruby script samples |
