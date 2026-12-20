@@ -19,6 +19,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
 - [Build](#build)
 - [Install](#install)
 - [Self test](#self-test)
+- [Development and test environment](#development-and-test-environment)
 - [Usage](#usage)
   - [Sub commands](#sub-commands)
   - [Serial monitor (`mon`)](#serial-monitor-mon)
@@ -226,6 +227,112 @@ area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp
 GPIO / I2C / SPI).
 `make` puts them into the binary (`tools/lz4pack -a`). They can also be run from the source
 tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
+
+## Development and test environment
+
+The environment where embkit is built and tested (December 2026, Rev0.15.34).
+Other versions may work; these are the ones known to work.
+
+### Build PC (Linux)
+
+Gentoo Linux amd64 (profile `default/linux/amd64/23.0/desktop/systemd`), kernel 6.18.65.
+All three targets are built here (`make -j8`); the Linux self test runs here and the Windows
+self test runs with wine.
+
+| Package (Gentoo) | Version | Used for |
+| --- | --- | --- |
+| `sys-devel/gcc` | 16.2.1_p20260926 | `linux` target (C++17) |
+| `sys-libs/glibc` | 2.43-r4 | `linux` target: static `libc.a` |
+| `sys-devel/binutils` | 2.47 | |
+| `dev-build/cmake` | 4.3.5 (3.28.1 also used) | OpenXLSX, libgit2 |
+| `dev-lang/ruby` | 3.3.14 | the mruby build |
+| `dev-build/make` | 4.4.1 | |
+| `dev-vcs/git` | 2.56.1 | sources, `ekit gitdiff` on Linux |
+| `net-misc/curl` | 8.23.0 | downloads libiconv |
+| `sys-apps/util-linux` | 2.42.3 | `flock` |
+| `sys-devel/crossdev` | 20260623 | the Raspberry Pi toolchain |
+| `app-emulation/wine-proton` | 11.0.2e (USE `-abi_x86_32`) | Windows self test (optional) |
+| `net-misc/socat` | 1.8.1.3 | a pair of virtual serial ports for tests (optional) |
+| `app-text/doxygen` | 1.16.1 | `make doc` (optional) |
+
+~~~text
+emerge --ask sys-devel/crossdev dev-lang/ruby dev-build/cmake dev-vcs/git net-misc/curl
+emerge --ask app-emulation/wine-proton net-misc/socat app-text/doxygen     # optional
+~~~
+
+Raspberry Pi toolchain (`crossdev`; a local overlay is needed for its packages):
+
+~~~text
+crossdev --target aarch64-unknown-linux-gnu
+~~~
+
+| Package | Version | USE (`/etc/portage/package.use`) |
+| --- | --- | --- |
+| `cross-aarch64-unknown-linux-gnu/gcc` | 16.2.1_p20260926 | `-sanitize -multilib` (and the other languages off) |
+| `cross-aarch64-unknown-linux-gnu/glibc` | 2.44-r4 | `-multilib`: static `libc.a` is linked into `build/raspi/ekit` |
+| `cross-aarch64-unknown-linux-gnu/binutils` | 2.47 | `-multilib` |
+| `cross-aarch64-unknown-linux-gnu/linux-headers` | 7.1 | `-multilib` |
+
+Windows toolchain: [MXE](https://mxe.cc/) in `/opt/mxe` (commit 53a0021a, 2025-05-22),
+GCC 11.5.0, target `x86_64-w64-mingw32.static`. Only the compiler is needed from MXE
+(libgit2, libiconv, OpenXLSX, lz4 and mruby are built by `make` from the sources in this repository):
+
+~~~text
+git clone https://github.com/mxe/mxe.git /opt/mxe
+cd /opt/mxe && make MXE_TARGETS=x86_64-w64-mingw32.static gcc
+~~~
+
+### Raspberry Pi
+
+`build/raspi/ekit` is static: it needs no library on the Pi, only the kernel interfaces below.
+
+| Item | Version / setting |
+| --- | --- |
+| Board | Raspberry Pi 5 Model B Rev 1.0 |
+| OS | Gentoo Linux arm64 (profile `default/linux/arm64/23.0/systemd`), systemd 255.7 |
+| Kernel | 6.6.21-v8-16k+ (Raspberry Pi kernel) |
+| glibc | 2.39-r6 (not used by ekit: it is linked statically) |
+| Packages | `sys-apps/raspberrypi-utils` 0_p20240203 (`pinctrl`), `dev-libs/libgpiod` 1.6.4 (not needed by ekit) |
+
+`/boot/config.txt`:
+
+~~~text
+disable_overscan=1
+dtparam=audio=on
+dtparam=i2c_arm=on      # I2C-1 on J8 pin 3 (SDA) / 5 (SCL): /dev/i2c-1
+dtparam=spi=on          # SPI0 on J8 pin 19 / 21 / 23 / 24 / 26: /dev/spidev0.0, /dev/spidev0.1
+dtparam=uart0=on        # UART0 on J8 pin 8 (TXD, GPIO14) / 10 (RXD, GPIO15): /dev/ttyAMA0
+~~~
+
+Without `dtparam=uart0=on` the Pi 5 has only `/dev/ttyAMA10` (the debug connector), not the UART of J8.
+
+| Device | Kernel interface used by ekit | Access (user in these groups) |
+| --- | --- | --- |
+| `/dev/gpiochip*` | GPIO character device, uAPI v2 (`GPIO_V2_GET_LINE_IOCTL`) | udev rule below |
+| `/dev/i2c-*` | `i2c-dev` (`I2C_RDWR`) | udev rule below |
+| `/dev/spidev*` | `spidev` (`SPI_IOC_MESSAGE`) | udev rule below |
+| `/dev/ttyAMA0`, `/dev/ttyUSB*` | termios2 | `dialout` |
+
+udev rule for the user's group (here `wheel`), e.g. `/etc/udev/rules.d/60-spi-i2c.rules`:
+
+~~~text
+SUBSYSTEM=="gpio", KERNEL=="gpiochip[0-9]", GROUP="wheel", MODE="0660"
+SUBSYSTEM=="spidev", KERNEL=="spidev[0-9]*", GROUP="wheel", MODE="0660"
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", GROUP="wheel", MODE="0660"
+~~~
+
+Wiring of the self test: see [Self test](#self-test) (GreenPAK on I2C-1, GPIO23 / GPIO24, MOSI-MISO)
+and, for the serial loop back, J8 pin 8 connected to pin 10:
+
+~~~text
+ekit test /dev/ttyAMA0
+~~~
+
+### Windows
+
+`build/windows/ekit.exe` is static (no DLL). Tested with wine 11.0 (Proton) on the build PC;
+the key mode and escape codes of the examples need Windows 10 / 11 (Windows Terminal or the
+PowerShell console).
 
 ## Usage
 
