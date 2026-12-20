@@ -1,9 +1,10 @@
-# GreenPAK check with the sample design greenpak_nvm.gp6 (greenpak_nvm.txt): SPI data inverted
+# GreenPAK check with the sample designs SLG46826V_nvm and SLG46582V_nvm: SPI data inverted
 #
 #   ekit run greenpak_nvm_check.rb [DEVICE [RESET_PIN [OUT_PIN [COUNT]]]]
 #
-# The design is one DFF: Pin.2 (D) <- MOSI, Pin.3 (CLK) <- SCLK, Pin.6 (nQ) -> MISO,
-# Pin.4 (nRESET, active low) <- RESET_PIN, Pin.5 (nQ) -> OUT_PIN.
+# The design is one DFF: D <- MOSI, CLK <- SCLK, nQ -> MISO, nRESET (active low) <- RESET_PIN,
+# nQ -> OUT_PIN. SLG46826V_nvm: D Pin.2, CLK Pin.3, nRESET Pin.4, nQ Pin.6 and Pin.5;
+# SLG46582V_nvm: D Pin.1, CLK Pin.2, nRESET Pin.3, nQ Pin.4 and Pin.5.
 # DEVICE: SPI device (default 0.0), RESET_PIN: GPIO driven (default 24), OUT_PIN: GPIO read (default 23),
 # COUNT: transfers for each speed and mode (default 20).
 #

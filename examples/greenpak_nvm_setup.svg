@@ -8,13 +8,13 @@
 <text x="42" y="88" font-size="11" fill="#1f4e8c">GreenPAK DIP module</text>
 <text x="42" y="102" font-size="11" fill="#1f4e8c">I2C 0x08-0x0B</text>
 <rect x="40" y="200" width="96" height="172" rx="3" fill="#ffffff" stroke="#1f4e8c"/>
-<text x="46" y="216" font-size="10" font-weight="bold" fill="#1f4e8c">greenpak_nvm</text>
+<text x="46" y="216" font-size="10" font-weight="bold" fill="#1f4e8c">SLG46826V_nvm</text>
 <text x="46" y="229" font-size="10" fill="#1f4e8c">DFF: D = Pin.2</text>
 <text x="46" y="241" font-size="10" fill="#1f4e8c">CLK = Pin.3</text>
 <text x="46" y="253" font-size="10" fill="#1f4e8c">nRESET = Pin.4</text>
 <text x="46" y="265" font-size="10" fill="#1f4e8c">nQ -&gt; Pin.5, Pin.6</text>
 <line x1="46" y1="278" x2="130" y2="278" stroke="#1f4e8c" stroke-width="0.5"/>
-<text x="46" y="296" font-size="10" font-weight="bold" fill="#1f4e8c">greenpak_nvm2</text>
+<text x="46" y="296" font-size="10" font-weight="bold" fill="#1f4e8c">SLG46826V_nvm2</text>
 <text x="46" y="309" font-size="10" fill="#1f4e8c">Pin.2 -&gt; Pin.6</text>
 <text x="46" y="321" font-size="10" fill="#1f4e8c">Pin.4 -&gt; Pin.5</text>
 <text x="46" y="333" font-size="10" fill="#1f4e8c">(the jumpers</text>
@@ -126,6 +126,6 @@
 <text x="472" y="368" font-size="11" font-weight="normal" fill="#888">GPIO8 CE0</text>
 <text x="20" y="410" font-size="12" fill="#222">I2C: /dev/i2c-1, SLG46826V at 0x08 (registers), 0x0A (NVM), 0x0B (EEPROM). SPI: /dev/spidev0.0.</text>
 <text x="20" y="427" font-size="12" fill="#222">GPIO23 is driven by the GreenPAK (Pin.5): never drive it from the Pi.</text>
-<text x="20" y="447" font-size="11" fill="#222" font-family="monospace">ekit run greenpak.rb SLG46826 1 ram greenpak_nvm.txt;  ekit run greenpak_nvm_check.rb</text>
-<text x="20" y="465" font-size="11" fill="#222" font-family="monospace">ekit run greenpak.rb SLG46826 1 ram greenpak_nvm2.txt; EKIT_TEST_GPIO=24,23 EKIT_TEST_SPI=0.0,loop ekit test</text>
+<text x="20" y="447" font-size="11" fill="#222" font-family="monospace">ekit run greenpak.rb SLG46826 1 ram SLG46826V_nvm.txt;  ekit run greenpak_nvm_check.rb</text>
+<text x="20" y="465" font-size="11" fill="#222" font-family="monospace">ekit run greenpak.rb SLG46826 1 ram SLG46826V_nvm2.txt; EKIT_TEST_GPIO=24,23 EKIT_TEST_SPI=0.0,loop ekit test</text>
 </svg>

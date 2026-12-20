@@ -9,14 +9,14 @@ Each script prints its usage when it is run without arguments.
 | [spi_loopback.rb](spi_loopback.rb) | SPI loop back check (MOSI and MISO wired): random data at 100k/1M/10M Hz in the modes 0-3 | `ekit run spi_loopback.rb 0.0` |
 | [gpio_loop.rb](gpio_loop.rb) | drive one GPIO and check the level and the edge of another GPIO wired to it | `ekit run gpio_loop.rb 23 24` |
 | [greenpak.rb](greenpak.rb) | GreenPAK (CHIP: SLG46826): read, write and verify the NVM (configuration) and the EEPROM, from a Go Configure export; `ram`: load a circuit into the registers only | `ekit run greenpak.rb SLG46826 1 write design.txt` |
-| [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK running the [sample design](#sample-designs-greenpak_nvm-and-greenpak_nvm2) greenpak_nvm (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
+| [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK running the [sample design](#sample-designs) SLG46826V_nvm (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
 
 They use the [Gpio, I2c, Spi](../README.md#gpio-i2c-spi) classes, so they run on Linux
 (Raspberry Pi) only.
 The outputs below are from the [test environment](../doc/test-setup.svg): a Raspberry Pi 5 with an
 SLG46826V on I2C-1 and the jumpers GPIO23-GPIO24 and MOSI-MISO.
-The [sample designs](#sample-designs-greenpak_nvm-and-greenpak_nvm2) of the GreenPAK use another
-wiring: with greenpak_nvm2 the GreenPAK takes the place of the jumpers (GPIO24 -> GPIO23).
+The [sample designs](#sample-designs) of the GreenPAK use another
+wiring: with SLG46826V_nvm2 the GreenPAK takes the place of the jumpers (GPIO24 -> GPIO23).
 
 ## i2c_regs.rb
 
@@ -70,7 +70,12 @@ Changes the circuit of a GreenPAK (SLG46826) from the Raspberry Pi, with the
 "NVM data" export of Go Configure Software Hub (a text file of 2048 bits) or its "EEPROM data" export.
 The first argument is the part number of the chip (`SLG46826`; `SLG46826V` with the package letter
 is the same). The script has a table of the chips and their commands: another chip, or a command
-the chip does not have, stops before any I2C access. Only SLG46826 is in the table now (tested).
+the chip does not have, stops before any I2C access. The table has (both tested on the chip):
+
+| Chip | Commands | I2C address (default control code) | Note |
+| --- | --- | --- | --- |
+| SLG46826 | read, write, verify, eeprom-read, eeprom-write, eeprom-verify, reset, ram | 0x08-0x0B (1) | NVM: erase and write again |
+| SLG46582 | read (the registers), ram | 0x00 (0: a blank chip) | OTP: never written by the script |
 
 ~~~
 $ ekit run greenpak.rb SLG46826 1 read backup.txt         # save the NVM first
@@ -116,27 +121,28 @@ while the chip runs: `verify` leaves them out and only tells how many there are.
 NVM does not wear, so it is the way to try a design. A reset or a power cycle loads the NVM again.
 The bytes 0xC0-0xFF (I2C address, reset, erase, lock) and the status bytes are not written.
 
-## Sample designs: greenpak_nvm and greenpak_nvm2
+## Sample designs
 
-Two small SLG46826V designs to check a GreenPAK and the Raspberry Pi with one wiring.
-`greenpak.rb SLG46826 1 ram FILE` switches between them without writing the NVM.
+Small designs to check a GreenPAK and the Raspberry Pi: two for the SLG46826V (one wiring;
+`greenpak.rb SLG46826 1 ram FILE` switches between them without writing the NVM) and one for the
+[SLG46582V](#slg46582v_nvm-the-same-check-on-an-slg46582v) (OTP: loaded into the registers only).
 
 | Design | Circuit | Check |
 | --- | --- | --- |
-| greenpak_nvm | one DFF: D = Pin.2, CLK = Pin.3, nRESET = Pin.4, nQ -> Pin.5 and Pin.6 (SPI data inverted) | `greenpak_nvm_check.rb` |
-| greenpak_nvm2 | Pin.2 -> Pin.6 and Pin.4 -> Pin.5: the jumpers MOSI-MISO and GPIO24-GPIO23 | `gpio_loop.rb 24 23`, `spi_loopback.rb 0.0`, `ekit test` |
+| SLG46826V_nvm | one DFF: D = Pin.2, CLK = Pin.3, nRESET = Pin.4, nQ -> Pin.5 and Pin.6 (SPI data inverted) | `greenpak_nvm_check.rb` |
+| SLG46826V_nvm2 | Pin.2 -> Pin.6 and Pin.4 -> Pin.5: the jumpers MOSI-MISO and GPIO24-GPIO23 | `gpio_loop.rb 24 23`, `spi_loopback.rb 0.0`, `ekit test` |
 
 | File | What it is |
 | --- | --- |
-| [greenpak_nvm.gp6](greenpak_nvm.gp6), [greenpak_nvm2.gp6](greenpak_nvm2.gp6) | the projects of Go Configure Software Hub |
-| [greenpak_nvm.txt](greenpak_nvm.txt), [greenpak_nvm2.txt](greenpak_nvm2.txt) | their "NVM data" exports, the input of `greenpak.rb` |
-| [greenpak_nvm.pdf](greenpak_nvm.pdf), [greenpak_nvm2.pdf](greenpak_nvm2.pdf) | the circuits and the settings, printed from the projects |
-| [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | the check of greenpak_nvm from the Raspberry Pi |
+| [SLG46826V_nvm.gp6](SLG46826V_nvm.gp6), [SLG46826V_nvm2.gp6](SLG46826V_nvm2.gp6) | the projects of Go Configure Software Hub |
+| [SLG46826V_nvm.txt](SLG46826V_nvm.txt), [SLG46826V_nvm2.txt](SLG46826V_nvm2.txt) | their "NVM data" exports, the input of `greenpak.rb` |
+| [SLG46826V_nvm.pdf](SLG46826V_nvm.pdf), [SLG46826V_nvm2.pdf](SLG46826V_nvm2.pdf) | the circuits and the settings, printed from the projects |
+| [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | the check of SLG46826V_nvm from the Raspberry Pi |
 | [greenpak_nvm_setup.svg](greenpak_nvm_setup.svg) | the wiring of this check environment (below) |
 
 ![GreenPAK check: Raspberry Pi 5 J8 and SLG46826V; MOSI to Pin.2, SCLK to Pin.3, MISO from Pin.6, GPIO24 to Pin.4, GPIO23 from Pin.5](greenpak_nvm_setup.svg)
 
-| Raspberry Pi (J8) | SLG46826V | greenpak_nvm | greenpak_nvm2 |
+| Raspberry Pi (J8) | SLG46826V | SLG46826V_nvm | SLG46826V_nvm2 |
 | --- | --- | --- | --- |
 | pin 1 (3.3V) | VDD | | |
 | pin 3 (SDA), pin 5 (SCL) | SDA, SCL | I2C-1 (`greenpak.rb`) | I2C-1 |
@@ -149,13 +155,13 @@ Two small SLG46826V designs to check a GreenPAK and the Raspberry Pi with one wi
 
 GPIO23 is an output of the GreenPAK in both designs: only read it from the Pi.
 
-### greenpak_nvm: SPI data inverted
+### SLG46826V_nvm: SPI data inverted
 
 The DFF takes MOSI at the rising edge of SCLK and the Pi reads MISO at the same edge, so MISO is
 the inverted MOSI one bit late (`00FF55AA` gives `FF80552A`). While GPIO24 is 0, nQ stays 1.
 
 ~~~
-$ ekit run greenpak.rb SLG46826 1 ram greenpak_nvm.txt           # registers only
+$ ekit run greenpak.rb SLG46826 1 ram SLG46826V_nvm.txt           # registers only
 loaded into the registers (0x00-0xBF; the NVM is not changed)
 $ ekit run greenpak_nvm_check.rb                            # 0.0, GPIO24 (reset), GPIO23 (nQ)
 reset   : tx 00FF55AA rx FFFFFFFF GPIO23=1 OK
@@ -170,13 +176,13 @@ The check runs at 100k, 1M and 10M Hz in the SPI modes 0-3. GPIO23 is compared i
 and 3 only: in the modes 1 and 2 MOSI changes at the rising edge of SCLK, so the last bit the DFF
 takes is not the last bit sent.
 
-### greenpak_nvm2: the jumpers
+### SLG46826V_nvm2: the jumpers
 
 The GreenPAK connects MOSI to MISO and GPIO24 to GPIO23, so the loop back scripts and the
 self test run as with the jumpers; GPIO24 drives and GPIO23 reads.
 
 ~~~
-$ ekit run greenpak.rb SLG46826 1 ram greenpak_nvm2.txt
+$ ekit run greenpak.rb SLG46826 1 ram SLG46826V_nvm2.txt
 loaded into the registers (0x00-0xBF; the NVM is not changed)
 $ ekit run gpio_loop.rb 24 23 4
  1: GPIO24=1 -> GPIO23=1, rising edge in 0.068 ms OK
@@ -193,4 +199,45 @@ summary: 213 OK, 0 NG, 1 SKIP
 ~~~
 
 `ram` is lost at a reset or a power cycle: the chip loads its NVM again. To keep a design, write it
-to the NVM (`greenpak.rb SLG46826 1 write greenpak_nvm2.txt`; save the old NVM first with `read`).
+to the NVM (`greenpak.rb SLG46826 1 write SLG46826V_nvm2.txt`; save the old NVM first with `read`).
+
+### SLG46582V_nvm: the same check on an SLG46582V
+
+The SLG46582V (GreenPAK with two LDOs) has an OTP: its circuit can be written once only, so the
+script loads the design into the registers (`ram`) and never writes the OTP. The design is the
+DFF of SLG46826V_nvm on other pins; `greenpak_nvm_check.rb` checks it with the same wiring of the Pi.
+
+| File | What it is |
+| --- | --- |
+| [SLG46582V_nvm.gp5](SLG46582V_nvm.gp5) | the project of GreenPAK Designer |
+| [SLG46582V_nvm.txt](SLG46582V_nvm.txt) | its "NVM data" export, the input of `greenpak.rb SLG46582 ... ram` |
+| [SLG46582V_nvm.pdf](SLG46582V_nvm.pdf) | the circuit and the settings, printed from the project |
+
+| Raspberry Pi (J8) | SLG46582V | SLG46582V_nvm |
+| --- | --- | --- |
+| pin 1 (3.3V), pin 9 (GND) | VDD (Pin.7), GND (Pin.20) | |
+| pin 3 (SDA), pin 5 (SCL) | SDA (Pin.9), SCL (Pin.8) | I2C-1, address 0x00 |
+| pin 19 (MOSI) | Pin.1 | DFF D |
+| pin 23 (SCLK) | Pin.2 | DFF CLK |
+| pin 18 (GPIO24) | Pin.3 | DFF nRESET (active low) |
+| pin 21 (MISO) | Pin.4 | DFF nQ |
+| pin 16 (GPIO23) | Pin.5 | DFF nQ |
+
+~~~
+$ ekit run greenpak.rb SLG46582 1 read                     # the registers (address 0x00)
+$ ekit run greenpak.rb SLG46582 1 ram SLG46582V_nvm.txt
+loaded into the registers (00-67, 80-BF; the NVM is not changed)
+$ ekit run greenpak_nvm_check.rb
+reset   : tx 00FF55AA rx FFFFFFFF GPIO23=1 OK
+100k mode0: OK (20 x 16 bytes)
+...
+10M  mode3: OK (20 x 16 bytes)
+all OK
+~~~
+
+- A blank SLG46582V answers at the I2C address 0x00 (control code 0), the general call address:
+  keep it alone on the bus. The control code of the design (byte 0xE9) is not written, so the
+  address stays 0x00.
+- `ram` writes the connection matrix (0x00-0x67) and the macrocell configuration (0x80-0xBF) only.
+  The LDO, ACMP, counter and RTC settings are not written: the LDOs stay off.
+- A power cycle loads the OTP again (blank: no circuit): load the design after each power on.

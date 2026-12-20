@@ -1,6 +1,6 @@
 # GreenPAK: read and write the NVM (configuration), the EEPROM and the registers over I2C
 #
-#   ekit run greenpak.rb CHIP BUS[,CODE] read [FILE]          dump the NVM (and save it to FILE)
+#   ekit run greenpak.rb CHIP BUS[,CODE] read [FILE]          dump the NVM (SLG46582: the registers) (and save it)
 #   ekit run greenpak.rb CHIP BUS[,CODE] write FILE           program the NVM from FILE, verify, reset
 #   ekit run greenpak.rb CHIP BUS[,CODE] verify FILE          compare the NVM with FILE (pages 0-14)
 #   ekit run greenpak.rb CHIP BUS[,CODE] eeprom-read [FILE]   dump the EEPROM
@@ -10,9 +10,12 @@
 #   ekit run greenpak.rb CHIP BUS[,CODE] ram FILE             load the circuit into the registers only (no NVM)
 #
 # CHIP: the part number; the package letter may follow (SLG46826 or SLG46826V).
-#   Supported (tested on the chip): SLG46826. The table CHIPS below gives the commands of each chip;
-#   another chip or a command it does not have stops before any I2C access.
-# BUS: the I2C bus (1: /dev/i2c-1). CODE: the I2C control code (default 1: addresses 0x08-0x0B).
+#   Supported (tested on the chip): SLG46826 and SLG46582. The table CHIPS below gives the commands
+#   of each chip; another chip or a command it does not have stops before any I2C access.
+#   SLG46826: all the commands (NVM, EEPROM, registers).
+#   SLG46582: read (the registers) and ram only. Its NVM is OTP (one time): this script never writes it.
+# BUS: the I2C bus (1: /dev/i2c-1). CODE: the I2C control code (default: SLG46826 1, addresses
+#   0x08-0x0B; SLG46582 0, address 0x00: the control code of a blank chip).
 # FILE: the "NVM data" export of Go Configure Software Hub (index / value per bit, 2048 lines),
 #       its "EEPROM data" export, or hex text (16 bytes a line, as "read FILE" saves it).
 #
@@ -33,6 +36,13 @@
 #
 # The NVM has a limited number of erase/write cycles (see the datasheet).
 # Do not program a protection page you do not mean: it can lock the chip.
+#
+# SLG46582: one I2C address (registers 0x00-0xFF, Datasheet SLG46580/82/83 21.4). ram writes the
+# connection matrix (0x00-0x67) and the macrocell configuration (0x80-0xBF) only; the LDO, ACMP,
+# counter and RTC settings, the reset (0xCF), the control code and the protection (0xE4-) are not
+# written, so the LDOs stay as they are. A blank chip answers at 0x00, the I2C general call address:
+# keep it alone on the bus. The writes start at 16 byte boundaries, never with 0x04 or 0x06 (the
+# general call reset / latch commands).
 
 # SLG46826
 BLOCK_REG    = 0                    # I2C block address (A10..A8): registers
@@ -51,12 +61,6 @@ IGNORE = { 0x68 => 0x01, 0x69 => 0x01, 0x6A => 0x03, 0x6B => 0x03, 0x73 => 0x80,
            0x7B => 0xFF, 0x7C => 0xFF, 0x7D => 0xFF, 0x7E => 0xFF, 0x7F => 0xFF,
            0x83 => 0x01, 0x8D => 0x40, 0x9D => 0x80, 0xC0 => 0x80, 0xC9 => 0xFF,
            0xCC => 0xFF, 0xCD => 0xFF, 0xCE => 0xFF, 0xCF => 0xFF, 0xE3 => 0xFF, 0xE5 => 0xFF }
-
-# the chips: part number => the I2C class and its commands
-CHIPS = {
-  'SLG46826' => { :commands => %w(read write verify eeprom-read eeprom-write eeprom-verify reset ram) },
-}
-COMMANDS_WITH_FILE = %w(write verify eeprom-write eeprom-verify ram)
 
 # SLG46826V, slg46826 -> SLG46826 (the package letter is dropped)
 def chip_name(arg)
@@ -150,7 +154,7 @@ class SLG46826
   # load the circuit into the registers (no NVM); returns the addresses that differ after it
   def ram(data)
     @dev.address = addr(BLOCK_REG)
-    RAM_RANGES.each do |r|
+    ram_ranges.each do |r|
       a = r.first
       while a <= r.last
         n = [16 - (a % 16), r.last - a + 1].min
@@ -159,7 +163,11 @@ class SLG46826
       end
     end
     regs = read(BLOCK_REG)
-    (0...0xC0).select { |i| !STATUS_BYTES.include?(i) && regs[i] != data[i] }
+    ram_ranges.map { |r| r.to_a }.flatten.select { |i| !STATUS_BYTES.include?(i) && regs[i] != data[i] }
+  end
+
+  def ram_ranges
+    RAM_RANGES
   end
 
   # program the pages; returns the number of pages written
@@ -186,6 +194,15 @@ class SLG46826
   end
 end
 
+# SLG46582 (OTP: only the registers are read and written)
+SLG46582_RAM_RANGES = [(0x00..0x67), (0x80..0xBF)]   # connection matrix, macrocell configuration
+
+class SLG46582 < SLG46826
+  def ram_ranges
+    SLG46582_RAM_RANGES
+  end
+end
+
 def differences(a, b, pages, mask)
   (0...(pages * 16)).select { |i| (a[i] ^ b[i]) & ~(mask[i] || 0) & 0xFF != 0 }
 end
@@ -207,6 +224,15 @@ def verify(chip, file, pages, mask, name)
   end
   diff.empty?
 end
+
+# the chips: part number => the I2C class, the default control code, the block read and the commands
+CHIPS = {
+  'SLG46826' => { :class => SLG46826, :code => 1, :read => BLOCK_NVM,
+                  :commands => %w(read write verify eeprom-read eeprom-write eeprom-verify reset ram) },
+  'SLG46582' => { :class => SLG46582, :code => 0, :read => BLOCK_REG,
+                  :commands => %w(read ram) },
+}
+COMMANDS_WITH_FILE = %w(write verify eeprom-write eeprom-verify ram)
 
 def usage
   print "usage: ekit run greenpak.rb CHIP BUS[,CODE] COMMAND [FILE]\n"
@@ -232,14 +258,14 @@ elsif COMMANDS_WITH_FILE.include?(cmd) && nil == file
   exit(1)
 else
   bus, code = spec.split(',')
-  code = (code || '1').to_i(0)
+  code = code ? code.to_i(0) : CHIPS[chip][:code]
   ok = true
   begin
     I2c.open(sprintf('%s,0x%02X', bus, code << 3)) do |dev|
-      gp = SLG46826.new(dev, code)
+      gp = CHIPS[chip][:class].new(dev, code)
       case cmd
       when 'read'
-        data = gp.read(BLOCK_NVM)
+        data = gp.read(CHIPS[chip][:read])
         dump(data)
         save(file, data) if file
       when 'eeprom-read'
@@ -271,7 +297,7 @@ else
       when 'ram'
         diff = gp.ram(load(file))
         raise "ram: the registers differ at: #{diff.map { |i| sprintf('%02X', i) }.join(' ')}" unless diff.empty?
-        print "loaded into the registers (0x00-0xBF; the NVM is not changed)\n"
+        print "loaded into the registers (#{gp.ram_ranges.map { |r| sprintf('%02X-%02X', r.first, r.last) }.join(', ')}; the NVM is not changed)\n"
       when 'reset'
         gp.reset
         print "reset\n"
