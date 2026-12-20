@@ -25,6 +25,7 @@
 #include <thread>
 
 #include <cerrno>
+#include <csignal>
 #include <system_error>
 
 #include <fcntl.h>
@@ -394,13 +395,34 @@ class CorePosix : public Core
 protected:
     int  rfd;
     int  wfd;
+    bool raw;
 
 public:
     CorePosix(void);
     virtual ~CorePosix(void);
     virtual void gets(std::string & str);
+    virtual bool rawkey(bool on);
+    virtual bool term_size(int & rows, int & cols);
 };
+
+/* the terminal before the key mode: restored at the end, and by a signal (Ctrl-C) */
+static struct termios saved_termios;
+static volatile sig_atomic_t saved_termios_valid = 0;
+
+static void restore_termios(void)
+{
+    if(saved_termios_valid) { tcsetattr(0, TCSANOW, &saved_termios); }
+}
+
+static void restore_termios_signal(int sig)
+{
+    restore_termios();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 CorePosix::CorePosix(void)
+  : raw(false)
 {
     int fds[2];
     auto presult = ::pipe(&fds[0]);
@@ -410,6 +432,7 @@ CorePosix::CorePosix(void)
 
 CorePosix::~CorePosix(void)
 {
+    rawkey(false);
     uint8_t data[] = {"close"};
     auto wlen = ::write(wfd, data, sizeof(data));
 }
@@ -433,9 +456,67 @@ void CorePosix::gets(std::string & str)
         }
         if(FD_ISSET(0, &readfds))
         {
-            std::getline(std::cin, str);
+            if(raw)
+            {
+                /* the bytes of the keys typed: one key, or an escape sequence (cursor keys) */
+                char buf[64];
+                auto len = ::read(0, buf, sizeof(buf));
+                if(0 < len) { str.assign(buf, len); }
+                else        { std::cin.setstate(std::ios::eofbit); }
+            }
+            else
+            {
+                std::getline(std::cin, str);
+            }
         }
     }
+}
+
+bool CorePosix::rawkey(bool on)
+{
+    if(on)
+    {
+        if(raw)                                             { return true; }
+        if(!isatty(0))                                      { return false; }
+        if(0 != tcgetattr(0, &saved_termios))               { return false; }
+        saved_termios_valid = 1;
+        struct termios t = saved_termios;
+        t.c_lflag &= ~(ICANON | ECHO);                      /* ISIG stays: Ctrl-C still stops */
+        t.c_cc[VMIN]  = 1;
+        t.c_cc[VTIME] = 0;
+        if(0 != tcsetattr(0, TCSANOW, &t))                  { return false; }
+        signal(SIGINT,  restore_termios_signal);
+        signal(SIGTERM, restore_termios_signal);
+        signal(SIGHUP,  restore_termios_signal);
+        signal(SIGQUIT, restore_termios_signal);
+        raw = true;
+        return true;
+    }
+    if(raw)
+    {
+        restore_termios();
+        signal(SIGINT,  SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGHUP,  SIG_DFL);
+        signal(SIGQUIT, SIG_DFL);
+        raw = false;
+    }
+    return true;
+}
+
+bool CorePosix::term_size(int & rows, int & cols)
+{
+    struct winsize ws;
+    if((0 == ioctl(1, TIOCGWINSZ, &ws)) || (0 == ioctl(0, TIOCGWINSZ, &ws)))
+    {
+        if((0 < ws.ws_row) && (0 < ws.ws_col))
+        {
+            rows = ws.ws_row;
+            cols = ws.ws_col;
+            return true;
+        }
+    }
+    return false;
 }
 
 Core * Core::createObject(void)

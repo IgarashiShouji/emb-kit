@@ -58,7 +58,13 @@ public:
 class Core
 {
 public:
+    virtual ~Core(void) { }
     virtual void gets(std::string & str) = 0;
+    /* key mode: on, gets() gives the keys as they are typed (no echo, no Enter; the cursor keys as
+       escape sequences); off, a line again. false if the input is not a terminal / console. */
+    virtual bool rawkey(bool on) { return false; }
+    /* size of the terminal / console window; false if the output is not one */
+    virtual bool term_size(int & rows, int & cols) { return false; }
     static Core * createObject(void);
 };
 

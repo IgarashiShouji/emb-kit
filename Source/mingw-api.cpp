@@ -160,24 +160,55 @@ class CoreWin : public Core
 {
 protected:
     HANDLE hStdin;
+    bool   raw;
 
 public:
     CoreWin(void);
     virtual ~CoreWin(void);
     virtual void gets(std::string & str);
+    virtual bool rawkey(bool on);
+    virtual bool term_size(int & rows, int & cols);
 };
 
+/* the console input mode before the key mode: restored at the end, and by Ctrl-C */
+static DWORD saved_console_mode = 0;
+static bool  saved_console_valid = false;
+
+static void restore_console_mode(void)
+{
+    if(saved_console_valid) { SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), saved_console_mode); }
+}
+
+static BOOL WINAPI restore_console_ctrl(DWORD type)
+{
+    restore_console_mode();
+    return FALSE;                                           /* then the default: end the program */
+}
+
 CoreWin::CoreWin(void)
+  : raw(false)
 {
     hStdin= GetStdHandle(STD_INPUT_HANDLE);
     if(INVALID_HANDLE_VALUE == hStdin)
     {
         printf("%s:%d: %s: ErrorCode(%d)\n", __FILE__, __LINE__, __FUNCTION__, GetLastError());
     }
+    /* escape codes (VT100) of the scripts: also on the console of Windows 10 and later;
+       nothing happens when the output is not a console or the console has no VT mode */
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+    HANDLE hStdout = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD  mode    = 0;
+    if((INVALID_HANDLE_VALUE != hStdout) && GetConsoleMode(hStdout, &mode))
+    {
+        SetConsoleMode(hStdout, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
 }
 
 CoreWin::~CoreWin(void)
 {
+    rawkey(false);
 }
 
 void CoreWin::gets(std::string & str)
@@ -185,8 +216,79 @@ void CoreWin::gets(std::string & str)
     DWORD waitResult = WaitForSingleObject(hStdin, INFINITE);
     if(WAIT_OBJECT_0 == waitResult)
     {
-        std::getline(std::cin, str);
+        if(raw)
+        {
+            /* only focus, mouse or key up events: drop them (ReadConsole would wait for a key) */
+            INPUT_RECORD rec[16];
+            DWORD        num = 0;
+            bool         key = false;
+            if(PeekConsoleInputA(hStdin, rec, 16, &num))
+            {
+                for(DWORD i = 0; i < num; i ++)
+                {
+                    if((KEY_EVENT == rec[i].EventType) && rec[i].Event.KeyEvent.bKeyDown && (0 != rec[i].Event.KeyEvent.uChar.AsciiChar))
+                        { key = true; break; }
+                }
+                if(!key)
+                {
+                    ReadConsoleInputA(hStdin, rec, num, &num);
+                    return;
+                }
+            }
+            /* the keys typed; the cursor keys as escape sequences (ENABLE_VIRTUAL_TERMINAL_INPUT) */
+            char  buf[64];
+            DWORD len = 0;
+            if(ReadConsoleA(hStdin, buf, sizeof(buf), &len, nullptr) && (0 < len)) { str.assign(buf, len); }
+        }
+        else
+        {
+            std::getline(std::cin, str);
+        }
     } else { printf("%s:%d: %s: result(0x%x), ErrorCode(%d)\n", __FILE__, __LINE__, __FUNCTION__, waitResult, GetLastError()); }
+}
+
+bool CoreWin::rawkey(bool on)
+{
+#ifndef ENABLE_VIRTUAL_TERMINAL_INPUT
+#define ENABLE_VIRTUAL_TERMINAL_INPUT 0x0200
+#endif
+    if(on)
+    {
+        if(raw)                                             { return true; }
+        DWORD mode = 0;
+        if(!GetConsoleMode(hStdin, &mode))                  { return false; }
+        saved_console_mode  = mode;
+        saved_console_valid = true;
+        mode &= ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);   /* ENABLE_PROCESSED_INPUT stays: Ctrl-C */
+        mode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
+        if(!SetConsoleMode(hStdin, mode))
+        {
+            mode &= ~ENABLE_VIRTUAL_TERMINAL_INPUT;         /* an old console: the keys without VT */
+            if(!SetConsoleMode(hStdin, mode))               { return false; }
+        }
+        SetConsoleCtrlHandler(restore_console_ctrl, TRUE);
+        raw = true;
+        return true;
+    }
+    if(raw)
+    {
+        restore_console_mode();
+        SetConsoleCtrlHandler(restore_console_ctrl, FALSE);
+        raw = false;
+    }
+    return true;
+}
+
+bool CoreWin::term_size(int & rows, int & cols)
+{
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if(GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info))
+    {
+        rows = info.srWindow.Bottom - info.srWindow.Top  + 1;
+        cols = info.srWindow.Right  - info.srWindow.Left + 1;
+        return (0 < rows) && (0 < cols);
+    }
+    return false;
 }
 
 Core * Core::createObject(void)

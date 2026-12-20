@@ -662,7 +662,7 @@ The script runs with [mruby 4.1](https://mruby.org/) and the classes below.
 All targets have the same gems: the `default` gem box (with `Regexp` of mruby-regexp) and `exit`.
 `ARG`s are given to the script by `Core.args`, options too: the script can have its own options.
 `smon -m script.rb [ARG...]` is the same.
-Example scripts (I2C registers, SPI loop back, GPIO loop, GreenPAK NVM programming) are in [examples/](examples/README.md).
+Example scripts (I2C registers, SPI loop back, GPIO loop, GreenPAK NVM programming, MODBUS RTU monitor) are in [examples/](examples/README.md).
 
 If a script raises an error, ekit prints it to stderr with the file name and line number and
 stops (the following files are not run). The exit status is 1 after an error, and the value
@@ -736,6 +736,8 @@ The built-in scripts are good examples:
 | `Core.makeQR(text)` | QR code as SVG text |
 | `Core.gets` | one line of the standard input (`nil` at the end) |
 | `Core.gets(smon, bin) { \|idx, state\| ... }` | one line of the standard input, calling the block on each serial event (see [Smon](#smon)) |
+| `Core.rawkey(true)` / `Core.rawkey(false)` | key mode on / off: `Core.gets` then returns each key as it is pressed, not echoed (arrow keys as escape codes, e.g. `"\e[A"`); `true` if the input is a terminal. The terminal is set back at the end of ekit and on Ctrl-C |
+| `Core.term_size` | the size of the terminal as `[rows, columns]`, `nil` if there is none |
 | `Core.opt_send`, `Core.bin_cmd_editor`, `Core.checkOptions` | the `-1` mode, the binary editor, and the option handling at start up |
 
 ### BinEdit

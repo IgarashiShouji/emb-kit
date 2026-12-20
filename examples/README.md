@@ -8,11 +8,13 @@ Each script prints its usage when it is run without arguments.
 | [i2c_regs.rb](i2c_regs.rb) | dump, read and write the registers of an I2C device; `-i`: type the commands in | `ekit run i2c_regs.rb 1,0x08` |
 | [spi_loopback.rb](spi_loopback.rb) | SPI loop back check (MOSI and MISO wired): random data at 100k/1M/10M Hz in the modes 0-3 | `ekit run spi_loopback.rb 0.0` |
 | [gpio_loop.rb](gpio_loop.rb) | drive one GPIO and check the level and the edge of another GPIO wired to it | `ekit run gpio_loop.rb 23 24` |
+| [modbus_monitor.rb](modbus_monitor.rb) | MODBUS RTU monitor (listen only): the register ranges in use, the values of the one selected and the frames on the bus, on one screen (escape codes, keys) | `ekit run modbus_monitor.rb /dev/ttyUSB0,9600,none,one,GAP=5` |
+| [modbus_traffic.rb](modbus_traffic.rb) | MODBUS RTU requests and responses of a master and two slaves on one port, to test the monitor | `ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one` |
 | [greenpak.rb](greenpak.rb) | GreenPAK (CHIP: SLG46826): read, write and verify the NVM (configuration) and the EEPROM, from a Go Configure export; `ram`: load a circuit into the registers only | `ekit run greenpak.rb SLG46826 1 write design.txt` |
 | [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK running the [sample design](#sample-designs) SLG46826V_nvm (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
 
-They use the [Gpio, I2c, Spi](../README.md#gpio-i2c-spi) classes, so they run on Linux
-(Raspberry Pi) only.
+The GPIO, I2C and SPI scripts use the [Gpio, I2c, Spi](../README.md#gpio-i2c-spi) classes, so they run
+on Linux (Raspberry Pi) only. The MODBUS scripts use [Smon](../README.md#smon) (serial ports): Linux and Windows.
 The outputs below are from the [test environment](../doc/test-setup.svg): a Raspberry Pi 5 with an
 SLG46826V on I2C-1 and the jumpers GPIO23-GPIO24 and MOSI-MISO.
 The [sample designs](#sample-designs) of the GreenPAK use another
@@ -63,6 +65,73 @@ all OK
 The first pin is driven: use free pins only. The script waits for `both` edges every time,
 because a new edge type (`rising` after `falling`) restarts the watch and an edge that came just
 before it is lost.
+
+## modbus_monitor.rb
+
+A terminal version of a MODBUS RTU poll window, for a bus with its own master: it only listens.
+Each frame is checked (CRC) and decoded. The screen has three parts and is drawn again after each
+frame and each key:
+
+- top left: the register ranges used on the bus, input registers and holding registers
+  (`first .. last (count)`, decimal; `S1`, `S2` ... the slave, when there is more than one).
+  `*` marks the range shown on the right.
+- top right: the range at `*`: the data as it came (`bin:`), then each register (address: value).
+  The values that changed in the last frame are shown in reverse video.
+- bottom: every frame on the bus, IR or HR, the last at the bottom (time, kind, hex). Exceptions
+  and CRC errors are red, writes yellow.
+
+~~~
+$ ekit run modbus_monitor.rb /dev/ttyUSB0,9600,none,one,GAP=5
+ MODBUS RTU monitor  /dev/ttyUSB0,9600,none,one,GAP=5  frames 93  req 42  resp 44  write 4  exception 2  CRC error 1  (q: quit)
+Input Register                  | Holding Register 0 .. 7 (8)  slave 2  00:01:17.033
+  S1 256 .. 259 (4)             | bin: 03E803E903EA03EB0004000503EE03EF
+  S2 256 .. 259 (4)             |     0: 03E8       1: 03E9       2: 03EA       3: 03EB
+Holding Register                |     4: 0004       5: 0005       6: 03EE       7: 03EF
+  S1 0 .. 7 (8)                 |
+  S1 2 .. 2 (1)                 |
+  S1 512 .. 512 (1)             |
+* S2 0 .. 7 (8)                 |
+  S2 4 .. 5 (2)                 |
+--------------------------------+---------------------------------------------------------------
+00:01:16.945 request  FC03  020300000008443F
+00:01:17.033 response FC03  02031003E803E903EA03EB0004000503EE03EFF820
+00:01:17.136 request  FC04  020401000004F006
+00:01:17.225 response FC04  020408006600CA012E01925497
+00:01:17.318 write    FC06  010600020009E80C
+00:01:17.407 response FC06  010600020009E80C
+00:01:17.495 request  FC03  01030200000185B2
+00:01:17.584 exception FC03 code 02 018302C0F1
+00:01:17.669 CRC error      010300000008FFFF
+~~~
+
+| Frame | What the monitor does |
+| --- | --- |
+| FC03 / FC04 request | adds the range (slave, first address, count) to the list |
+| FC03 / FC04 response | stores the values of the range of its request: holding registers / input registers |
+| FC06, FC16 (0x10) request | adds the range written and stores its values (holding registers) |
+| exception (FC + 0x80), CRC error | counted and shown in red; a range with no response stays empty |
+
+| Key | |
+| --- | --- |
+| up / down (or k / j) | move `*` |
+| PageUp / PageDown | move `*` by a page |
+| q | end (Ctrl-C ends too; the terminal is set back either way) |
+
+- `GAP=` (ms) splits the frames: shorter than the time between a request and its response, longer
+  than a pause inside a frame.
+- `-l LOG`: each frame also to a file. `-c N`: no screen, stop after N frames and print the ranges
+  and their values (a test without a terminal).
+- The screen needs escape codes and a key mode: a Linux terminal (also over ssh), or on Windows
+  Windows Terminal or the PowerShell console of Windows 10 / 11. The size of the terminal is read
+  each time the screen is drawn.
+- To try it without a device, connect two serial ports (TX to RX both ways, GND) and run
+  `modbus_traffic.rb` on the other port: FC03 / FC04 of slave 1 and 2, every 5th cycle FC06,
+  FC16 and an exception, every 10th cycle a wrong CRC. On Linux a pair of virtual ports works too:
+  `socat pty,raw,echo=0,link=/tmp/ptyA pty,raw,echo=0,link=/tmp/ptyB`.
+
+~~~
+$ ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one 10 80     # 10 cycles, 80 ms between frames
+~~~
 
 ## greenpak.rb
 

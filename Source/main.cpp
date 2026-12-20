@@ -22,10 +22,12 @@ static mrb_value mrb_core_make_qr(mrb_state* mrb, mrb_value self);
 static mrb_value mrb_core_get_args(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_core_get_opts(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self);
+static mrb_value mrb_core_rawkey(mrb_state * mrb, mrb_value self);
+static mrb_value mrb_core_term_size(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.33";
+static const char *  SoftwareRevision = "0.15.34";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -105,6 +107,27 @@ mrb_value Application::core_prog(mrb_state * mrb, mrb_value self)
     return mrb_str_new_cstr( mrb, prog.c_str() );
 }
 
+/* Core.rawkey(true): Core.gets gives the keys as they are typed (no echo, no Enter); false: lines.
+   Returns true if the mode is set (false: the input is not a terminal / console). */
+mrb_value Application::core_rawkey(mrb_state * mrb, mrb_value self)
+{
+    mrb_bool on = false;
+    mrb_get_args(mrb, "b", &on);
+    return mrb_bool_value((nullptr != core) && core->rawkey(on));
+}
+
+/* Core.term_size: [rows, columns] of the terminal / console window, nil if the output is not one */
+mrb_value Application::core_term_size(mrb_state * mrb, mrb_value self)
+{
+    int rows = 0, cols = 0;
+    if((nullptr != core) && core->term_size(rows, cols))
+    {
+        mrb_value val[2] = { mrb_int_value(mrb, rows), mrb_int_value(mrb, cols) };
+        return mrb_ary_new_from_values(mrb, 2, val);
+    }
+    return mrb_nil_value();
+}
+
 mrb_value Application::core_gets(mrb_state * mrb, mrb_value self)
 {
     if( (is_cin_open.load()) && (!is_gets.load()) )
@@ -160,29 +183,29 @@ mrb_value Application::core_gets(mrb_state * mrb, mrb_value self)
         }
         return false;
     };
+    /* The lock of cin_cync is never held while calling the SerialMonitor (set_sync, read) or
+       the block: the time out thread of the SerialMonitor takes its own mutex, then cin_cync's
+       (the opposite order would dead lock), and a block that waits on its output (a paused
+       terminal) must not stop the GAP events. */
+    std::string str("");
+    bool key = false;
     std::unique_lock<std::mutex> lock(cin_cync.mtx);
-    if(0 < list_cin.size())
+    for(;;)
     {
-        auto str = *(list_cin.begin());
-        list_cin.pop_front();
-        if(nullptr != smon) { smon->set_sync(nullptr); }
-        return mrb_str_new_cstr( mrb, str.c_str() );
-    }
-    while( is_cin_open.load() )
-    {
+        /* a line read before the end of the input is still returned */
         cin_cync.cond.wait(lock, lamda);
         if(0 < list_cin.size())
         {
-            auto str = *(list_cin.begin());
+            str = *(list_cin.begin());
             list_cin.pop_front();
-            if(nullptr != smon) { smon->set_sync(nullptr); }
-            return mrb_str_new_cstr( mrb, str.c_str() );
+            key = true;
+            break;
         }
+        if( !is_cin_open.load() ) { break; }
         if((nullptr != smon) && (nullptr != bin))
         {
             lock.unlock();
             SerialMonitor::ReciveInfo info = smon->read(*bin);
-            lock.lock();
             if(SerialMonitor::NONE != info.state)
             {
                 mrb_value argv[2];
@@ -190,9 +213,12 @@ mrb_value Application::core_gets(mrb_state * mrb, mrb_value self)
                 argv[1] = mrb_int_value(mrb, info.state);
                 mrb_yield_argv(mrb, proc, 2, argv);
             }
+            lock.lock();
         }
     }
+    lock.unlock();
     if(nullptr != smon) { smon->set_sync(nullptr); }
+    if(key) { return mrb_str_new_cstr( mrb, str.c_str() ); }
     return mrb_nil_value();
 }
 
@@ -256,6 +282,8 @@ int Application::main(void)
         mrb_define_module_function(mrb, core_class, "args",      mrb_guard<mrb_core_get_args>,         MRB_ARGS_NONE()    );
         mrb_define_module_function(mrb, core_class, "opts",      mrb_guard<mrb_core_get_opts>,         MRB_ARGS_NONE()    );
         mrb_define_module_function(mrb, core_class, "prog",      mrb_guard<mrb_core_prog>,             MRB_ARGS_NONE()    );
+        mrb_define_module_function(mrb, core_class, "rawkey",    mrb_guard<mrb_core_rawkey>,           MRB_ARGS_REQ(1)    );
+        mrb_define_module_function(mrb, core_class, "term_size", mrb_guard<mrb_core_term_size>,        MRB_ARGS_NONE()    );
 
         /* the other classes: Source/<class>.cpp */
         embkit_init_bedit(mrb);
@@ -630,6 +658,20 @@ mrb_value mrb_core_prog(mrb_state * mrb, mrb_value self)
     }
     return mrb_nil_value();
 }
+mrb_value mrb_core_rawkey(mrb_state * mrb, mrb_value self)
+{
+    Application * obj = Application::getObject(mrb);
+    if(nullptr != obj) { return obj->core_rawkey(mrb, self); }
+    return mrb_false_value();
+}
+
+mrb_value mrb_core_term_size(mrb_state * mrb, mrb_value self)
+{
+    Application * obj = Application::getObject(mrb);
+    if(nullptr != obj) { return obj->core_term_size(mrb, self); }
+    return mrb_nil_value();
+}
+
 static void mrb_core_context_free(mrb_state * mrb, void * ptr)
 {
 }

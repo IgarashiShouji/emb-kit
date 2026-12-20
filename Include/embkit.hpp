@@ -915,6 +915,8 @@ public:
     mrb_value core_get_opts(mrb_state * mrb, mrb_value self);
     mrb_value core_prog(mrb_state * mrb, mrb_value self);
     mrb_value core_gets(mrb_state * mrb, mrb_value self);
+    mrb_value core_rawkey(mrb_state * mrb, mrb_value self);
+    mrb_value core_term_size(mrb_state * mrb, mrb_value self);
     /* Source/<class>.cpp */
     mrb_value bedit_init(mrb_state * mrb, mrb_value self);
     mrb_value cppregexp_init(mrb_state * mrb, mrb_value self);
