@@ -211,6 +211,16 @@ the [examples](examples/README.md) use the same wiring:
 
 ![Test setup: Raspberry Pi 5 with an SLG46826V on I2C-1, jumpers GPIO23-GPIO24 and MOSI-MISO](doc/test-setup.svg)
 
+The jumpers can also be replaced by the GreenPAK: wire it as in the
+[GreenPAK check environment](examples/README.md#sample-designs-greenpak_nvm-and-greenpak_nvm2)
+and load the sample design greenpak_nvm2 (MOSI -> MISO, GPIO24 -> GPIO23) into its registers.
+GPIO23 is then an output of the GreenPAK, so GPIO24 is the pin driven:
+
+~~~text
+ekit run examples/greenpak_nvm.rb 1 ram examples/greenpak_nvm2.txt
+EKIT_TEST_GPIO=24,23 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
+~~~
+
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
 area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon,
 GPIO / I2C / SPI).

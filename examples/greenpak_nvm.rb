@@ -7,6 +7,7 @@
 #   ekit run greenpak_nvm.rb BUS[,CODE] eeprom-write FILE    program the EEPROM from FILE
 #   ekit run greenpak_nvm.rb BUS[,CODE] eeprom-verify FILE   compare the EEPROM with FILE
 #   ekit run greenpak_nvm.rb BUS[,CODE] reset                soft reset: load the registers from the NVM
+#   ekit run greenpak_nvm.rb BUS[,CODE] ram FILE             load the circuit into the registers only (no NVM)
 #
 # BUS: the I2C bus (1: /dev/i2c-1). CODE: the I2C control code (default 1: addresses 0x08-0x0B).
 # FILE: the "NVM data" export of Go Configure Software Hub (index / value per bit, 2048 lines),
@@ -23,6 +24,10 @@
 # - The new NVM is used after a reset (register 0xC8 bit 1) or a power cycle. Byte 0xCA has the
 #   control code: if the new data changes it, the chip answers at the new address after the reset.
 #
+# ram writes the circuit (0x00-0xBF) to the registers: the chip runs it at once, the NVM does not
+# wear, and a reset or a power cycle loads the NVM again. 0xC0-0xFF (I2C address, reset, erase,
+# lock) and the status bytes 0x74-0x79, 0x7B-0x7F are not written.
+#
 # The NVM has a limited number of erase/write cycles (see the datasheet).
 # Do not program a protection page you do not mean: it can lock the chip.
 
@@ -31,6 +36,8 @@ BLOCK_NVM    = 2                    # NVM configuration
 BLOCK_EEPROM = 3                    # emulated EEPROM (SLG46826)
 REG_ERASE    = 0xE3                 # ERSR: b7 erase, b4 0: NVM / 1: EEPROM, b3-0 page
 REG_RESET    = 0xC8                 # bit 1: soft reset (POR sequence)
+RAM_RANGES   = [(0x00..0x73), (0x7A..0x7A), (0x80..0xBF)]  # ram: circuit bytes written to the registers
+STATUS_BYTES = (0x74..0x7F).to_a - [0x7A]                  # status (read only) in 0x00-0xBF
 NVM_PAGES    = 14                   # pages 0-13 are written
 VERIFY_PAGES = 15                   # pages 0-14 are compared (14: protection, 15: service)
 
@@ -122,6 +129,21 @@ class GreenPak
     wait_ms(50)
   end
 
+  # load the circuit into the registers (no NVM); returns the addresses that differ after it
+  def ram(data)
+    @dev.address = addr(BLOCK_REG)
+    RAM_RANGES.each do |r|
+      a = r.first
+      while a <= r.last
+        n = [16 - (a % 16), r.last - a + 1].min
+        @dev.write(sprintf('%02X', a) + hex(data[a, n]))
+        a += n
+      end
+    end
+    regs = read(BLOCK_REG)
+    (0...0xC0).select { |i| !STATUS_BYTES.include?(i) && regs[i] != data[i] }
+  end
+
   # program the pages; returns the number of pages written
   def program(block, data, pages, mask)
     current = read(block)
@@ -174,7 +196,7 @@ cmd  = args[1]
 file = args[2]
 if nil == cmd
   print "usage: ekit run greenpak_nvm.rb BUS[,CODE] read [FILE] | write FILE | verify FILE |\n"
-  print "                                eeprom-read [FILE] | eeprom-write FILE | eeprom-verify FILE | reset\n"
+  print "                                eeprom-read [FILE] | eeprom-write FILE | eeprom-verify FILE | reset | ram FILE\n"
 else
   bus, code = spec.split(',')
   code = (code || '1').to_i(0)
@@ -213,6 +235,10 @@ else
       when 'eeprom-write'
         n = gp.program(BLOCK_EEPROM, load(file), 16, {})
         print "#{n} pages written, verify OK\n"
+      when 'ram'
+        diff = gp.ram(load(file))
+        raise "ram: the registers differ at: #{diff.map { |i| sprintf('%02X', i) }.join(' ')}" unless diff.empty?
+        print "loaded into the registers (0x00-0xBF; the NVM is not changed)\n"
       when 'reset'
         gp.reset
         print "reset\n"
