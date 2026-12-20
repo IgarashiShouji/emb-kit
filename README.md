@@ -217,7 +217,7 @@ and load the sample design greenpak_nvm2 (MOSI -> MISO, GPIO24 -> GPIO23) into i
 GPIO23 is then an output of the GreenPAK, so GPIO24 is the pin driven:
 
 ~~~text
-ekit run examples/greenpak_nvm.rb 1 ram examples/greenpak_nvm2.txt
+ekit run examples/greenpak.rb SLG46826 1 ram examples/greenpak_nvm2.txt
 EKIT_TEST_GPIO=24,23 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
 ~~~
 

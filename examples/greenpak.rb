@@ -1,19 +1,22 @@
-# GreenPAK SLG46826 / SLG46824: read and write the NVM (configuration) and the EEPROM over I2C
+# GreenPAK: read and write the NVM (configuration), the EEPROM and the registers over I2C
 #
-#   ekit run greenpak_nvm.rb BUS[,CODE] read [FILE]          dump the NVM (and save it to FILE)
-#   ekit run greenpak_nvm.rb BUS[,CODE] write FILE           program the NVM from FILE, verify, reset
-#   ekit run greenpak_nvm.rb BUS[,CODE] verify FILE          compare the NVM with FILE (pages 0-14)
-#   ekit run greenpak_nvm.rb BUS[,CODE] eeprom-read [FILE]   dump the EEPROM (SLG46826 only)
-#   ekit run greenpak_nvm.rb BUS[,CODE] eeprom-write FILE    program the EEPROM from FILE
-#   ekit run greenpak_nvm.rb BUS[,CODE] eeprom-verify FILE   compare the EEPROM with FILE
-#   ekit run greenpak_nvm.rb BUS[,CODE] reset                soft reset: load the registers from the NVM
-#   ekit run greenpak_nvm.rb BUS[,CODE] ram FILE             load the circuit into the registers only (no NVM)
+#   ekit run greenpak.rb CHIP BUS[,CODE] read [FILE]          dump the NVM (and save it to FILE)
+#   ekit run greenpak.rb CHIP BUS[,CODE] write FILE           program the NVM from FILE, verify, reset
+#   ekit run greenpak.rb CHIP BUS[,CODE] verify FILE          compare the NVM with FILE (pages 0-14)
+#   ekit run greenpak.rb CHIP BUS[,CODE] eeprom-read [FILE]   dump the EEPROM
+#   ekit run greenpak.rb CHIP BUS[,CODE] eeprom-write FILE    program the EEPROM from FILE
+#   ekit run greenpak.rb CHIP BUS[,CODE] eeprom-verify FILE   compare the EEPROM with FILE
+#   ekit run greenpak.rb CHIP BUS[,CODE] reset                soft reset: load the registers from the NVM
+#   ekit run greenpak.rb CHIP BUS[,CODE] ram FILE             load the circuit into the registers only (no NVM)
 #
+# CHIP: the part number; the package letter may follow (SLG46826 or SLG46826V).
+#   Supported (tested on the chip): SLG46826. The table CHIPS below gives the commands of each chip;
+#   another chip or a command it does not have stops before any I2C access.
 # BUS: the I2C bus (1: /dev/i2c-1). CODE: the I2C control code (default 1: addresses 0x08-0x0B).
 # FILE: the "NVM data" export of Go Configure Software Hub (index / value per bit, 2048 lines),
 #       its "EEPROM data" export, or hex text (16 bytes a line, as "read FILE" saves it).
 #
-# The steps follow the In-System Programming Guide of SLG46824/6 (Renesas):
+# SLG46826: the steps follow the In-System Programming Guide of SLG46824/6 (Renesas):
 # - The NVM is written page by page (16 bytes): erase the page (register 0xE3 = 0x80 + page),
 #   wait 20 ms, write the page to the NVM block, wait 20 ms, read it back.
 # - Only the pages 0-13 (0x00-0xDF) are written: page 14 is the protection page, page 15 the
@@ -31,9 +34,10 @@
 # The NVM has a limited number of erase/write cycles (see the datasheet).
 # Do not program a protection page you do not mean: it can lock the chip.
 
+# SLG46826
 BLOCK_REG    = 0                    # I2C block address (A10..A8): registers
 BLOCK_NVM    = 2                    # NVM configuration
-BLOCK_EEPROM = 3                    # emulated EEPROM (SLG46826)
+BLOCK_EEPROM = 3                    # emulated EEPROM
 REG_ERASE    = 0xE3                 # ERSR: b7 erase, b4 0: NVM / 1: EEPROM, b3-0 page
 REG_RESET    = 0xC8                 # bit 1: soft reset (POR sequence)
 RAM_RANGES   = [(0x00..0x73), (0x7A..0x7A), (0x80..0xBF)]  # ram: circuit bytes written to the registers
@@ -47,6 +51,19 @@ IGNORE = { 0x68 => 0x01, 0x69 => 0x01, 0x6A => 0x03, 0x6B => 0x03, 0x73 => 0x80,
            0x7B => 0xFF, 0x7C => 0xFF, 0x7D => 0xFF, 0x7E => 0xFF, 0x7F => 0xFF,
            0x83 => 0x01, 0x8D => 0x40, 0x9D => 0x80, 0xC0 => 0x80, 0xC9 => 0xFF,
            0xCC => 0xFF, 0xCD => 0xFF, 0xCE => 0xFF, 0xCF => 0xFF, 0xE3 => 0xFF, 0xE5 => 0xFF }
+
+# the chips: part number => the I2C class and its commands
+CHIPS = {
+  'SLG46826' => { :commands => %w(read write verify eeprom-read eeprom-write eeprom-verify reset ram) },
+}
+COMMANDS_WITH_FILE = %w(write verify eeprom-write eeprom-verify ram)
+
+# SLG46826V, slg46826 -> SLG46826 (the package letter is dropped)
+def chip_name(arg)
+  name = arg.to_s.upcase
+  name = name[0...-1] if !CHIPS.key?(name) && CHIPS.key?(name[0...-1])
+  name
+end
 
 def wait_ms(ms)
   t = Time.now.to_f + ms / 1000.0
@@ -87,7 +104,8 @@ def dump(bytes)
   (0...16).each { |r| printf("%02X: %s\n", r * 16, bytes[r * 16, 16].map { |b| sprintf('%02X', b) }.join(' ')) }
 end
 
-class GreenPak
+# SLG46826 (I2C: one address for each block, 8 bit word address)
+class SLG46826
   def initialize(dev, code)
     @dev  = dev
     @code = code
@@ -190,20 +208,35 @@ def verify(chip, file, pages, mask, name)
   diff.empty?
 end
 
+def usage
+  print "usage: ekit run greenpak.rb CHIP BUS[,CODE] COMMAND [FILE]\n"
+  CHIPS.each { |name, c| print "  #{name}: #{c[:commands].join(' ')}\n" }
+end
+
 args = Core.args
-spec = args[0]
-cmd  = args[1]
-file = args[2]
+chip = chip_name(args[0])
+spec = args[1]
+cmd  = args[2]
+file = args[3]
 if nil == cmd
-  print "usage: ekit run greenpak_nvm.rb BUS[,CODE] read [FILE] | write FILE | verify FILE |\n"
-  print "                                eeprom-read [FILE] | eeprom-write FILE | eeprom-verify FILE | reset | ram FILE\n"
+  usage
+  exit(1)
+elsif !CHIPS.key?(chip)
+  print "unsupported chip: #{args[0]} (supported: #{CHIPS.keys.join(', ')})\n"
+  exit(1)
+elsif !CHIPS[chip][:commands].include?(cmd)
+  print "#{chip} has no command #{cmd} (commands: #{CHIPS[chip][:commands].join(' ')})\n"
+  exit(1)
+elsif COMMANDS_WITH_FILE.include?(cmd) && nil == file
+  print "#{cmd}: FILE is missing\n"
+  exit(1)
 else
   bus, code = spec.split(',')
   code = (code || '1').to_i(0)
   ok = true
   begin
     I2c.open(sprintf('%s,0x%02X', bus, code << 3)) do |dev|
-      gp = GreenPak.new(dev, code)
+      gp = SLG46826.new(dev, code)
       case cmd
       when 'read'
         data = gp.read(BLOCK_NVM)
@@ -242,8 +275,6 @@ else
       when 'reset'
         gp.reset
         print "reset\n"
-      else
-        print "unknown command: #{cmd}\n"
       end
     end
   rescue => e

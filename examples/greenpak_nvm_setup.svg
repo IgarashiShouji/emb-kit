@@ -126,6 +126,6 @@
 <text x="472" y="368" font-size="11" font-weight="normal" fill="#888">GPIO8 CE0</text>
 <text x="20" y="410" font-size="12" fill="#222">I2C: /dev/i2c-1, SLG46826V at 0x08 (registers), 0x0A (NVM), 0x0B (EEPROM). SPI: /dev/spidev0.0.</text>
 <text x="20" y="427" font-size="12" fill="#222">GPIO23 is driven by the GreenPAK (Pin.5): never drive it from the Pi.</text>
-<text x="20" y="447" font-size="11" fill="#222" font-family="monospace">ekit run greenpak_nvm.rb 1 ram greenpak_nvm.txt;  ekit run greenpak_nvm_check.rb</text>
-<text x="20" y="465" font-size="11" fill="#222" font-family="monospace">ekit run greenpak_nvm.rb 1 ram greenpak_nvm2.txt; EKIT_TEST_GPIO=24,23 EKIT_TEST_SPI=0.0,loop ekit test</text>
+<text x="20" y="447" font-size="11" fill="#222" font-family="monospace">ekit run greenpak.rb SLG46826 1 ram greenpak_nvm.txt;  ekit run greenpak_nvm_check.rb</text>
+<text x="20" y="465" font-size="11" fill="#222" font-family="monospace">ekit run greenpak.rb SLG46826 1 ram greenpak_nvm2.txt; EKIT_TEST_GPIO=24,23 EKIT_TEST_SPI=0.0,loop ekit test</text>
 </svg>
