@@ -9,11 +9,14 @@ Each script prints its usage when it is run without arguments.
 | [spi_loopback.rb](spi_loopback.rb) | SPI loop back check (MOSI and MISO wired): random data at 100k/1M/10M Hz in the modes 0-3 | `ekit run spi_loopback.rb 0.0` |
 | [gpio_loop.rb](gpio_loop.rb) | drive one GPIO and check the level and the edge of another GPIO wired to it | `ekit run gpio_loop.rb 23 24` |
 | [greenpak_nvm.rb](greenpak_nvm.rb) | GreenPAK SLG46826/SLG46824: read, write and verify the NVM (configuration) and the EEPROM, from a Go Configure export | `ekit run greenpak_nvm.rb 1 write design.txt` |
+| [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK programmed with the sample design [greenpak_nvm.gp6](greenpak_nvm.gp6) (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
 
 They use the [Gpio, I2c, Spi](../README.md#gpio-i2c-spi) classes, so they run on Linux
 (Raspberry Pi) only.
 The outputs below are from the [test environment](../doc/test-setup.svg): a Raspberry Pi 5 with an
 SLG46826V on I2C-1 and the jumpers GPIO23-GPIO24 and MOSI-MISO.
+The sample design of the GreenPAK uses another wiring: see
+[its check environment](#sample-design-greenpak_nvmgp6-and-greenpak_nvm_checkrb).
 
 ## i2c_regs.rb
 
@@ -105,3 +108,49 @@ while the chip runs: `verify` leaves them out and only tells how many there are.
 - After the write, a soft reset (register 0xC8) loads the new circuit. If the new data has
   another control code (byte 0xCA), the chip answers at the new address after the reset.
 - Check the protection settings of the design before writing: a protection page can lock the chip.
+
+## Sample design: greenpak_nvm.gp6 and greenpak_nvm_check.rb
+
+A small SLG46826V design to check a GreenPAK after a write: one DFF inverts the SPI data.
+
+| File | What it is |
+| --- | --- |
+| [greenpak_nvm.gp6](greenpak_nvm.gp6) | the project of Go Configure Software Hub |
+| [greenpak_nvm.txt](greenpak_nvm.txt) | its "NVM data" export, the input of `greenpak_nvm.rb` |
+| [greenpak_nvm.pdf](greenpak_nvm.pdf) | the circuit and the settings, printed from the project |
+| [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | the check from the Raspberry Pi |
+| [greenpak_nvm_setup.svg](greenpak_nvm_setup.svg) | the wiring of this check environment (below) |
+
+![GreenPAK check: Raspberry Pi 5 J8 and SLG46826V; MOSI to Pin.2, SCLK to Pin.3, MISO from Pin.6, GPIO24 to Pin.4, GPIO23 from Pin.5](greenpak_nvm_setup.svg)
+
+| Raspberry Pi (J8) | SLG46826V | |
+| --- | --- | --- |
+| pin 1 (3.3V) | VDD | |
+| pin 3 (SDA), pin 5 (SCL) | SDA, SCL | I2C-1 (`greenpak_nvm.rb`) |
+| pin 9 (GND) | GND | |
+| pin 19 (MOSI) | Pin.2 | DFF D |
+| pin 23 (SCLK) | Pin.3 | DFF CLK |
+| pin 21 (MISO) | Pin.6 | DFF nQ |
+| pin 18 (GPIO24) | Pin.4 | DFF nRESET (active low) |
+| pin 16 (GPIO23) | Pin.5 | DFF nQ |
+
+The DFF takes MOSI at the rising edge of SCLK and the Pi reads MISO at the same edge, so MISO is
+the inverted MOSI one bit late (`00FF55AA` gives `FF80552A`). While GPIO24 is 0, nQ stays 1.
+GPIO23 is an output of the GreenPAK: the script only reads it.
+
+~~~
+$ ekit run greenpak_nvm.rb 1 read backup.txt                # save the NVM first
+$ ekit run greenpak_nvm.rb 1 write greenpak_nvm.txt
+$ ekit run greenpak_nvm_check.rb                            # 0.0, GPIO24 (reset), GPIO23 (nQ)
+reset   : tx 00FF55AA rx FFFFFFFF GPIO23=1 OK
+100k mode0: OK (20 x 16 bytes)
+100k mode1: OK (20 x 16 bytes)
+...
+10M  mode3: OK (20 x 16 bytes)
+all OK
+~~~
+
+The check runs at 100k, 1M and 10M Hz in the SPI modes 0-3. GPIO23 is compared in the modes 0
+and 3 only: in the modes 1 and 2 MOSI changes at the rising edge of SCLK, so the last bit the DFF
+takes is not the last bit sent. This wiring replaces the jumpers GPIO23-GPIO24 and MOSI-MISO of
+`gpio_loop.rb` and `spi_loopback.rb`: do not drive GPIO23 while the GreenPAK drives Pin.5.
