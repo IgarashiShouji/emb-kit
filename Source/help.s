@@ -29,6 +29,16 @@ test_comp_size:
     .long _sizeof_test_comp
 
     .balign 4
+    .global scripts_comp
+scripts_comp:
+    .incbin "scripts.compress"
+    .set _sizeof_scripts_comp, . - scripts_comp
+    .balign 4
+    .global scripts_comp_size
+scripts_comp_size:
+    .long _sizeof_scripts_comp
+
+    .balign 4
     .global license_comp
 license_comp:
     .incbin "license.compress"

@@ -34,6 +34,8 @@ extern const char    test_comp[];
 extern unsigned int  test_comp_size;
 extern const char    license_comp[];       /* LICENSE, THIRD-PARTY-NOTICES.txt */
 extern unsigned int  license_comp_size;
+extern const char    scripts_comp[];       /* scripts/*.rb: xymodem.rb, ... */
+extern unsigned int  scripts_comp_size;
 }
 
 namespace
@@ -564,6 +566,40 @@ int sub_test(const std::string & cmd, const SubCommand & sub, int argc, char * a
     }
 }
 
+/* ---------------------------------------------------------------- xmodem / ymodem (#9) */
+/* the script in the binary (scripts/xymodem.rb) does the work; -x DIR writes it to change it for a
+   device (then: ekit run xymodem.rb xmodem|ymodem ...) */
+int sub_xymodem(const char * proto, const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+{
+    std::vector<std::string> args(argv + 2, argv + argc);
+    try
+    {
+        if(!args.empty() && (("-x" == args[0]) || ("--extract" == args[0])))
+        {
+            if(args.size() != 2) { return usage_error(cmd, sub, "give the directory: -x DIR"); }
+            pack::Files files;
+            for(auto & file : pack::decode(scripts_comp, scripts_comp_size, "scripts"))
+            {
+                if("xymodem.rb" == file.first) { files.push_back(file); }
+            }
+            pack::extract(args[1], files, true);
+            return 0;
+        }
+        CmdOptions app = smon_options(cmd);
+        app.set("mruby-script", "ekit:xymodem.rb");
+        app.push_arg(proto);
+        for(auto & arg : args) { app.push_arg(arg); }
+        return run_application(argv[0], app);
+    }
+    catch(const std::exception & exp)
+    {
+        std::cerr << exp.what() << std::endl;
+        return 1;
+    }
+}
+int sub_xmodem(const std::string & cmd, const SubCommand & sub, int argc, char * argv[]) { return sub_xymodem("xmodem", cmd, sub, argc, argv); }
+int sub_ymodem(const std::string & cmd, const SubCommand & sub, int argc, char * argv[]) { return sub_xymodem("ymodem", cmd, sub, argc, argv); }
+
 /* ---------------------------------------------------------------- gitdiff */
 int sub_gitdiff(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
 {
@@ -658,6 +694,10 @@ const SubCommand sub_commands[] =
       "serial monitor: show the received data of the ports, send a line typed in (N:data to port N, quit to end)", sub_mon },
     { "send",    "",        "[-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT [DATA...]",
       "send DATA one by one and show the response (no DATA: send the lines typed in)", sub_send },
+    { "xmodem",  "",        "send [-b 128|256|1024] PORT FILE | recv [-s] PORT FILE | -x DIR",
+      "send / receive a file with XMODEM (ekit xmodem -h: options; -x DIR writes the script)", sub_xmodem },
+    { "ymodem",  "",        "send [-b 128|256|1024] PORT FILE... | recv PORT [DIR] | -x DIR",
+      "send / receive files with YMODEM (names and sizes; ekit ymodem -h: options)", sub_ymodem },
     { "edit",    "",        "",
       "binary command editor (type help in it)", sub_edit },
     { "ports",   "comlist", "[--pipe] [REGEX...]",

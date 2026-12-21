@@ -25,6 +25,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   - [Sub commands](#sub-commands)
   - [Serial monitor (`mon`)](#serial-monitor-mon)
   - [One shot send (`send`)](#one-shot-send-send)
+  - [File transfer (`xmodem`, `ymodem`)](#file-transfer-xmodem-ymodem)
   - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
   - [Data conversion (`conv`, `csv`, `bin`, `hex2bin`)](#data-conversion-conv-csv-bin-hex2bin)
   - [GPIO, I2C, SPI (`gpio`, `i2c`, `spi`)](#gpio-i2c-spi-gpio-i2c-spi)
@@ -42,6 +43,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
 - Monitor several serial ports at the same time, with a time stamp and gap / time out events
 - Send data from the keyboard while monitoring, or as a one shot command
 - RTS control for RS-485 style half duplex lines
+- File transfer with XMODEM (128 / 1K, CRC or checksum) and YMODEM (names and sizes, several files)
 - CRC32 / CRC16 (MODBUS) / CRC8 / checksum / XOR sum
 - Data conversion between hex data and values (8 to 64 bit integers, float, double, text),
   for log files, binary files and CSV (bin2format)
@@ -195,7 +197,7 @@ Serial ports are tested only when given on the command line (same strings as for
 | --- | --- |
 | `ekit test` | no serial port |
 | `ekit test /dev/ttyUSB0` | loop back: connect TX and RX of the port |
-| `ekit test /dev/ttyUSB0 /dev/ttyUSB1` | two ports connected to each other (null modem cable) |
+| `ekit test /dev/ttyUSB0 /dev/ttyUSB1` | two ports connected to each other (null modem cable); also XMODEM / YMODEM transfers from the first to the second |
 | `ekit test COM3 COM4` | the same on Windows |
 
 GPIO, I2C and SPI are tested with a device only when these environment variables are set
@@ -228,7 +230,7 @@ EKIT_TEST_GPIO=24,23 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
 
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
 area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon,
-GPIO / I2C / SPI).
+GPIO / I2C / SPI, XMODEM / YMODEM).
 `make` puts them into the binary (`tools/lz4pack -a`). They can also be run from the source
 tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
@@ -351,6 +353,8 @@ PowerShell console).
 | --- | --- | --- |
 | `ekit mon [-g ms] [-t ms] [--timer2 ms] [--timer3 ms] PORT...` | [serial monitor](#serial-monitor-mon) | `smon PORT...` |
 | `ekit send [timer options] PORT [DATA...]` | [one shot send](#one-shot-send-send) | `smon -1` |
+| `ekit xmodem send\|recv [options] PORT FILE` | [XMODEM file transfer](#file-transfer-xmodem-ymodem) | |
+| `ekit ymodem send\|recv [options] PORT FILE...\|[DIR]` | [YMODEM file transfer](#file-transfer-xmodem-ymodem) | |
 | `ekit edit` | [binary editor](#binary-editor-edit) | `smon -2`, `smon` |
 | `ekit ports [--pipe] [REGEX...]` (`comlist`) | serial ports (or named pipes) | `--comlist`, `--pipelist` |
 | `ekit crc [-t crc16\|crc8\|crc32\|sum\|xsum] HEX...` | check code | `-c`, `--crc8`, `-s` |
@@ -471,6 +475,45 @@ ekit.exe send COM11,9600,odd,one,GAP=80,TO1=100,TO2=200,TO3=500 tx:1234 11223344
 
 `DATA` is hex (`11223344`, `'11 22 33'`) or text (`tx:text`).
 Without `DATA`, the lines typed in are sent (`quit` to end).
+
+### File transfer (`xmodem`, `ymodem`)
+
+Send or receive a file with XMODEM, or several files with YMODEM (the receiver gets the names and
+the sizes), e.g. to load firmware into a boot loader or to read a log from a device.
+
+~~~text
+ekit xmodem send [-b 128|256|1024] [-t MS] [-r N] [-q] PORT FILE
+ekit xmodem recv [-s] [-t MS] [-r N] [-q] PORT FILE
+ekit ymodem send [-b 128|256|1024] [-t MS] [-r N] [-q] PORT FILE...
+ekit ymodem recv [-t MS] [-r N] [-q] PORT [DIR]
+ekit xmodem -x DIR
+~~~
+
+~~~text
+ekit xmodem send /dev/ttyUSB0,115200,none firmware.bin
+ekit.exe ymodem send COM5,115200,none a.bin b.txt
+ekit ymodem recv /dev/ttyUSB0,115200,none logs/
+~~~
+
+| Option | Meaning |
+| --- | --- |
+| `-b SIZE` | block size of send: `128` (XMODEM default), `1024` (XMODEM-1K, YMODEM default), `256` (not in the standard: the block starts with `0x03`, for a device with a 256 byte buffer) |
+| `-s` | recv: checksum instead of CRC (the sender follows the receiver: it answers `C` for CRC, `NAK` for the checksum) |
+| `-t MS` | time out of an answer [ms], default 10000. The first answer is waited for 60 s |
+| `-r N` | retries of a block, default 10 |
+| `-q` | no progress |
+| `-x DIR` | write the script (`xymodem.rb`) to `DIR` |
+
+- `PORT` is written as for [`mon`](#serial-monitor-mon). A transfer takes about the time of the
+  data on the line (100 KB at 115200 bps: about 9 s).
+- XMODEM pads the last block with `0x1A` (the receiver gets a multiple of the block size).
+  YMODEM sends the size, and the receiver cuts the padding off.
+- The receiver of XMODEM asks with `C` (CRC) and falls back to the checksum after 3 tries;
+  with the checksum, the sender sends 128 byte blocks.
+- A block left in the line from a stopped transfer is thrown away at the start.
+- The exit status is 1 after an error (`error: ...`): no answer, too many retries, a cancel (`CAN`).
+- The work is done by an mruby script in the binary (`ekit run ekit:xymodem.rb xmodem|ymodem ...`).
+  `-x DIR` writes it out, to change it for a device: `ekit run DIR/xymodem.rb xmodem send ...`.
 
 ### Utilities (`crc`, `qr`, `ports`, `version`)
 
@@ -777,6 +820,7 @@ ekit run -g 50 script.rb -x 1       # options of run before the script; -x 1 goe
 The script runs with [mruby 4.1](https://mruby.org/) and the classes below.
 All targets have the same gems: the `default` gem box (with `Regexp` of mruby-regexp) and `exit`.
 `ARG`s are given to the script by `Core.args`, options too: the script can have its own options.
+`ekit:NAME` runs a script that is in the binary (`scripts/` of the source, e.g. `ekit:xymodem.rb`).
 `smon -m script.rb [ARG...]` is the same.
 Example scripts (I2C registers, SPI loop back, GPIO loop, GreenPAK NVM programming, I2C EEPROM, MODBUS RTU monitor) are in [examples/](examples/README.md).
 
@@ -1183,6 +1227,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |
+| `scripts/` | mruby scripts in the binary, run as `ekit:NAME` (`xymodem.rb`: `xmodem`, `ymodem`) |
 | `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `pack.hpp`: script pack, `gitdiff.hpp`: `gitdiff`, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |

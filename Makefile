@@ -105,6 +105,8 @@ HEADERS := $(wildcard Include/*.hpp)
 # self test copied next to each binary (build/<target>/test): run.sh, or run.bat for Windows
 # (sorted: the order of find depends on the file system, and the archive must not change with it)
 TEST_SRC := $(sort $(wildcard test/*.rb)) $(sort $(shell find test/data -type f))
+# scripts in the binary (ekit xmodem / ymodem: scripts/xymodem.rb; ekit:NAME for ekit run)
+SCRIPTS_SRC := $(sort $(wildcard scripts/*.rb))
 COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help dist
@@ -227,6 +229,9 @@ $(GEN)/help.txt.compress: Source/help.txt test-script/test1.rb $(TOOLS)/lz4pack 
 # self test for "ekit test": test/*.rb and the files under test/data as an archive (names relative to test/)
 $(GEN)/test.compress: $(TEST_SRC) $(TOOLS)/lz4pack | $(GEN)
 	cd test && ../$(TOOLS)/lz4pack -a ../$@ $(patsubst test/%,%,$(TEST_SRC))
+# scripts for ekit xmodem / ymodem and "ekit run ekit:NAME": scripts/*.rb as an archive (names without scripts/)
+$(GEN)/scripts.compress: $(SCRIPTS_SRC) $(TOOLS)/lz4pack | $(GEN)
+	cd scripts && ../$(TOOLS)/lz4pack -a ../$@ $(patsubst scripts/%,%,$(SCRIPTS_SRC))
 # license for "ekit license": LICENSE and THIRD-PARTY-NOTICES.txt as an archive
 $(GEN)/license.compress: LICENSE THIRD-PARTY-NOTICES.txt $(TOOLS)/lz4pack | $(GEN)
 	$(TOOLS)/lz4pack -a $@ LICENSE THIRD-PARTY-NOTICES.txt
@@ -320,7 +325,7 @@ $$($(1)_OBJDIR)/%.o: $(GEN)/%.c | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.c | $$($(1)_OBJDIR)
 	$$($(1)_CC) $$($(1)_CFLAGS) -c -o $$@ $$<
-$$($(1)_OBJDIR)/help.o: Source/help.s Source/help.txt $(GEN)/help.txt.compress $(GEN)/test.compress $(GEN)/license.compress | $$($(1)_OBJDIR)
+$$($(1)_OBJDIR)/help.o: Source/help.s Source/help.txt $(GEN)/help.txt.compress $(GEN)/test.compress $(GEN)/license.compress $(GEN)/scripts.compress | $$($(1)_OBJDIR)
 	$$($(1)_CC) -c $$($(1)_ASFLAGS) -Wa,-I,Source -Wa,-I,$(GEN) -o $$@ $$<
 $$($(1)_OBJDIR)/qrcodegen.o: $(QRCODE_SRC) $(QRCODE_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<

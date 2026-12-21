@@ -32,7 +32,14 @@ static mrb_value mrb_core_term_size(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "1.00.03";
+/* the scripts in the binary (help.s): scripts/*.rb of the source, run as ekit:NAME */
+extern "C"
+{
+extern const char    scripts_comp[];
+extern unsigned int  scripts_comp_size;
+}
+
+static const char *  SoftwareRevision = "1.00.04";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -313,6 +320,22 @@ int Application::main(void)
             pack::Files scripts;
             for( auto && fname : str_split( mruby_fnames, reg ) )
             {
+                if(0 == fname.compare(0, 5, "ekit:"))
+                {   /* a script in the binary (scripts/*.rb of the source, e.g. ekit:xymodem.rb) */
+                    bool found = false;
+                    for(auto & file : pack::decode(scripts_comp, scripts_comp_size, "scripts"))
+                    {
+                        if(file.first == fname.substr(5)) { scripts.emplace_back(fname, file.second); found = true; }
+                    }
+                    if(!found)
+                    {
+                        fprintf(stderr, "no such script in ekit: %s\n", fname.c_str());
+                        status = 1;
+                        scripts.clear();
+                        break;
+                    }
+                    continue;
+                }
                 if(pack::has_pack_ext(fname))
                 {
                     try
