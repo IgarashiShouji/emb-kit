@@ -172,7 +172,7 @@ $(LIBICONV_STAMP): $(call stamp_force,$(LIBICONV_STAMP),$(LIBICONV_VERSION))
 	echo '$(LIBICONV_SHA256)  libiconv/libiconv-$(LIBICONV_VERSION).tar.gz' | sha256sum -c --quiet
 	tar xzf libiconv/libiconv-$(LIBICONV_VERSION).tar.gz -C libiconv --strip-components=1
 	echo '$(LIBICONV_VERSION)' > $@
-$(MYUTIL_SRC) MyUtilities/CppUtilities.hpp MyUtilities/Source/Entity.cpp MyUtilities/Source/MyUtilities.c MyUtilities/Source/MyConsole.c: | $(MYUTIL_STAMP)
+$(MYUTIL_SRC) MyUtilities/Source/Entity.cpp MyUtilities/Source/MyUtilities.c MyUtilities/Source/MyConsole.c: | $(MYUTIL_STAMP)
 
 # ------------------------------------------------------------------------------------------ mruby
 # one mruby tree is shared by all targets: minirake runs are serialized with flock
@@ -220,7 +220,7 @@ $(1)_ICV_DIR  := build/$(1)/libiconv
 $(1)_ICV_LIB  := build/$(1)/libiconv/lib/.libs/libiconv.a
 $(1)_GIT2_DIR := build/$(1)/libgit2
 $(1)_GIT2_LIB := $$(if $$($(1)_GIT2),build/$(1)/libgit2/libgit2.a)
-$(1)_INC      := -I Include -I MyUtilities -I MyUtilities/Include \
+$(1)_INC      := -I Include -I MyUtilities/Include \
                  -I mruby/include -I mruby/build/$$($(1)_MRUBY)/include \
                  -I OpenXLSX/OpenXLSX -I OpenXLSX/OpenXLSX/headers -I $$($(1)_OXL_DIR)/OpenXLSX \
                  -I $$($(1)_OXL_DIR)/_deps/pugixml_fetch-src/src \
@@ -288,7 +288,6 @@ $$($(1)_OBJDIR)/main.o: Source/main.cpp $(HEADERS) $$($(1)_MRB_LIB) $$($(1)_OXL_
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -DEMBKIT_OPENXLSX_VERSION='"$(OPENXLSX_VERSION)"' -DEMBKIT_QRCODE_VERSION='"$(QRCODE_VERSION)"' -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.cpp $(HEADERS) $$($(1)_MRB_LIB) $$($(1)_OXL_LIB) | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
-$$($(1)_OBJDIR)/bin2format.o: MyUtilities/CppUtilities.hpp $(MYUTIL_STAMP)
 $$($(1)_OBJDIR)/%.o: $(GEN)/%.c | $$($(1)_OBJDIR) $(DEPS_SRC)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/%.o: Source/%.c | $$($(1)_OBJDIR)

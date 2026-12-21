@@ -570,6 +570,14 @@ void CppRegexp::replace(std::list<std::string> & text, const char * rep)
         }
     }
 }
+std::string CppRegexp::replace(size_t idx, const std::string & str, const char * rep)
+{
+    if((idx < regs.size()) && (nullptr != rep))
+    {
+        return std::regex_replace(str, regs[idx], rep);
+    }
+    return str;
+}
 unsigned int CppRegexp::select(const char * str)
 {
     if(0 < regs.size())

@@ -32,7 +32,7 @@ static mrb_value mrb_core_term_size(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.37";
+static const char *  SoftwareRevision = "0.15.38";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -808,7 +808,7 @@ int main(int argc, char * argv[])
         if(0 == name.compare(0, 4, "smon")) { return smon_main(argc, argv); }
         return ekit_main(argc, argv);
     }
-    catch(std::exception & exp) { std::cerr << "exeption: " << exp.what() << std::endl; }
-    catch(...)                  { std::cerr << "unknown exeption" << std::endl;         }
+    catch(std::exception & exp) { std::cerr << "exception: " << exp.what() << std::endl; }
+    catch(...)                  { std::cerr << "unknown exception" << std::endl;         }
     return 1;
 }

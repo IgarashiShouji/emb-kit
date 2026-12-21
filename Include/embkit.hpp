@@ -18,6 +18,7 @@
 #include "lz4.h"
 #include "qrcodegen.hpp"
 #include "CmdOptions.hpp"
+#include "ClsValue.hpp"
 
 #include <sstream>
 #include <string>
@@ -257,8 +258,10 @@ public:
 };
 
 /**
- * Binary Data Edit Class for mruby
+ * Binary Data Edit Class: the data of BinEdit (mruby) and of the sub commands conv, bin, csv and hex2bin
  *
+ * get() and set() of a format (b c w s d i q j f v, upper case: big endian; aN AN hN HN) read and
+ * write ClsValue; the mruby methods convert them to and from mruby values.
  */
 class BinaryControl : public Object
 {
@@ -273,7 +276,7 @@ public:
     inline BinaryControl(BinaryControl & src);
     inline BinaryControl(size_t size_);
     inline BinaryControl(size_t size_, unsigned char data);
-    inline BinaryControl(std::string & data);
+    inline BinaryControl(const std::string & data);
     inline BinaryControl(std::list<BinaryControl *> & list_bin);
     virtual ~BinaryControl(void);
     inline unsigned char * ptr(void);
@@ -295,8 +298,14 @@ public:
     int32_t memcmp(mrb_int address_dst, mrb_int address_src, BinaryControl & src, mrb_int len);
     uint32_t write(mrb_int address, std::string & data, mrb_int size);
     uint32_t write_big(mrb_int address, std::string & src, mrb_int size);
-    uint32_t dump(mrb_int address, mrb_int size, std::string & output);
-    uint32_t dump_big(mrb_int address, mrb_int size, std::string & output);
+    uint32_t dump(mrb_int address, mrb_int size, std::string & output) const;
+    uint32_t dump_big(mrb_int address, mrb_int size, std::string & output) const;
+    struct FormatItem { char ch; long long len; };     /* len: of aN AN hN HN (-1: none) */
+    static std::vector<FormatItem> format_items(const std::string & format);
+    void swap(BinaryControl & src);
+    void cat(const BinaryControl & src);
+    size_t get(std::list<ClsValue> & values, const std::string & format, size_t address) const;
+    size_t set(size_t address, const std::string & format, const std::list<ClsValue> & values);
     bool get(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array);
     mrb_int set(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array);
     unsigned short modbus_crc16(void);
@@ -328,6 +337,8 @@ public:
     std::list<std::string> grep(std::list<std::string> & text);
     void replace(std::list<std::string> & text, const char * rep);
     unsigned int select(const char * str);
+    inline unsigned int select(const std::string & str) { return select(str.c_str()); }
+    std::string replace(size_t idx, const std::string & str, const char * rep);
     std::list<std::string> split(std::string & src);
 };
 
@@ -524,9 +535,10 @@ inline BinaryControl::BinaryControl(size_t size_, unsigned char data)
     std::memset(this->data, data, size_);
 }
 
-inline BinaryControl::BinaryControl(std::string & data)
+inline BinaryControl::BinaryControl(const std::string & data_)
   : length(0), compress_size(0), pos(0), data(nullptr)
 {
+    std::string data(data_);
     auto reg_file = std::regex("^file:");
     auto reg_comp = std::regex("^compress:");
     auto reg_text = std::regex("^tx:");

@@ -921,8 +921,8 @@ bin.get(0, 'jQvV')                  # => [-2, 72623859790382856, 7.0, 0.1]
 bin.set(0, 'a4h3', ['AB', '0102'])  # "AB" and 2 bytes of 0, then 010200
 ~~~
 
-The formats are the same as for [`ekit conv`](#data-conversion-conv-csv-bin-hex2bin)
-(MyUtilities `CppUtilities.hpp`). Spaces in the format are ignored.
+The formats are the same as for [`ekit conv`](#data-conversion-conv-csv-bin-hex2bin): both use the
+class `BinaryControl` of embkit. Spaces in the format are ignored.
 
 - A number after `a`, `A`, `h`, `H` is the length. `get` needs it. In `set` the value is cut or
   filled with 0 to that length; without it the whole value is written.
@@ -1166,7 +1166,8 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/` | C++ sources and the built-in mruby scripts |
 | `Source/main.cpp` | application, `Core` class, program main |
 | `Source/ekit.cpp` | ekit sub commands |
-| `Source/bin2format.cpp` | `conv`, `csv`, `bin`, `hex2bin` (bin2format of MyUtilities, with `CppUtilities.hpp`) |
+| `Source/bin2format.cpp` | `conv`, `csv`, `bin`, `hex2bin` (bin2format of MyUtilities, on the classes of embkit) |
+| `Include/embkit.hpp`, `ClsValue.hpp` | the classes of embkit; `BinaryControl` (data and formats), `CppRegexp` and `ClsValue` (a typed value) are the PC side classes that came from MyUtilities |
 | `Source/binedit.cpp`, `hexfile.cpp` (Intel HEX, S-record), `regexp.cpp`, `thread.cpp`, `serial.cpp`, `xlsx.cpp` | mruby classes `BinEdit`, `CppRegexp`, `WorkerThread`, `Smon`, `OpenXLSX` |
 | `Source/device.cpp` | mruby classes `Gpio`, `I2c`, `Spi` |
 | `Source/linux-api.cpp`, `linux-termios2.c` | serial port and console for Linux / Raspberry Pi |

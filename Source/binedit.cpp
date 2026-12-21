@@ -935,7 +935,7 @@ uint32_t BinaryControl::write_big(mrb_int address, std::string & data, mrb_int s
     return size;
 }
 
-uint32_t BinaryControl::dump(mrb_int address, mrb_int size, std::string & output)
+uint32_t BinaryControl::dump(mrb_int address, mrb_int size, std::string & output) const
 {
     uint32_t cnt = 0;
     auto length = this->size();
@@ -956,7 +956,7 @@ uint32_t BinaryControl::dump(mrb_int address, mrb_int size, std::string & output
     return cnt;
 }
 
-uint32_t BinaryControl::dump_big(mrb_int address, mrb_int size, std::string & output)
+uint32_t BinaryControl::dump_big(mrb_int address, mrb_int size, std::string & output) const
 {
     uint32_t cnt = 0;
     auto length = this->size();
@@ -1009,7 +1009,7 @@ namespace
     }
 
     /* a format split into items: a number format, or a/A/h/H with its length (-1: no length) */
-    struct FormatItem { char ch; long long len; };
+    using FormatItem = BinaryControl::FormatItem;
     std::vector<FormatItem> split_format(const std::string & format)
     {
         std::vector<FormatItem> items;
@@ -1040,153 +1040,134 @@ namespace
     }
 }
 
-bool BinaryControl::get(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array)
+std::vector<BinaryControl::FormatItem> BinaryControl::format_items(const std::string & format)
 {
-    auto get_num = [&](const NumFormat & fmt)
-    {
-        uint64_t raw = 0;
-        for(size_t idx = 0; idx < fmt.size; idx ++)
-        {
-            /* the bytes after the end of the data are read as 0 */
-            size_t at = address + (fmt.big ? (fmt.size - 1 - idx) : idx);
-            uint64_t byte = ((at < length) ? data[at] : 0);
-            raw |= (byte << (8 * idx));
-        }
-        mrb_value val;
-        if('f' == fmt.kind)
-        {
-            if(4 == fmt.size) { float  v; uint32_t r = static_cast<uint32_t>(raw); std::memcpy(&v, &r, 4); val = mrb_float_value(mrb, v); }
-            else              { double v;                                          std::memcpy(&v, &raw, 8); val = mrb_float_value(mrb, v); }
-        }
-        else if('s' == fmt.kind)
-        {
-            auto shift = 64 - (8 * fmt.size);
-            int64_t v = static_cast<int64_t>(raw << shift) >> shift;
-            val = mrb_int_value(mrb, v);
-        }
-        else
-        {
-            /* a 64 bit value over the mruby Integer is a Float, as the overflow of Integer */
-            if(static_cast<uint64_t>(MRB_INT_MAX) < raw) { val = mrb_float_value(mrb, static_cast<mrb_float>(raw)); }
-            else                                         { val = mrb_int_value(mrb, static_cast<mrb_int>(raw)); }
-        }
-        mrb_ary_push(mrb, array, val);
-        address += fmt.size;
-    };
-    auto get_text = [&](size_t size, bool reverse)
-    {
-        if(this->size() < (address + size))
-        {
-            if(address < this->size()) { size = this->size() - address; }
-            else { size = 0; }
-        }
-        std::string str(size, '\0');
-        for(size_t idx = 0; idx < size; idx ++) { str[reverse ? (size - 1 - idx) : idx] = data[address + idx]; }
-        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, str.c_str()));
-        address += size;
-    };
-    auto get_hex = [&](size_t size, bool reverse)
-    {
-        std::string hex;
-        if(reverse) { dump_big(address, size, hex); }
-        else        { dump(address, size, hex);     }
-        mrb_ary_push(mrb, array, mrb_str_new_cstr(mrb, hex.c_str()));
-        address += size;
-    };
-    for(auto & item : split_format(format_))
-    {
-        NumFormat fmt;
-        if(num_format(item.ch, fmt)) { get_num(fmt); continue; }
-        if(item.len < 0) { throw std::invalid_argument(std::string("no length after '") + item.ch + "' in the format: " + format_); }
-        switch(item.ch)
-        {
-        case 'a': get_text(item.len, false); break;
-        case 'A': get_text(item.len, true);  break;
-        case 'h': get_hex(item.len, false);  break;
-        case 'H': get_hex(item.len, true);   break;
-        }
-    }
-    pos = address;
-    return true;
+    return split_format(format);
 }
 
-mrb_int BinaryControl::set(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array)
+void BinaryControl::swap(BinaryControl & src)
 {
-    mrb_int size = 0;
+    std::swap(length,        src.length);
+    std::swap(compress_size, src.compress_size);
+    std::swap(pos,           src.pos);
+    std::swap(data,          src.data);
+}
+
+void BinaryControl::cat(const BinaryControl & src)
+{
+    auto top = size();
+    auto len = src.size();
+    resize(top + len);
+    if(0 < len) { std::memcpy(&(data[top]), src.data, len); }
+}
+
+/* the values of the format from address (the bytes after the end of the data are read as 0;
+   aN/AN stop at the end of the data); returns the address after the last value */
+size_t BinaryControl::get(std::list<ClsValue> & values, const std::string & format, size_t address) const
+{
+    static const ClsValue::Type_v types[3][4] =
+    {   /* 1, 2, 4, 8 bytes */
+        { ClsValue::type_int8,  ClsValue::type_int16,  ClsValue::type_int32,  ClsValue::type_int64  },   /* 's' */
+        { ClsValue::type_uint8, ClsValue::type_uint16, ClsValue::type_uint32, ClsValue::type_uint64 },   /* 'u' */
+        { ClsValue::type_none,  ClsValue::type_none,   ClsValue::type_float,  ClsValue::type_double },   /* 'f' */
+    };
+    for(auto & item : split_format(format))
+    {
+        NumFormat fmt;
+        if(num_format(item.ch, fmt))
+        {
+            uint8_t bytes[8] = { 0 };
+            for(size_t idx = 0; idx < fmt.size; idx ++)
+            {
+                size_t at = address + idx;
+                bytes[idx] = ((at < length) ? data[at] : 0);
+            }
+            auto kind = ('s' == fmt.kind ? 0 : ('u' == fmt.kind ? 1 : 2));
+            auto col  = (1 == fmt.size ? 0 : (2 == fmt.size ? 1 : (4 == fmt.size ? 2 : 3)));
+            ClsValue val;
+            if(fmt.big) { val.set_data_big(types[kind][col], bytes); }
+            else        { val.set_data(types[kind][col], bytes);     }
+            values.push_back(val);
+            address += fmt.size;
+            continue;
+        }
+        if(item.len < 0) { throw std::invalid_argument(std::string("no length after '") + item.ch + "' in the format: " + format); }
+        size_t size = static_cast<size_t>(item.len);
+        switch(item.ch)
+        {
+        case 'a':
+        case 'A':
+            {
+                if(this->size() < (address + size)) { size = ((address < this->size()) ? (this->size() - address) : 0); }
+                std::string str(size, '\0');
+                for(size_t idx = 0; idx < size; idx ++) { str[('A' == item.ch) ? (size - 1 - idx) : idx] = data[address + idx]; }
+                values.push_back(ClsValue(std::string(str.c_str())));     /* the text ends at a 0 */
+                address += size;
+            }
+            break;
+        case 'h':
+        case 'H':
+            {
+                std::string hex;
+                if('H' == item.ch) { dump_big(address, size, hex); }
+                else               { dump(address, size, hex);     }
+                values.push_back(ClsValue(hex));
+                address += size;
+            }
+            break;
+        }
+    }
+    return address;
+}
+
+/* write the values of the format from address (the data grows when needed); a value of
+   type_none is skipped (its place in the format too), as is a value of the wrong kind:
+   numbers for b..V, text for aN AN (N bytes, cut or filled with 0) and hN HN (hex text).
+   Returns the bytes written; the position is the address after them. */
+size_t BinaryControl::set(size_t address, const std::string & format, const std::list<ClsValue> & values)
+{
+    size_t size = 0;
     auto put = [&](const uint8_t * bytes, size_t len, bool reverse)
     {
         if(this->size() < address + len) { this->resize(address + len); }
         for(size_t idx = 0; idx < len; idx ++) { data[address + idx] = bytes[reverse ? (len - 1 - idx) : idx]; }
         address += len; size += len;
     };
-    auto set_num = [&](const NumFormat & fmt, mrb_value item)
+    auto val = values.begin();
+    for(auto & item : split_format(format))
     {
-        uint64_t raw = 0;
-        if('f' == fmt.kind)
-        {
-            double v = 0;
-            switch(mrb_type(item))
-            {
-            case MRB_TT_FLOAT:   v = mrb_float(item); break;
-            case MRB_TT_INTEGER: v = static_cast<double>(mrb_integer(item)); break;
-            case MRB_TT_STRING:  v = std::stod(trim_spaces(RSTRING_PTR(item), RSTRING_LEN(item))); break;
-            default:             return;
-            }
-            if(4 == fmt.size) { float f = static_cast<float>(v); uint32_t r; std::memcpy(&r, &f, 4); raw = r; }
-            else              { std::memcpy(&raw, &v, 8); }
-        }
-        else
-        {
-            switch(mrb_type(item))
-            {
-            case MRB_TT_INTEGER: raw = static_cast<uint64_t>(mrb_integer(item)); break;
-            case MRB_TT_FLOAT:
-                {
-                    /* out of the 64 bit range: the nearest value (the Float of get 'q' comes back the same) */
-                    double v = mrb_float(item);
-                    if(v != v)                         { raw = 0; }
-                    else if(v <= -9223372036854775808.0) { raw = static_cast<uint64_t>(INT64_MIN); }
-                    else if(v < 0)                     { raw = static_cast<uint64_t>(static_cast<int64_t>(v)); }
-                    else if(18446744073709551615.0 <= v) { raw = UINT64_MAX; }
-                    else                               { raw = static_cast<uint64_t>(v); }
-                }
-                break;
-            case MRB_TT_STRING:
-                {
-                    auto str = trim_spaces(RSTRING_PTR(item), RSTRING_LEN(item));
-                    if(!str.empty() && ('-' == str[0])) { raw = static_cast<uint64_t>(std::stoll(str)); }
-                    else                                { raw = std::stoull(str); }
-                }
-                break;
-            default: return;
-            }
-        }
-        uint8_t bytes[8];
-        for(size_t idx = 0; idx < fmt.size; idx ++) { bytes[idx] = static_cast<uint8_t>(raw >> (8 * idx)); }
-        put(bytes, fmt.size, fmt.big);
-    };
-    for(auto & item : split_format(format_))
-    {
-        auto val = mrb_ary_shift(mrb, array);
-        if(mrb_nil_p(val)) { continue; }
+        if(values.end() == val) { break; }
+        const ClsValue & v = *(val ++);
+        auto type = v.get_type();
+        if(ClsValue::type_none == type) { continue; }
         NumFormat fmt;
-        if(num_format(item.ch, fmt)) { set_num(fmt, val); continue; }
-        if(MRB_TT_STRING != mrb_type(val)) { continue; }
-        std::string str(RSTRING_PTR(val), RSTRING_LEN(val));
+        if(num_format(item.ch, fmt))
+        {
+            if(ClsValue::type_str == type) { continue; }
+            uint64_t raw = 0;
+            if('f' == fmt.kind)
+            {
+                if(4 == fmt.size) { float  f = v.v_float();  uint32_t r; std::memcpy(&r, &f, 4); raw = r; }
+                else              { double d = v.v_double(); std::memcpy(&raw, &d, 8); }
+            }
+            else { raw = v.uint64(); }
+            uint8_t bytes[8];
+            for(size_t idx = 0; idx < fmt.size; idx ++) { bytes[idx] = static_cast<uint8_t>(raw >> (8 * idx)); }
+            put(bytes, fmt.size, fmt.big);
+            continue;
+        }
+        if(ClsValue::type_str != type) { continue; }
+        std::string str = v.get_str();
         switch(item.ch)
         {
         case 'a':
         case 'A':
-            {
-                /* aN, AN: N bytes, cut or filled with 0 */
-                if(0 <= item.len) { str.resize(item.len, '\0'); }
-                put(reinterpret_cast<const uint8_t *>(str.data()), str.size(), ('A' == item.ch));
-            }
+            if(0 <= item.len) { str.resize(item.len, '\0'); }
+            put(reinterpret_cast<const uint8_t *>(str.data()), str.size(), ('A' == item.ch));
             break;
         case 'h':
         case 'H':
             {
-                /* hN, HN: N bytes, cut or filled with 0 */
                 if(0 <= item.len)
                 {
                     std::string hex;
@@ -1204,6 +1185,92 @@ mrb_int BinaryControl::set(mrb_state * mrb, uint32_t address, std::string & form
     }
     pos = address;
     return size;
+}
+
+/* BinEdit#get: the values as mruby values (a 64 bit unsigned value over the mruby Integer is a Float) */
+bool BinaryControl::get(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array)
+{
+    std::list<ClsValue> values;
+    pos = get(values, format_, address);
+    for(auto & v : values)
+    {
+        mrb_value val;
+        switch(v.get_type())
+        {
+        case ClsValue::type_float:  val = mrb_float_value(mrb, v.v_float());  break;
+        case ClsValue::type_double: val = mrb_float_value(mrb, v.v_double()); break;
+        case ClsValue::type_uint64:
+            if(static_cast<uint64_t>(MRB_INT_MAX) < v.uint64()) { val = mrb_float_value(mrb, static_cast<mrb_float>(v.uint64())); }
+            else                                                 { val = mrb_int_value(mrb, static_cast<mrb_int>(v.uint64()));     }
+            break;
+        case ClsValue::type_str:    val = mrb_str_new_cstr(mrb, v.get_str().c_str()); break;
+        default:                    val = mrb_int_value(mrb, static_cast<mrb_int>(v.int64())); break;
+        }
+        mrb_ary_push(mrb, array, val);
+    }
+    return true;
+}
+
+/* BinEdit#set: the mruby values to ClsValue (nil and other types: skipped) */
+mrb_int BinaryControl::set(mrb_state * mrb, uint32_t address, std::string & format_, mrb_value & array)
+{
+    std::list<ClsValue> values;
+    for(auto & item : split_format(format_))
+    {
+        auto item_val = mrb_ary_shift(mrb, array);
+        ClsValue v;                                         /* type_none: skipped */
+        NumFormat fmt;
+        if(mrb_nil_p(item_val)) { }
+        else if(num_format(item.ch, fmt))
+        {
+            if('f' == fmt.kind)
+            {
+                switch(mrb_type(item_val))
+                {
+                case MRB_TT_FLOAT:   v = static_cast<double>(mrb_float(item_val)); break;
+                case MRB_TT_INTEGER: v = static_cast<double>(mrb_integer(item_val)); break;
+                case MRB_TT_STRING:  v = std::stod(trim_spaces(RSTRING_PTR(item_val), RSTRING_LEN(item_val))); break;
+                default:             break;
+                }
+            }
+            else
+            {
+                uint64_t raw = 0;
+                bool ok = true;
+                switch(mrb_type(item_val))
+                {
+                case MRB_TT_INTEGER: raw = static_cast<uint64_t>(mrb_integer(item_val)); break;
+                case MRB_TT_FLOAT:
+                    {
+                        /* out of the 64 bit range: the nearest value (the Float of get 'q' comes back the same) */
+                        double d = mrb_float(item_val);
+                        if(d != d)                           { raw = 0; }
+                        else if(d <= -9223372036854775808.0) { raw = static_cast<uint64_t>(INT64_MIN); }
+                        else if(d < 0)                       { raw = static_cast<uint64_t>(static_cast<int64_t>(d)); }
+                        else if(18446744073709551615.0 <= d) { raw = UINT64_MAX; }
+                        else                                 { raw = static_cast<uint64_t>(d); }
+                    }
+                    break;
+                case MRB_TT_STRING:
+                    {
+                        auto str = trim_spaces(RSTRING_PTR(item_val), RSTRING_LEN(item_val));
+                        if(!str.empty() && ('-' == str[0])) { raw = static_cast<uint64_t>(std::stoll(str)); }
+                        else                                { raw = std::stoull(str); }
+                    }
+                    break;
+                default: ok = false; break;
+                }
+                if(ok) { v = raw; }
+            }
+        }
+        else if(MRB_TT_STRING == mrb_type(item_val))
+        {
+            values.push_back(ClsValue(std::string(RSTRING_PTR(item_val), RSTRING_LEN(item_val))));
+            continue;
+        }
+        values.push_back(v);
+    }
+    return static_cast<mrb_int>(set(address, format_, values));
 }
 
 unsigned short BinaryControl::modbus_crc16(void)
