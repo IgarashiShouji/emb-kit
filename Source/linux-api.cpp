@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <list>
 #include <memory>
@@ -305,47 +306,83 @@ void SerialControl::setHiPriorityThread(void)
 
 
 /* --------------------------------------------------------------------------------<< ComList >>-------------------------------------------------------------------------------- */
+namespace
+{
+    /* the first line of a small file in /sys ("" if it cannot be read) */
+    std::string read_line(const std::filesystem::path & path)
+    {
+        std::ifstream in(path);
+        std::string line;
+        if(in) { std::getline(in, line); }
+        return line;
+    }
+
+    /* ID_SERIAL of a tty from the udev database (/run/udev/data/cMAJOR:MINOR), "" if none */
+    std::string udev_id_serial(const std::filesystem::path & tty)
+    {
+        auto dev = read_line(tty / "dev");                       /* "188:0" */
+        if(dev.empty()) { return ""; }
+        std::ifstream in("/run/udev/data/c" + dev);
+        std::string line;
+        while(std::getline(in, line))
+        {
+            static const std::string key("E:ID_SERIAL=");
+            if(0 == line.compare(0, key.size(), key)) { return line.substr(key.size()); }
+        }
+        return "";
+    }
+
+    /* names in natural order: ttyS2 before ttyS10 */
+    bool natural_less(const std::string & a, const std::string & b)
+    {
+        size_t i = 0, j = 0;
+        while((i < a.size()) && (j < b.size()))
+        {
+            if(isdigit(static_cast<unsigned char>(a[i])) && isdigit(static_cast<unsigned char>(b[j])))
+            {
+                size_t ie = i, je = j;
+                while((ie < a.size()) && isdigit(static_cast<unsigned char>(a[ie]))) { ie ++; }
+                while((je < b.size()) && isdigit(static_cast<unsigned char>(b[je]))) { je ++; }
+                auto na = std::stoull(a.substr(i, ie - i)), nb = std::stoull(b.substr(j, je - j));
+                if(na != nb) { return na < nb; }
+                i = ie; j = je;
+            }
+            else
+            {
+                if(a[i] != b[j]) { return a[i] < b[j]; }
+                i ++; j ++;
+            }
+        }
+        return a.size() < b.size();
+    }
+}
+
 /**
  * constractor on ComList: create COM list
+ *
+ * The ttys in /sys/class/tty that have a device (a UART, a USB serial, ...), whatever the driver
+ * (pl011 of the Raspberry Pi, 8250, ftdi_sio, cdc_acm, ...). A UART of type 0 (PORT_UNKNOWN: the
+ * port is not there, like most of ttyS0-ttyS31) is left out. ID_SERIAL of udev is added after
+ * the name when there is one ("/dev/ttyUSB0: FTDI_FT232R_USB_UART_A1B2C3").
  */
 ComList::ComList(void)
   : list(0)
 {
-    auto fp = popen("/bin/ls -l /sys/class/tty/*/device/driver | grep serial |  /bin/awk '{print $9}' | /bin/awk -F'/' '{print $5}'", "r");
-    if( nullptr != fp)
+    std::list<std::string> names;
+    std::error_code ec;
+    for(const auto & entry : std::filesystem::directory_iterator("/sys/class/tty", ec))
     {
-        char temp[1024] = {0};
-        for(auto msg = fgets(temp, sizeof(temp), fp); (nullptr != msg) ; msg = fgets(temp, sizeof(temp), fp) )
-        {
-            string dev_name_(msg);
-            auto dev_name = std::regex_replace(dev_name_, std::regex("\\n"), "");
-            if( std::regex_search(dev_name, std::regex("USB")))
-            {
-                std::string info("");
-                char cmd[1024];
-                sprintf(cmd, "/bin/udevadm info /dev/%s | /bin/grep ID_SERIAL | /bin/sed -e 's/^.*ID_SERIAL.*=//'", dev_name.c_str());
-                auto fp2 = popen(cmd, "r");
-                if(nullptr != fp2)
-                {
-                    char temp[1024] = {0};
-                    auto msg = fgets(temp, sizeof(temp), fp2);
-                    if(nullptr != msg)
-                    {
-                        info = ": ";
-                        info += msg;
-                        info = std::regex_replace(info, std::regex("\\n"), "");
-                    }
-                    pclose(fp2);
-                }
-                dev_name = "/dev/" + dev_name + info;
-            }
-            else
-            {
-                dev_name = "/dev/" + dev_name;
-            }
-            list.push_back(dev_name);
-        }
-        pclose(fp);
+        const auto & tty = entry.path();
+        if(!std::filesystem::exists(tty / "device", ec)) { continue; }      /* virtual: tty0, pts, ... */
+        auto type = read_line(tty / "type");
+        if(type == "0") { continue; }                                        /* UART not there */
+        names.push_back(tty.filename().string());
+    }
+    names.sort(natural_less);
+    for(const auto & name : names)
+    {
+        auto info = udev_id_serial(std::filesystem::path("/sys/class/tty") / name);
+        list.push_back("/dev/" + name + (info.empty() ? "" : ": " + info));
     }
 }
 

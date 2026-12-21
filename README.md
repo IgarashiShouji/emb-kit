@@ -483,7 +483,7 @@ Without `DATA`, the lines typed in are sent (`quit` to end).
 | `ekit crc -t sum 010203` | `FA: 010203` | checksum (two's complement of the byte sum) |
 | `ekit crc 0102 0304` | one line each | several data |
 | `ekit qr text > qr.svg` | SVG | QR code of the text |
-| `ekit ports [REGEX...]` | port names | serial ports (with the USB serial ID on Linux) that match every REGEX; `ekit comlist` is the same |
+| `ekit ports [REGEX...]` | port names | serial ports that match every REGEX (Linux: the ttys with a device in /sys/class/tty, such as ttyS, ttyAMA, ttyUSB and ttyACM, with the ID_SERIAL of udev; a UART that is not there is left out); `ekit comlist` is the same |
 | `ekit ports --pipe [REGEX...]` | pipe names | named pipes (Windows) |
 | `ekit version` | version | versions of ekit and the libraries |
 | `ekit license` | license text | the license of ekit and of the software in it (`-t`: only those) |
