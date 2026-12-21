@@ -103,7 +103,7 @@ HEADERS := $(wildcard Include/*.hpp)
 TEST_SRC := $(wildcard test/*.rb) $(shell find test/data -type f)
 COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
-.PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help
+.PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help dist
 .DELETE_ON_ERROR:
 
 all: $(TARGETS)
@@ -119,6 +119,7 @@ help:
 	@echo '                  (each also gets smon: the same binary; obj/ekit keeps the debug information)'
 	@echo '  deps            download third party sources'
 	@echo '  doc             doxygen document'
+	@echo '  dist            release packages in build/dist (tar.gz, zip, SHA256SUMS)'
 	@echo '  clean           remove build/'
 	@echo '  clean-linux / clean-windows / clean-raspi'
 	@echo ''
@@ -129,6 +130,27 @@ help:
 
 clean:
 	rm -rf build
+
+# ------------------------------------------------------------------------------------------ release packages
+# build/dist/ekit-VERSION-{linux-x86_64,raspi-aarch64}.tar.gz, ekit-VERSION-windows-x86_64.zip, SHA256SUMS
+EKIT_VERSION := $(shell sed -n 's/^.*SoftwareRevision *= *"\([0-9.]*\)".*$$/\1/p' Source/main.cpp)
+DIST_DIR     := build/dist
+DIST_FILES   := LICENSE THIRD-PARTY-NOTICES.txt README.md examples
+# $(call dist_dir,target,arch,binaries)
+define dist_dir
+	mkdir -p $(DIST_DIR)/ekit-$(EKIT_VERSION)-$(1)-$(2)
+	cp -a $(addprefix build/$(1)/,$(3)) $(DIST_FILES) $(DIST_DIR)/ekit-$(EKIT_VERSION)-$(1)-$(2)/
+endef
+
+dist: all
+	rm -rf $(DIST_DIR)
+	$(call dist_dir,linux,x86_64,ekit smon)
+	$(call dist_dir,raspi,aarch64,ekit smon)
+	$(call dist_dir,windows,x86_64,ekit.exe smon.exe)
+	cd $(DIST_DIR) && tar czf ekit-$(EKIT_VERSION)-linux-x86_64.tar.gz --owner=0 --group=0 ekit-$(EKIT_VERSION)-linux-x86_64
+	cd $(DIST_DIR) && tar czf ekit-$(EKIT_VERSION)-raspi-aarch64.tar.gz --owner=0 --group=0 ekit-$(EKIT_VERSION)-raspi-aarch64
+	cd $(DIST_DIR) && zip -qr ekit-$(EKIT_VERSION)-windows-x86_64.zip ekit-$(EKIT_VERSION)-windows-x86_64
+	cd $(DIST_DIR) && sha256sum *.tar.gz *.zip > SHA256SUMS
 
 doc:
 	doxygen Doxyfile

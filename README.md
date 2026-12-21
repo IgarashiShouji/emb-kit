@@ -10,6 +10,7 @@ ekit SUBCOMMAND [options] [arguments]
 
 It runs on Linux (x86_64), Windows (x86_64) and Raspberry Pi (aarch64).
 Each one is a single statically linked executable: copy the file and run it.
+The built packages are on the [Releases](https://github.com/IgarashiShouji/emb-kit/releases) page.
 Called `smon`, the same executable takes the command line of smon, the tool it grew from
 ([smon command line](#smon-command-line)).
 
@@ -82,6 +83,7 @@ make help           # all targets and options
 | `raspi` | `build/raspi/ekit` |
 | `deps` | download the third party sources only |
 | `doc` | Doxygen document (`doxygen Doxyfile`) |
+| `dist` | release packages in `build/dist`: `ekit-VERSION-linux-x86_64.tar.gz`, `ekit-VERSION-raspi-aarch64.tar.gz`, `ekit-VERSION-windows-x86_64.zip` (the binaries, `smon`, LICENSE, THIRD-PARTY-NOTICES.txt, README.md, examples) and `SHA256SUMS` |
 | `clean` | remove `build/` |
 | `clean-linux`, `clean-windows`, `clean-raspi` | remove one target |
 
@@ -230,7 +232,7 @@ tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
 ## Development and test environment
 
-The environment where embkit is built and tested (December 2026, Rev0.15.34).
+The environment where embkit is built and tested (December 2026, Rev1.00.00).
 Other versions may work; these are the ones known to work.
 
 ### Build PC (Linux)
