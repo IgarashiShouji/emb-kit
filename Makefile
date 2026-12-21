@@ -1,10 +1,11 @@
 #
 # embkit (ekit) build (all targets are built on a Linux PC)
 #
-#   make            build all targets: linux, windows, raspi
+#   make            build all targets: linux, windows, raspi, winxp
 #   make linux      Linux (x86_64)          -> build/linux/ekit
 #   make windows    Windows (x86_64, MXE)   -> build/windows/ekit.exe
 #   make raspi      Raspberry Pi (aarch64)  -> build/raspi/ekit
+#   make winxp      Windows XP (i686, MXE)  -> build/winxp/ekit.exe
 #   make clean      remove build/
 #   make help       show all targets and options
 #
@@ -19,6 +20,7 @@ RASPI_MARCH   ?=
 MXE_DIR        ?= /opt/mxe
 LINUX_PREFIX   ?=
 WINDOWS_PREFIX ?= x86_64-w64-mingw32.static-
+WINXP_PREFIX   ?= i686-w64-mingw32.static-
 RASPI_PREFIX   ?= aarch64-unknown-linux-gnu-
 HOST_CC        ?= gcc
 
@@ -51,7 +53,7 @@ MYUTIL_SRC   := MyUtilities/Include/Entity.hpp
 DEPS_SRC     := $(MRUBY_STAMP) $(OPENXLSX_STAMP) $(QRCODE_STAMP) $(LZ4_STAMP) $(MYUTIL_STAMP) $(LIBGIT2_STAMP) $(LIBICONV_STAMP)
 
 # ------------------------------------------------------------------------------------------ targets
-TARGETS := linux windows raspi
+TARGETS := linux windows raspi winxp
 
 linux_PREFIX     := $(LINUX_PREFIX)
 linux_EXE        := ekit
@@ -77,6 +79,20 @@ windows_TOOLCHAIN := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/windows.cmake
 windows_LIBS      := -lpthread -lsecur32 -lsetupapi -lhid -lksguid -lole32 -lwinmm -ldsound -lws2_32 -liphlpapi
 windows_ASFLAGS   :=
 
+# Windows XP (32 bit): the API of XP (_WIN32_WINNT=0x0501) and Source/xp-compat.c for the functions
+# of Vista and later that libgit2 and mruby use; mruby with 64-bit integers as on the other targets
+winxp_PREFIX     := $(WINXP_PREFIX)
+winxp_EXE        := ekit.exe
+winxp_ALIAS      := cp -p $(CURDIR)/build/winxp/ekit.exe
+winxp_OPT        := -Os -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -DMRB_INT64 -DMRB_NO_BOXING
+winxp_PLATFORM   := $(windows_PLATFORM) xp-compat.o
+winxp_HOST       := i686-w64-mingw32.static
+winxp_GIT2       := yes
+winxp_MRUBY      := cross-winxp
+winxp_TOOLCHAIN  := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/winxp.cmake
+winxp_LIBS       := $(windows_LIBS)
+winxp_ASFLAGS    := -Wa,--defsym,LEADING_UNDERSCORE=1
+
 raspi_PREFIX     := $(RASPI_PREFIX)
 raspi_EXE        := ekit
 raspi_ALIAS      := ln -sf ekit
@@ -92,6 +108,7 @@ raspi_ASFLAGS    := -Wa,--noexecstack
 # mruby config file of each mruby build (host = Linux)
 MRUBY_CONFIG_host          := mruby-config/host.rb
 MRUBY_CONFIG_cross-mingw   := mruby-config/windows.rb
+MRUBY_CONFIG_cross-winxp   := mruby-config/winxp.rb
 MRUBY_CONFIG_cross-aarch64 := mruby-config/raspi.rb
 
 # ------------------------------------------------------------------------------------------ common
@@ -118,16 +135,17 @@ help:
 	@echo 'make [TARGET...] [OPTION=VALUE...]'
 	@echo ''
 	@echo 'targets:'
-	@echo '  all (default)   linux, windows and raspi'
+	@echo '  all (default)   linux, windows, raspi and winxp'
 	@echo '  linux           build/linux/ekit        Linux x86_64'
 	@echo '  windows         build/windows/ekit.exe  Windows x86_64 (MXE)'
 	@echo '  raspi           build/raspi/ekit        Raspberry Pi aarch64'
+	@echo '  winxp           build/winxp/ekit.exe    Windows XP i686 (MXE; also Windows 7 and later)'
 	@echo '                  (each also gets smon: the same binary; obj/ekit keeps the debug information)'
 	@echo '  deps            download third party sources'
 	@echo '  doc             doxygen document'
 	@echo '  dist            release packages in build/dist (tar.gz, zip, SHA256SUMS)'
 	@echo '  clean           remove build/'
-	@echo '  clean-linux / clean-windows / clean-raspi'
+	@echo '  clean-linux / clean-windows / clean-raspi / clean-winxp'
 	@echo ''
 	@echo 'options:'
 	@echo '  LINUX_MARCH=-march=native     CPU specific optimization for linux'
@@ -138,7 +156,7 @@ clean:
 	rm -rf build
 
 # ------------------------------------------------------------------------------------------ release packages
-# build/dist/ekit-VERSION-{linux-x86_64,raspi-aarch64}.tar.gz, ekit-VERSION-windows-x86_64.zip, SHA256SUMS
+# build/dist/ekit-VERSION-{linux-x86_64,raspi-aarch64}.tar.gz, ekit-VERSION-{windows-x86_64,winxp-i686}.zip, SHA256SUMS
 EKIT_VERSION := $(shell sed -n 's/^.*SoftwareRevision *= *"\([0-9.]*\)".*$$/\1/p' Source/main.cpp)
 DIST_DIR     := build/dist
 DIST_FILES   := LICENSE THIRD-PARTY-NOTICES.txt README.md examples
@@ -153,9 +171,11 @@ dist: all
 	$(call dist_dir,linux,x86_64,ekit smon)
 	$(call dist_dir,raspi,aarch64,ekit smon)
 	$(call dist_dir,windows,x86_64,ekit.exe smon.exe)
+	$(call dist_dir,winxp,i686,ekit.exe smon.exe)
 	cd $(DIST_DIR) && tar czf ekit-$(EKIT_VERSION)-linux-x86_64.tar.gz --owner=0 --group=0 ekit-$(EKIT_VERSION)-linux-x86_64
 	cd $(DIST_DIR) && tar czf ekit-$(EKIT_VERSION)-raspi-aarch64.tar.gz --owner=0 --group=0 ekit-$(EKIT_VERSION)-raspi-aarch64
 	cd $(DIST_DIR) && zip -qr ekit-$(EKIT_VERSION)-windows-x86_64.zip ekit-$(EKIT_VERSION)-windows-x86_64
+	cd $(DIST_DIR) && zip -qr ekit-$(EKIT_VERSION)-winxp-i686.zip ekit-$(EKIT_VERSION)-winxp-i686
 	cd $(DIST_DIR) && sha256sum *.tar.gz *.zip > SHA256SUMS
 
 doc:
@@ -209,7 +229,7 @@ mruby/build/$(1)/lib/libmruby.a: $(MRUBY_STAMP) mruby-config/host.rb $(MRUBY_CON
 	flock mruby/.make.lock sh -c 'cd mruby && MRUBY_CONFIG=$(CURDIR)/$(MRUBY_CONFIG_$(1)) ruby minirake -m'
 	touch $$@
 endef
-$(foreach m,host cross-mingw cross-aarch64,$(eval $(call MRUBY_RULES,$(m))))
+$(foreach m,host cross-mingw cross-winxp cross-aarch64,$(eval $(call MRUBY_RULES,$(m))))
 
 $(MRBC): mruby/build/host/lib/libmruby.a
 	@test -x $@

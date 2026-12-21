@@ -8,7 +8,7 @@ converts data, and runs test sequences written in mruby.
 ekit SUBCOMMAND [options] [arguments]
 ~~~
 
-It runs on Linux (x86_64), Windows (x86_64) and Raspberry Pi (aarch64).
+It runs on Linux (x86_64), Windows (x86_64), Windows XP (i686) and Raspberry Pi (aarch64).
 Each one is a single statically linked executable: copy the file and run it.
 The built packages are on the [Releases](https://github.com/IgarashiShouji/emb-kit/releases) page.
 Called `smon`, the same executable takes the command line of smon, the tool it grew from
@@ -64,6 +64,7 @@ All targets are built on a Linux PC. Windows and Raspberry Pi are cross builds.
 | all | `make`, `cmake`, `git`, `ruby`, `flock`, `curl`, `gcc` / `g++` (C++17) | `ruby` runs the mruby build, `curl` downloads libiconv |
 | `linux` | host `gcc` / `g++` | static glibc and libstdc++ (`libc.a`, `libstdc++.a`) |
 | `windows` | [MXE](https://mxe.cc/) `x86_64-w64-mingw32.static` (in `/opt/mxe`) | |
+| `winxp` | MXE `i686-w64-mingw32.static` | Windows XP (32 bit) and later |
 | `raspi` | `aarch64-unknown-linux-gnu-gcc` / `g++` (e.g. Gentoo `crossdev`) with static glibc | |
 
 On Gentoo, the Raspberry Pi toolchain can be made with `crossdev --target aarch64-unknown-linux-gnu`.
@@ -71,7 +72,7 @@ On Gentoo, the Raspberry Pi toolchain can be made with `crossdev --target aarch6
 ### Make targets
 
 ~~~text
-make                # linux, windows and raspi
+make                # linux, windows, raspi and winxp
 make -j8            # the same, in parallel
 make linux          # one target
 make windows raspi  # some targets
@@ -83,11 +84,12 @@ make help           # all targets and options
 | `linux` | `build/linux/ekit` |
 | `windows` | `build/windows/ekit.exe` |
 | `raspi` | `build/raspi/ekit` |
+| `winxp` | `build/winxp/ekit.exe` (see [Windows XP](#windows-xp)) |
 | `deps` | download the third party sources only |
 | `doc` | Doxygen document (`doxygen Doxyfile`) |
-| `dist` | release packages in `build/dist`: `ekit-VERSION-linux-x86_64.tar.gz`, `ekit-VERSION-raspi-aarch64.tar.gz`, `ekit-VERSION-windows-x86_64.zip` (the binaries, `smon`, LICENSE, THIRD-PARTY-NOTICES.txt, README.md, examples) and `SHA256SUMS` |
+| `dist` | release packages in `build/dist`: `ekit-VERSION-linux-x86_64.tar.gz`, `ekit-VERSION-raspi-aarch64.tar.gz`, `ekit-VERSION-windows-x86_64.zip`, `ekit-VERSION-winxp-i686.zip` (the binaries, `smon`, LICENSE, THIRD-PARTY-NOTICES.txt, README.md, examples) and `SHA256SUMS` |
 | `clean` | remove `build/` |
-| `clean-linux`, `clean-windows`, `clean-raspi` | remove one target |
+| `clean-linux`, `clean-windows`, `clean-raspi`, `clean-winxp` | remove one target |
 
 Each target folder also gets `smon` (a symbolic link to `ekit`, or a copy of `ekit.exe`
 on Windows). The binary is stripped; `build/<target>/obj/ekit` (`ekit.exe`) is the same binary
@@ -101,6 +103,7 @@ are relative to the repository (`-ffile-prefix-map`), and the files of the self 
 | `RASPI_MARCH` | (none) | CPU specific optimization for `raspi`, e.g. `RASPI_MARCH=-mcpu=cortex-a76` (Raspberry Pi 5 only) |
 | `MXE_DIR` | `/opt/mxe` | MXE install directory |
 | `WINDOWS_PREFIX` | `x86_64-w64-mingw32.static-` | Windows toolchain prefix |
+| `WINXP_PREFIX` | `i686-w64-mingw32.static-` | Windows XP toolchain prefix |
 | `RASPI_PREFIX` | `aarch64-unknown-linux-gnu-` | Raspberry Pi toolchain prefix |
 
 Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
@@ -242,7 +245,7 @@ Other versions may work; these are the ones known to work.
 ### Build PC (Linux)
 
 Gentoo Linux amd64 (profile `default/linux/amd64/23.0/desktop/systemd`), kernel 6.18.65.
-All three targets are built here (`make -j8`); the Linux self test runs here and the Windows
+All four targets are built here (`make -j8`); the Linux self test runs here and the Windows
 self test runs with wine.
 
 | Package (Gentoo) | Version | Used for |
@@ -280,12 +283,12 @@ crossdev --target aarch64-unknown-linux-gnu
 | `cross-aarch64-unknown-linux-gnu/linux-headers` | 7.1 | `-multilib` |
 
 Windows toolchain: [MXE](https://mxe.cc/) in `/opt/mxe` (commit 53a0021a, 2025-05-22),
-GCC 11.5.0, target `x86_64-w64-mingw32.static`. Only the compiler is needed from MXE
+GCC 11.5.0, targets `x86_64-w64-mingw32.static` and `i686-w64-mingw32.static` (`winxp`). Only the compiler is needed from MXE
 (libgit2, libiconv, OpenXLSX, lz4 and mruby are built by `make` from the sources in this repository):
 
 ~~~text
 git clone https://github.com/mxe/mxe.git /opt/mxe
-cd /opt/mxe && make MXE_TARGETS=x86_64-w64-mingw32.static gcc
+cd /opt/mxe && make MXE_TARGETS='x86_64-w64-mingw32.static i686-w64-mingw32.static' gcc
 ~~~
 
 ### Raspberry Pi
@@ -344,6 +347,22 @@ PowerShell console).
 | --- | --- |
 | wine 11.0 (Proton) on the build PC | no serial port |
 | Windows 11 (10.0.26100), Japanese (code page 932) | `ekit.exe test`, `.\ekit.exe test` and the full path, from cmd.exe and PowerShell; serial ports with [com0com](https://com0com.sourceforge.net/) (a pair of virtual ports): `ekit.exe test COM10 COM11` |
+
+### Windows XP
+
+`build/winxp/ekit.exe` is the same tool for 32-bit Windows, from Windows XP (SP3) on, with all
+the features of the Windows binary (serial ports, mruby, OpenXLSX, `gitdiff` with libgit2).
+Use the x86_64 binary on 64-bit Windows; this one is for the old PCs.
+
+- mruby has 64-bit integers, as on the other targets.
+- `Source/xp-compat.c` gives the functions of Vista and later that libgit2 and mruby use
+  (`GetTickCount64`, `Fls*`, `qsort_s`, ...): the function of the system when it is there, a
+  stand-in made with the functions of XP when it is not. On XP there are no symbolic links.
+- The escape codes of the examples (colors, cursor) are not shown by the console of XP.
+
+| Where | Self test |
+| --- | --- |
+| Windows XP SP3 (32 bit), Japanese, in qemu | `ekit.exe test`; serial ports with com0com 2.2.2.0: `ekit.exe test COM10 COM11`, `ekit.exe test COM12,9600 COM13,9600` |
 
 ## Usage
 
@@ -1224,6 +1243,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `Source/linux-git.cpp`, `mingw-git.cpp` | `gitdiff` back ends: the git command (Linux / Raspberry Pi), libgit2 (Windows) |
 | `Source/device-port.cpp` | `i2c:` and `spi:` ports of `mon`, `send` and `Smon` |
 | `Source/mingw-api.cpp`, `mingw-SerialControl.cpp` | serial port and console for Windows |
+| `Source/xp-compat.c` | Windows XP: the functions of Vista and later that libgit2 and mruby use |
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |

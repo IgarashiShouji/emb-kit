@@ -48,4 +48,28 @@ license_comp:
 license_comp_size:
     .long _sizeof_license_comp
 
+    /* 32-bit Windows (make winxp: --defsym LEADING_UNDERSCORE=1): C names have a leading underscore */
+    .ifdef LEADING_UNDERSCORE
+    .global _help_msg
+    .set _help_msg, help_msg
+    .global _help_size
+    .set _help_size, help_size
+    .global _help_comp
+    .set _help_comp, help_comp
+    .global _help_comp_size
+    .set _help_comp_size, help_comp_size
+    .global _test_comp
+    .set _test_comp, test_comp
+    .global _test_comp_size
+    .set _test_comp_size, test_comp_size
+    .global _scripts_comp
+    .set _scripts_comp, scripts_comp
+    .global _scripts_comp_size
+    .set _scripts_comp_size, scripts_comp_size
+    .global _license_comp
+    .set _license_comp, license_comp
+    .global _license_comp_size
+    .set _license_comp_size, license_comp_size
+    .endif
+
     .section ".text"
