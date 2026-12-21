@@ -12,6 +12,7 @@ Each script prints its usage when it is run without arguments.
 | [modbus_traffic.rb](modbus_traffic.rb) | MODBUS RTU requests and responses of a master and two slaves on one port, to test the monitor | `ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one` |
 | [greenpak.rb](greenpak.rb) | GreenPAK (CHIP: SLG46826): read, write and verify the NVM (configuration) and the EEPROM, from a Go Configure export; `ram`: load a circuit into the registers only | `ekit run greenpak.rb SLG46826 1 write design.txt` |
 | [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK running the [sample design](#sample-designs) SLG46826V_nvm (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
+| [eeprom.rb](eeprom.rb) | I2C serial EEPROM (CHIP: AT24CM01): hex dump, save to / write from a binary file, verify, fill, and a write check that puts the data back | `ekit run eeprom.rb AT24CM01 1 read 0 64` |
 
 The GPIO, I2C and SPI scripts use the [Gpio, I2c, Spi](../README.md#gpio-i2c-spi) classes, so they run
 on Linux (Raspberry Pi) only. The MODBUS scripts use [Smon](../README.md#smon) (serial ports): Linux and Windows.
@@ -131,6 +132,62 @@ Holding Register                |     4: 0004       5: 0005       6: 03EE       
 
 ~~~
 $ ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one 10 80     # 10 cycles, 80 ms between frames
+~~~
+
+## eeprom.rb
+
+Reads and writes an I2C serial EEPROM (24 series) from the Raspberry Pi. The first argument is the
+part number (what follows a `-` is ignored: `AT24CM01-SSHM-T` is `AT24CM01`); the table `CHIPS` of
+the script gives the size and the page of each chip.
+
+| Chip | Size | Page | I2C address (`ADDR`: A2 A1 = 0 0) |
+| --- | --- | --- | --- |
+| AT24CM01 | 1 Mbit (131072 bytes) | 256 bytes | 0x50 (0x00000-0x0FFFF), 0x51 (0x10000-0x1FFFF) |
+
+| Command | |
+| --- | --- |
+| `read [ADDRESS [LENGTH]]` | hex dump (256 bytes from 0 by default); lines that repeat the one before are shown as `*` |
+| `save ADDRESS LENGTH FILE` | read into a binary file |
+| `write ADDRESS HEX` | write hex data, then compare |
+| `load ADDRESS FILE` | write a binary file, then compare |
+| `verify ADDRESS FILE` | compare with a binary file |
+| `fill ADDRESS LENGTH [BYTE]` | fill (FF by default: the blank value), then compare |
+| `check [ADDRESS [LENGTH]]` | write test: save the data, write a pattern, compare, write the data back and compare (one page by default) |
+
+ADDRESS and LENGTH are decimal or `0x` hex. The writes are page by page (never across a page) and
+wait for the end of the programming by polling the ACK; pages that already have the data are not
+written, to save the write cycles of the EEPROM. The bank (A16) is the lowest bit of the I2C
+address, so an access across 0x10000 uses both addresses.
+
+Wiring (AT24CM01, SOIC-8): VCC (8) 3.3 V, GND (4), SDA (5) J8 pin 3, SCL (6) J8 pin 5, WP (7) GND
+(write enabled; high protects the whole memory), A1 (2) and A2 (3) give the I2C address
+(GND or open: 0x50; 3.3 V: `1,0x56`). The pull up resistors of the Raspberry Pi (1.8 kOhm) are enough.
+
+~~~
+$ ekit run eeprom.rb AT24CM01 1 read 0xFFF8 16
+0FFF8: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+$ ekit run eeprom.rb AT24CM01 1 check 0xFF80 0x100
+check 0FF80-1007F (256 bytes)
+write the pattern: 2 pages written, 0 pages already the same (max 2.7 ms a page)
+compare: OK
+write the data back: 2 pages written, 0 pages already the same (max 2.7 ms a page)
+compare: OK (the data is as before)
+$ ekit run eeprom.rb AT24CM01 1 save 0 0x20000 backup.bin
+131072 bytes from 00000 saved to backup.bin
+$ ekit run eeprom.rb AT24CM01 1 load 0 backup.bin
+0 pages written, 512 pages already the same (max 0.0 ms a page)
+verify OK: 131072 bytes from 00000
+$ ekit run eeprom.rb AT24CM01 1,0x56 read
+no answer at 0x56: check the wiring and ADDR (the pins A2 A1)
+~~~
+
+With WP high the chip still answers and takes the data, but does not program it (the page is
+"written" in 0.3 ms instead of 2.7 ms); the compare after the write shows it and the exit status is 1:
+
+~~~
+$ ekit run eeprom.rb AT24CM01 1 write 0 A5C3
+1 pages written, 0 pages already the same (max 0.3 ms a page)
+verify NG at: 00000-00001 (WP high?)
 ~~~
 
 ## greenpak.rb

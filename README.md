@@ -774,7 +774,7 @@ The script runs with [mruby 4.1](https://mruby.org/) and the classes below.
 All targets have the same gems: the `default` gem box (with `Regexp` of mruby-regexp) and `exit`.
 `ARG`s are given to the script by `Core.args`, options too: the script can have its own options.
 `smon -m script.rb [ARG...]` is the same.
-Example scripts (I2C registers, SPI loop back, GPIO loop, GreenPAK NVM programming, MODBUS RTU monitor) are in [examples/](examples/README.md).
+Example scripts (I2C registers, SPI loop back, GPIO loop, GreenPAK NVM programming, I2C EEPROM, MODBUS RTU monitor) are in [examples/](examples/README.md).
 
 If a script raises an error, ekit prints it to stderr with the file name and line number and
 stops (the following files are not run). The exit status is 1 after an error, and the value
