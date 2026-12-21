@@ -330,9 +330,14 @@ ekit test /dev/ttyAMA0
 
 ### Windows
 
-`build/windows/ekit.exe` is static (no DLL). Tested with wine 11.0 (Proton) on the build PC;
-the key mode and escape codes of the examples need Windows 10 / 11 (Windows Terminal or the
+`build/windows/ekit.exe` is static (no DLL). Copy `smon.exe` next to it too: the self test runs
+both. The key mode and escape codes of the examples need Windows 10 / 11 (Windows Terminal or the
 PowerShell console).
+
+| Where | Self test |
+| --- | --- |
+| wine 11.0 (Proton) on the build PC | no serial port |
+| Windows 11 (10.0.26100), Japanese (code page 932) | `ekit.exe test`, `.\ekit.exe test` and the full path, from cmd.exe and PowerShell; serial ports with [com0com](https://com0com.sourceforge.net/) (a pair of virtual ports): `ekit.exe test COM10 COM11` |
 
 ## Usage
 

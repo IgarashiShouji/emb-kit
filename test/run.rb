@@ -87,6 +87,7 @@ end
 $t_windows = (ENV['OS'] == 'Windows_NT')
 $t_prog    = Core.prog
 # a relative path of the binary (build/linux/ekit test): from here, before the chdir below
+# (Core.prog of Rev0.15.36 and later does this itself; kept for older binaries)
 if $t_prog =~ /[\/\\]/ && $t_prog !~ /\A([\/\\]|[A-Za-z]:)/
   $t_prog = Dir.pwd + '/' + $t_prog
 end
@@ -112,6 +113,12 @@ def t_run(bin, args)
   cmd = %Q("#{bin}" #{args} 2>&1)
   cmd = %Q("#{cmd}") if $t_windows    # cmd.exe /c removes the outer quotes
   out = IO.popen(cmd) { |io| io.read }
+  # a message of the system in its code page (e.g. CP932 of cmd.exe): not UTF-8, '?' for the bytes
+  begin
+    out.split("\n")
+  rescue ArgumentError
+    out = out.bytes.map { |c| c < 0x80 ? c.chr : '?' }.join
+  end
   [out.gsub("\r\n", "\n"), ($? ? $?.exitstatus : nil)]
 end
 

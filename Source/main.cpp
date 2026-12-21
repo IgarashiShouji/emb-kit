@@ -11,6 +11,11 @@
 #include "embkit.hpp"
 #include "gitdiff.hpp"
 #include "pack.hpp"
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 /* -- prototypes for mruby interfaces -- */
 static mrb_value mrb_core_tick(mrb_state* mrb, mrb_value self);
@@ -27,7 +32,7 @@ static mrb_value mrb_core_term_size(mrb_state * mrb, mrb_value self);
 static void mrb_core_context_free(mrb_state * mrb, void * ptr);
 
 /* -- static tables -- */
-static const char *  SoftwareRevision = "0.15.35";
+static const char *  SoftwareRevision = "0.15.36";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -737,7 +742,29 @@ void print_help_misc(void)
 int run_application(const std::string & program, const CmdOptions & opts)
 {
     std::vector<std::string> arg(opts.positional().begin(), opts.positional().end());
+    /* Core.prog: a path that still runs the binary after a script changes the directory.
+       Windows finds a bare name ("ekit.exe") in the current directory, so the exe path is used
+       (ANSI, as IO.popen runs it with CreateProcessA). On Linux a bare name came from the PATH
+       and still works; a relative path gets the current directory (symbolic links are kept:
+       smon stays smon). */
     std::string prog(program);
+#if defined(_WIN32)
+    {
+        char path[MAX_PATH * 2];
+        DWORD len = GetModuleFileNameA(NULL, path, sizeof(path));
+        if((0 < len) && (len < sizeof(path))) { prog.assign(path, len); }
+    }
+#else
+    if((std::string::npos != prog.find('/')) && ('/' != prog[0]))
+    {
+        char * cwd = getcwd(nullptr, 0);
+        if(nullptr != cwd)
+        {
+            prog = std::string(cwd) + "/" + prog;
+            std::free(cwd);
+        }
+    }
+#endif
     Application app(prog, opts, arg);
     return app.main();
 }

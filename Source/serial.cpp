@@ -9,6 +9,28 @@
  */
 
 #include "embkit.hpp"
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+/* ComList gives the names in the code page of the system on Windows (CP932: right for the
+   console output of "ekit ports"); a Ruby string is UTF-8 */
+static std::string comlist_utf8(const std::string & src)
+{
+#if defined(_WIN32)
+    int wlen = MultiByteToWideChar(CP_ACP, 0, src.c_str(), static_cast<int>(src.size()), nullptr, 0);
+    if(wlen <= 0) { return src; }
+    std::wstring w(wlen, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, src.c_str(), static_cast<int>(src.size()), &w[0], wlen);
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), wlen, nullptr, 0, nullptr, nullptr);
+    if(len <= 0) { return src; }
+    std::string dst(len, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), wlen, &dst[0], len, nullptr, nullptr);
+    return dst;
+#else
+    return src;
+#endif
+}
 
 static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self);
 static mrb_value mrb_smon_pipelist(mrb_state* mrb, mrb_value self);
@@ -59,7 +81,8 @@ static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self)
 {
     mrb_value arry = mrb_ary_new(mrb);
     ComList comlist;
-    std::list<std::string> list(comlist.ref());
+    std::list<std::string> list;
+    for(auto & name : comlist.ref()) { list.push_back(comlist_utf8(name)); }
     mrb_int argc; mrb_value * argv;
     mrb_get_args(mrb, "*", &argv, &argc);
     for(auto idx=0; idx < argc; idx++)
