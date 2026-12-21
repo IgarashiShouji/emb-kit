@@ -77,6 +77,7 @@ private:
     Type_v      type;
     vData       data;
     std::string dstr;
+    static inline uint64_t str_to_uint64(const std::string & str);
 public:
     inline ClsValue(void)                  : type(type_none),   dstr("") { data.data     = 0;   }
     inline ClsValue(const std::string & s) : type(type_str) ,   dstr(s)  { data.data     = 0;   }
@@ -306,6 +307,15 @@ inline size_t ClsValue::get_data_big(uint8_t * dst, size_t sz) const
     }
     return sz;
 }
+/* a decimal integer text to 64 bits: "-" first: int64 (stoll), else uint64 (stoull), so that the
+   whole range of j / q fits; the smaller types take the low bits. "" is 0. A value out of 64 bits
+   throws std::out_of_range. */
+inline uint64_t ClsValue::str_to_uint64(const std::string & str)
+{
+    if(str.empty()) { return 0; }
+    if('-' == str[0]) { return static_cast<uint64_t>(std::stoll(str, nullptr, 10)); }
+    return static_cast<uint64_t>(std::stoull(str, nullptr, 10));
+}
 inline uint64_t ClsValue::uint64(void) const
 {
     switch(type)
@@ -321,7 +331,7 @@ inline uint64_t ClsValue::uint64(void) const
     case type_char:     return static_cast<uint64_t>(data.ch);
     case type_double:   return static_cast<uint64_t>(data.v_double);
     case type_float:    return static_cast<uint64_t>(data.v_float);
-    case type_str:      return static_cast<uint64_t>(stoi(dstr));
+    case type_str:      return static_cast<uint64_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -343,7 +353,7 @@ inline int64_t ClsValue::int64(void) const
     case type_char:     return static_cast<int64_t>(data.ch);
     case type_double:   return static_cast<int64_t>(data.v_double);
     case type_float:    return static_cast<int64_t>(data.v_float);
-    case type_str:      return static_cast<int64_t>(stoi(dstr));
+    case type_str:      return static_cast<int64_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -365,7 +375,7 @@ inline uint32_t ClsValue::uint32(void) const
     case type_char:     return static_cast<uint32_t>(data.ch);
     case type_double:   return static_cast<uint32_t>(data.v_double);
     case type_float:    return static_cast<uint32_t>(data.v_float);
-    case type_str:      return static_cast<uint32_t>(stoi(dstr));
+    case type_str:      return static_cast<uint32_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -387,7 +397,7 @@ inline int32_t ClsValue::int32(void) const
     case type_char:     return static_cast<int32_t>(data.ch);
     case type_double:   return static_cast<int32_t>(data.v_double);
     case type_float:    return static_cast<int32_t>(data.v_float);
-    case type_str:      return static_cast<int32_t>(stoi(dstr));
+    case type_str:      return static_cast<int32_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -409,7 +419,7 @@ inline uint16_t ClsValue::uint16(void) const
     case type_char:     return static_cast<uint16_t>(data.ch);
     case type_double:   return static_cast<uint16_t>(data.v_double);
     case type_float:    return static_cast<uint16_t>(data.v_float);
-    case type_str:      return static_cast<uint16_t>(stoi(dstr));
+    case type_str:      return static_cast<uint16_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -431,7 +441,7 @@ inline int16_t ClsValue::int16(void) const
     case type_char:     return static_cast<int16_t>(data.ch);
     case type_double:   return static_cast<int16_t>(data.v_double);
     case type_float:    return static_cast<int16_t>(data.v_float);
-    case type_str:      return static_cast<int16_t>(stoi(dstr));
+    case type_str:      return static_cast<int16_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -453,7 +463,7 @@ inline uint8_t ClsValue::uint8(void) const
     case type_char:     return static_cast<uint8_t>(data.ch);
     case type_double:   return static_cast<uint8_t>(data.v_double);
     case type_float:    return static_cast<uint8_t>(data.v_float);
-    case type_str:      return static_cast<uint8_t>(stoi(dstr));
+    case type_str:      return static_cast<uint8_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -475,7 +485,7 @@ inline int8_t ClsValue::int8(void) const
     case type_char:     return static_cast<int8_t>(data.ch);
     case type_double:   return static_cast<int8_t>(data.v_double);
     case type_float:    return static_cast<int8_t>(data.v_float);
-    case type_str:      return static_cast<int8_t>(stoi(dstr));
+    case type_str:      return static_cast<int8_t>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -497,7 +507,7 @@ inline char ClsValue::ch(void) const
     case type_char:     return static_cast<char>(data.ch);
     case type_double:   return static_cast<char>(data.v_double);
     case type_float:    return static_cast<char>(data.v_float);
-    case type_str:      return static_cast<char>(stoi(dstr));
+    case type_str:      return static_cast<char>(str_to_uint64(dstr));
     case type_none:
     default:
         break;
@@ -526,6 +536,7 @@ inline double ClsValue::v_double(void) const
             data.uint64 = 0x7FFFFFFFFFFFFFFF;
             return data.v_double;
         }
+        if(dstr.empty()) { return 0; }                     /* empty: 0 (a blank field) */
         return static_cast<double>(stod(dstr));
     case type_none:
     default:
@@ -555,6 +566,7 @@ inline float ClsValue::v_float(void) const
             data.uint32 = 0x7FFFFFFF;
             return data.v_float;
         }
+        if(dstr.empty()) { return 0; }                     /* empty: 0 (a blank field) */
         return static_cast<float>(stof(dstr));
     case type_none:
     default:

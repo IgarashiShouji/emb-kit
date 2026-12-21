@@ -35,13 +35,15 @@ std::string dump_all(const BinaryControl & bin)
 }
 
 /* csv: the fields of a line to the format, appended to bin (as MyUtilities bin2format: the spaces
-   are removed; a field that is not a number is skipped for a number format) */
+   are removed; a field that is not a number is skipped for a number format). An empty field is 0;
+   j / q / J / Q take the whole 64 bits (#11). */
 void set_fields(BinaryControl & bin, const std::list<std::string> & fields, const std::string & fmt)
 {
     static const std::string nums("-0123456789 ");
     static const std::string fnums("-0123456789. ");
     std::list<ClsValue> values;
     auto field = fields.begin();
+    size_t field_no = 0;
     for(auto & item : BinaryControl::format_items(fmt))
     {
         if(fields.end() == field) { break; }
@@ -51,32 +53,44 @@ void set_fields(BinaryControl & bin, const std::list<std::string> & fields, cons
         }
         std::string str;
         for(auto ch : *(field ++)) { if(' ' != ch) { str += ch; } }
+        field_no ++;
         bool num   = (std::string::npos == str.find_first_not_of(nums));
         bool fnum  = (("nan" == str) || (std::string::npos == str.find_first_not_of(fnums)));
         ClsValue v(str);
-        switch(item.ch)
+        try
         {
-        case 'c':           values.push_back(num ? ClsValue(v.int8())     : ClsValue()); break;
-        case 'b':           values.push_back(num ? ClsValue(v.uint8())    : ClsValue()); break;
-        case 's': case 'S': values.push_back(num ? ClsValue(v.int16())    : ClsValue()); break;
-        case 'w': case 'W': values.push_back(num ? ClsValue(v.uint16())   : ClsValue()); break;
-        case 'i': case 'I': values.push_back(num ? ClsValue(v.int32())    : ClsValue()); break;
-        case 'd': case 'D': values.push_back(num ? ClsValue(v.uint32())   : ClsValue()); break;
-        case 'j': case 'J': values.push_back(num ? ClsValue(v.int64())    : ClsValue()); break;
-        case 'q': case 'Q': values.push_back(num ? ClsValue(v.uint64())   : ClsValue()); break;
-        case 'f': case 'F': values.push_back(fnum ? ClsValue(v.v_float())  : ClsValue()); break;
-        case 'v': case 'V': values.push_back(fnum ? ClsValue(v.v_double()) : ClsValue()); break;
-        case 'a': case 'A': values.push_back(v); break;
-        case 'h': case 'H':
+            switch(item.ch)
             {
-                /* hex text to bytes (a digit without its pair is dropped), N bytes filled with 0 */
-                BinaryControl bytes(str);
-                bytes.resize(item.len);
-                std::string hex;
-                bytes.dump(0, bytes.size(), hex);
-                values.push_back(ClsValue(hex));
+            case 'c':           values.push_back(num ? ClsValue(v.int8())     : ClsValue()); break;
+            case 'b':           values.push_back(num ? ClsValue(v.uint8())    : ClsValue()); break;
+            case 's': case 'S': values.push_back(num ? ClsValue(v.int16())    : ClsValue()); break;
+            case 'w': case 'W': values.push_back(num ? ClsValue(v.uint16())   : ClsValue()); break;
+            case 'i': case 'I': values.push_back(num ? ClsValue(v.int32())    : ClsValue()); break;
+            case 'd': case 'D': values.push_back(num ? ClsValue(v.uint32())   : ClsValue()); break;
+            case 'j': case 'J': values.push_back(num ? ClsValue(v.int64())    : ClsValue()); break;
+            case 'q': case 'Q': values.push_back(num ? ClsValue(v.uint64())   : ClsValue()); break;
+            case 'f': case 'F': values.push_back(fnum ? ClsValue(v.v_float())  : ClsValue()); break;
+            case 'v': case 'V': values.push_back(fnum ? ClsValue(v.v_double()) : ClsValue()); break;
+            case 'a': case 'A': values.push_back(v); break;
+            case 'h': case 'H':
+                {
+                    /* hex text to bytes (a digit without its pair is dropped), N bytes filled with 0 */
+                    BinaryControl bytes(str);
+                    bytes.resize(item.len);
+                    std::string hex;
+                    bytes.dump(0, bytes.size(), hex);
+                    values.push_back(ClsValue(hex));
+                }
+                break;
             }
-            break;
+        }
+        catch(const std::out_of_range &)
+        {
+            throw std::invalid_argument("value out of range in the field " + std::to_string(field_no) + ": " + str);
+        }
+        catch(const std::invalid_argument &)
+        {
+            throw std::invalid_argument("not a number in the field " + std::to_string(field_no) + ": " + str);
         }
     }
     bin.set(bin.size(), fmt, values);

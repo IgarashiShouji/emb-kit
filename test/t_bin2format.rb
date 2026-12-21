@@ -38,6 +38,17 @@ test('csv: every number format',
      "0100000203000000000000040500000000000000000000000000000607000000000000000000000000000008000000000000F83F40040000000000000000604040900000F7FFF6\n") do
   t_ekit("csv -f #{w.('csv-all.txt')} wWiIjJqQvVfFcS")[0]
 end
+# #11: the whole 64 bits of j / q, an empty field is 0, a value out of 64 bits is an error with the field
+t_write('csv-64.txt', "4294967296,-2147483649,18446744073709551615,-9223372036854775808\n")
+test('csv: 64 bit values (#11)', "0000000001000000FFFFFF7FFFFFFFFFFFFFFFFFFFFFFFFF0000000000000080\n") { t_ekit("csv -f #{w.('csv-64.txt')} qjQj")[0] }
+t_write('csv-32.txt', "4294967295,4294967295\n")
+test('csv: 32 bit unsigned values (#11)', "FFFFFFFFFFFF\n") { t_ekit("csv -f #{w.('csv-32.txt')} dw")[0] }
+t_write('csv-empty.txt', "1,,3,\n")
+test('csv: an empty field is 0 (#11)', "01000300\n") { t_ekit("csv -f #{w.('csv-empty.txt')} bbbb")[0] }
+t_write('csv-empty-f.txt', ",1.5\n")
+test('csv: an empty float field is 0 (#11)', "000000003FC00000\n") { t_ekit("csv -f #{w.('csv-empty-f.txt')} fF")[0] }
+t_write('csv-range.txt', "1,18446744073709551616\n")
+test('csv: out of 64 bits (#11)', ["exception: value out of range in the field 2: 18446744073709551616\n", 1]) { t_ekit("csv -f #{w.('csv-range.txt')} bq") }
 
 # hex2bin and bin: hex text -> binary file -> values
 t_write('bin.txt', "0102030405060708090A0B0C0D0E0F10\n1112131415161718191A1B1C1D1E1F20\n")
