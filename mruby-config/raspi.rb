@@ -13,6 +13,9 @@ MRuby::CrossBuild.new("cross-aarch64") do |conf|
   conf.ports :posix                  # HAL ports of mruby-io, -socket, -dir, ... (mruby 4.1)
 
   conf.cc.defines << %w(MRB_UTF8_STRING)
+  # source paths relative to the repository (the same binary wherever it is built; see Makefile PREFIX_MAP)
+  conf.cc.flags  << "-ffile-prefix-map=#{File.dirname(MRUBY_ROOT)}=."
+  conf.cxx.flags << "-ffile-prefix-map=#{File.dirname(MRUBY_ROOT)}=."
   conf.gembox 'default'
   conf.gem :core => 'mruby-exit'     # Kernel#exit (not in the default gem box)
 end

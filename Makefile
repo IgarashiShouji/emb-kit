@@ -97,10 +97,14 @@ MRUBY_CONFIG_cross-aarch64 := mruby-config/raspi.rb
 # ------------------------------------------------------------------------------------------ common
 GEN     := build/gen
 TOOLS   := build/tools
+# the source paths in the objects (debug information, __FILE__) relative to the repository:
+# the binary does not change with the directory it is built in (also used by mruby-config/*.rb)
+PREFIX_MAP := -ffile-prefix-map=$(CURDIR)=.
 MRBC    := mruby/build/host/bin/mrbc
 HEADERS := $(wildcard Include/*.hpp)
 # self test copied next to each binary (build/<target>/test): run.sh, or run.bat for Windows
-TEST_SRC := $(wildcard test/*.rb) $(shell find test/data -type f)
+# (sorted: the order of find depends on the file system, and the archive must not change with it)
+TEST_SRC := $(sort $(wildcard test/*.rb)) $(sort $(shell find test/data -type f))
 COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help dist
@@ -248,7 +252,7 @@ $(1)_INC      := -I Include -I MyUtilities/Include \
                  -I $$($(1)_OXL_DIR)/_deps/pugixml_fetch-src/src \
                  -I $$($(1)_OXL_DIR)/_deps/miniz_fetch-src -I $$($(1)_OXL_DIR)/_deps/miniz_fetch-build \
                  -I QR-Code-generator/cpp -I lz4/lib -I $$($(1)_ICV_DIR)/include -I libgit2/include
-$(1)_CFLAGS   := -g -pipe $$($(1)_OPT) --input-charset=UTF-8 --exec-charset=UTF-8
+$(1)_CFLAGS   := -g -pipe $$($(1)_OPT) $(PREFIX_MAP) --input-charset=UTF-8 --exec-charset=UTF-8
 $(1)_CXXFLAGS := -std=c++17 $$($(1)_CFLAGS) $$($(1)_INC)
 $(1)_OBJS     := $$(addprefix $$($(1)_OBJDIR)/,$(COMMON_OBJS) $$($(1)_PLATFORM))
 
@@ -277,7 +281,8 @@ $$($(1)_BIN): $$($(1)_DBG)
 $$($(1)_OXL_LIB): $(OPENXLSX_STAMP)
 	cmake -S OpenXLSX -B $$($(1)_OXL_DIR) $$($(1)_TOOLCHAIN) -DCMAKE_BUILD_TYPE=Release \
 	      -DOPENXLSX_MONOLITHIC_LIBRARY=ON -DPREFER_STATIC=ON -DOPENXLSX_ENABLE_LTO=OFF \
-	      -DOPENXLSX_CREATE_DOCS=OFF -DOPENXLSX_BUILD_SAMPLES=OFF
+	      -DOPENXLSX_CREATE_DOCS=OFF -DOPENXLSX_BUILD_SAMPLES=OFF \
+	      -DCMAKE_C_FLAGS='$(PREFIX_MAP)' -DCMAKE_CXX_FLAGS='$(PREFIX_MAP)'
 	+cmake --build $$($(1)_OXL_DIR) --target bundling_target
 	touch $$@
 
@@ -285,7 +290,7 @@ $$($(1)_OXL_LIB): $(OPENXLSX_STAMP)
 # the release archive, built in build/<target>/libiconv
 $$($(1)_ICV_LIB): $(LIBICONV_STAMP)
 	mkdir -p $$($(1)_ICV_DIR)
-	cd $$($(1)_ICV_DIR) && CC=$$($(1)_CC) $(CURDIR)/libiconv/configure $$(if $$($(1)_HOST),--host=$$($(1)_HOST)) \
+	cd $$($(1)_ICV_DIR) && CC=$$($(1)_CC) CFLAGS='-g -O2 $(PREFIX_MAP)' $(CURDIR)/libiconv/configure $$(if $$($(1)_HOST),--host=$$($(1)_HOST)) \
 	      --enable-static --disable-shared --disable-nls -q
 	+$(MAKE) -s -C $$($(1)_ICV_DIR)
 	touch $$@
@@ -298,7 +303,8 @@ $$($(1)_GIT2_LIB): $(LIBGIT2_STAMP)
 	cmake -S libgit2 -B $$($(1)_GIT2_DIR) $$($(1)_TOOLCHAIN) -DCMAKE_BUILD_TYPE=Release \
 	      -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_CLI=OFF -DUSE_SSH=OFF -DUSE_HTTPS=OFF \
 	      -DUSE_GSSAPI=OFF -DUSE_SHA1=CollisionDetection -DUSE_SHA256=Builtin -DUSE_HTTP_PARSER=builtin \
-	      -DREGEX_BACKEND=builtin -DUSE_BUNDLED_ZLIB=ON
+	      -DREGEX_BACKEND=builtin -DUSE_BUNDLED_ZLIB=ON \
+	      -DCMAKE_C_FLAGS='$(PREFIX_MAP)' -DCMAKE_CXX_FLAGS='$(PREFIX_MAP)'
 	+cmake --build $$($(1)_GIT2_DIR)
 	touch $$@
 $$($(1)_OBJDIR)/mingw-git.o: $$($(1)_GIT2_LIB)

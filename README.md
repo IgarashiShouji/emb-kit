@@ -90,6 +90,8 @@ make help           # all targets and options
 Each target folder also gets `smon` (a symbolic link to `ekit`, or a copy of `ekit.exe`
 on Windows). The binary is stripped; `build/<target>/obj/ekit` (`ekit.exe`) is the same binary
 with the debug information (for gdb). The [self test](#self-test) is in the binary.
+The same source gives the same binaries wherever it is built: the source paths in the objects
+are relative to the repository (`-ffile-prefix-map`), and the files of the self test are sorted.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

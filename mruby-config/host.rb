@@ -16,6 +16,9 @@ MRuby::Build.new do |conf|
 #  conf.gem :github => 'mattn/mruby-onig-regexp'
   #conf.gem :git => 'git@github.com:mattn/mruby-onig-regexp.git', :branch => 'master', :options => '-v'
   conf.cc.defines << %w(MRB_UTF8_STRING)
+  # source paths relative to the repository (the same binary wherever it is built; see Makefile PREFIX_MAP)
+  conf.cc.flags  << "-ffile-prefix-map=#{File.dirname(MRUBY_ROOT)}=."
+  conf.cxx.flags << "-ffile-prefix-map=#{File.dirname(MRUBY_ROOT)}=."
 
   # include the GEM box (Regexp comes from mruby-regexp in it since mruby 4.1)
   conf.gembox 'default'

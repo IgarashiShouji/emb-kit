@@ -9,7 +9,8 @@ MRuby::CrossBuild.new("cross-mingw") do |conf|
   conf.ports :win                    # HAL ports of mruby-io, -socket, -dir, ... (mruby 4.1)
 
   conf.cc.command = "#{conf.host_target}-gcc"
-  conf.cc.flags = [ '-static', '-Os', '-pipe' ]
+  conf.cc.flags = [ '-static', '-Os', '-pipe', "-ffile-prefix-map=#{File.dirname(MRUBY_ROOT)}=." ]
+  conf.cxx.flags << "-ffile-prefix-map=#{File.dirname(MRUBY_ROOT)}=."
   conf.cc.defines << %w(MRB_UTF8_STRING)
 
   conf.archiver.command = "#{conf.host_target}-gcc-ar"
