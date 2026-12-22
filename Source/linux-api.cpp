@@ -34,6 +34,7 @@
 #include <linux/serial.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <termios.h>
@@ -146,11 +147,28 @@ SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
     /* O_NONBLOCK: do not wait for DCD on open */
     fd = ::open(name, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if(fd < 0)
-    {
+    {   /* EBUSY: another program holds the tty with TIOCEXCL */
         throw std::system_error(errno, std::system_category(), std::string("open: ") + name);
     }
+    bool excl = false;
     try
     {
+        /* #22: a port in use by another program (or opened twice in this one) is busy, before
+           the settings are touched. flock: ekit / smon and the programs that lock the tty, which
+           ever opened it first (root too). TIOCEXCL: any program that opens it later gets EBUSY
+           (except root). A program that opened it before without a lock is not found.
+           TIOCEXCL stays until the last close of the tty (a pty of socat is held open by socat):
+           close() clears it with TIOCNXCL. */
+        if(0 != ::flock(fd, LOCK_EX | LOCK_NB))
+        {
+            int err = (EWOULDBLOCK == errno) ? EBUSY : errno;
+            throw std::system_error(err, std::system_category(), std::string("open: ") + name);
+        }
+        if(0 != ::ioctl(fd, TIOCEXCL))
+        {
+            throw std::system_error(errno, std::system_category(), std::string("TIOCEXCL: ") + name);
+        }
+        excl = true;
         configure();
         int flags = ::fcntl(fd, F_GETFL);
         if((flags < 0) || (0 != ::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)))
@@ -160,6 +178,7 @@ SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
     }
     catch(...)
     {
+        if(excl) { ::ioctl(fd, TIOCNXCL); }      /* not when busy: the exclusion is the other program's */
         ::close(fd);
         fd = -1;
         throw;
@@ -273,6 +292,7 @@ void SerialControlLinux::close(void)
             uint8_t data[] = {"close"};
             auto wlen = ::write(wfd, data, sizeof(data));
         }
+        ::ioctl(fd, TIOCNXCL);                  /* #22: TIOCEXCL of the constructor */
         ::close(fd);
         fd = -1;
     }

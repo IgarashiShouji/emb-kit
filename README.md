@@ -1171,6 +1171,14 @@ and the ports opened before it are closed again. A script can rescue it and go o
 end
 ~~~
 
+A port in use by another program cannot be opened, so such a script goes on with the next port
+(`open: /dev/ttyUSB0: Device or resource busy`; on Windows `アクセスが拒否されました` / `Access is denied`).
+On Linux ekit locks the port (`flock`) and makes it exclusive (`TIOCEXCL`) while it is open:
+
+- another ekit / smon cannot open it, whichever was first (a second open in the same ekit neither);
+- any other program that opens it later gets `EBUSY` (except root);
+- a program that opened it before ekit without a lock (`cat`, some terminal programs) is not found.
+
 Errors in the C++ code of the other classes (BinEdit, OpenXLSX, ...) are raised as `RuntimeError` too.
 
 ### Gpio, I2c, Spi

@@ -77,6 +77,29 @@ else
       true
     end
   end
+  # issue #22: a port in use cannot be opened again (Linux: flock + TIOCEXCL; Windows: no sharing)
+  busy = $t_windows ? // : /busy/i
+  held = Smon.new(port_a)
+  begin
+    test_raise('busy: the same port twice: RuntimeError', RuntimeError, busy) { Smon.new(port_a) }
+    test('busy: ekit in a child process cannot open it', ->(r) { r[1] != 0 && r[0] =~ busy }) { t_ekit(%Q(send "#{port_a}" 0102)) }
+    if port_b
+      test('busy: skip the port in use, open the next one', [port_b]) do
+        opened = []
+        [port_a, port_b].each do |port|
+          begin
+            Smon.open(port) { |smon| opened.push(port) }
+          rescue RuntimeError
+            next
+          end
+        end
+        opened
+      end
+    end
+  ensure
+    held.close
+  end
+  test('busy: free again after close', :truthy) { Smon.new(port_a).close; true }
   # ekit send in a child process (the ports above are closed)
   if port_b.nil?
     test("ekit send (#{port_a} loop back)", /Send: 0102 .*--> 0102/) { t_ekit(%Q(send "#{port_a}" 0102))[0] }
