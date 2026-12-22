@@ -32,7 +32,8 @@ MRUBY_VERSION    := 4.1.1
 OPENXLSX_VERSION := v0.5.1
 QRCODE_VERSION   := v1.8.0
 LZ4_VERSION      := v1.11.1
-MYUTIL_VERSION   := 76d1095
+# MyUtilities: Rev1.00.00 (the commit; no tag)
+MYUTIL_VERSION   := 6aa9c56
 LIBGIT2_VERSION  := v1.9.8
 # libiconv: the release archive of GNU (checked with its SHA-256)
 LIBICONV_VERSION := 1.19
