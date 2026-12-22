@@ -155,6 +155,7 @@ int sub_ports(const std::string & cmd, const SubCommand & sub, int argc, char * 
     opts.add("all,a",  CmdOptions::NoArg, "serial ports, I2C buses and SPI devices (Linux)");
     opts.add("i2c",    CmdOptions::NoArg, "I2C buses (Linux; with --spi: both)");
     opts.add("spi",    CmdOptions::NoArg, "SPI devices (Linux; with --i2c: both)");
+    opts.add("open-list", CmdOptions::NoArg, "* in front of a port in use (Linux: with the processes; Windows: the port is opened for a moment)");
     if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
     std::list<std::string> list;
     if(opts.count("pipe")) { PipeList pipes; list = pipes.ref(); }
@@ -168,6 +169,7 @@ int sub_ports(const std::string & cmd, const SubCommand & sub, int argc, char * 
     }
     std::vector<std::regex> regs;
     for(auto & arg : opts.positional()) { regs.push_back(std::regex(arg)); }
+    std::list<std::string> matched;
     for(auto & name : list)
     {
         bool match = true;
@@ -175,8 +177,10 @@ int sub_ports(const std::string & cmd, const SubCommand & sub, int argc, char * 
         {
             if(!std::regex_search(name, reg)) { match = false; break; }
         }
-        if(match) { std::cout << name << std::endl; }
+        if(match) { matched.push_back(name); }
     }
+    if(opts.count("open-list") && !opts.count("pipe")) { matched = mark_open_ports(matched); }
+    for(auto & name : matched) { std::cout << name << std::endl; }
     return 0;
 }
 
@@ -710,7 +714,7 @@ const SubCommand sub_commands[] =
       "send / receive files with YMODEM (names and sizes; ekit ymodem -h: options)", sub_ymodem },
     { "edit",    "",        "",
       "binary command editor (type help in it)", sub_edit },
-    { "ports",   "comlist", "[--pipe | -a | --i2c | --spi] [REGEX...]",
+    { "ports",   "comlist", "[--pipe | -a | --i2c | --spi] [--open-list] [REGEX...]",
       "list the serial ports (or named pipes, I2C buses, SPI devices) that match every REGEX", sub_ports },
     { "crc",     "",        "[-t crc16|crc8|crc32|sum|xsum] HEX...",
       "check code of hex data (default: MODBUS CRC16)", sub_crc },

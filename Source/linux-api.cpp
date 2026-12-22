@@ -20,8 +20,10 @@
 #include <fstream>
 #include <iostream>
 #include <list>
+#include <map>
 #include <memory>
 #include <regex>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -459,6 +461,73 @@ std::list<std::string> spi_port_list(void)
     names.sort(natural_less);
     for(const auto & name : names) { list.push_back("spi:" + name.substr(6)); }
     return list;
+}
+
+namespace
+{
+    /* the device file of a line of the port list: "/dev/ttyUSB0: INFO" -> "/dev/ttyUSB0",
+       "i2c:1: NAME" -> "/dev/i2c-1", "spi:0.0" -> "/dev/spidev0.0" */
+    std::string port_device(const std::string & line)
+    {
+        if((0 == line.compare(0, 4, "i2c:")) || (0 == line.compare(0, 4, "spi:")))
+        {
+            auto end  = line.find(':', 4);
+            auto spec = line.substr(4, (end == std::string::npos) ? std::string::npos : end - 4);
+            return ((line[0] == 'i') ? "/dev/i2c-" : "/dev/spidev") + spec;
+        }
+        auto end = line.find(": ");
+        return line.substr(0, end);
+    }
+
+    /* device file -> "NAME PID" of the processes that have it open, in the order of the PIDs */
+    std::map<std::string, std::list<std::string>> open_devices(void)
+    {
+        std::map<unsigned long, std::string> procs;             /* PID -> /proc/PID */
+        std::error_code ec;
+        for(const auto & entry : std::filesystem::directory_iterator("/proc", ec))
+        {
+            auto name = entry.path().filename().string();
+            if(name.empty() || !std::all_of(name.begin(), name.end(), [](char c) { return isdigit(static_cast<unsigned char>(c)); })) { continue; }
+            procs[std::stoul(name)] = entry.path().string();
+        }
+        std::map<std::string, std::list<std::string>> users;
+        for(const auto & proc : procs)
+        {
+            std::set<std::string> devs;
+            std::error_code fec;                                /* other users' processes: permission denied */
+            for(const auto & fd : std::filesystem::directory_iterator(proc.second + "/fd", fec))
+            {
+                std::error_code lec;
+                auto target = std::filesystem::read_symlink(fd.path(), lec);
+                if(!lec && (0 == target.string().compare(0, 5, "/dev/"))) { devs.insert(target.string()); }
+            }
+            if(devs.empty()) { continue; }
+            auto comm = read_line(std::filesystem::path(proc.second) / "comm");
+            for(const auto & dev : devs) { users[dev].push_back(comm + " " + std::to_string(proc.first)); }
+        }
+        return users;
+    }
+}
+
+/**
+ * #23: "*" and the processes for a port in use, " " for the others
+ */
+std::list<std::string> mark_open_ports(const std::list<std::string> & list)
+{
+    auto users = open_devices();
+    std::list<std::string> result;
+    for(const auto & line : list)
+    {
+        std::error_code ec;
+        auto dev = std::filesystem::path(port_device(line));
+        auto real = std::filesystem::canonical(dev, ec);        /* a link in /dev/serial/by-id, ... */
+        auto it = users.find(ec ? dev.string() : real.string());
+        if(it == users.end()) { result.push_back(" " + line); continue; }
+        std::string who;
+        for(const auto & user : it->second) { who += (who.empty() ? "" : ", ") + user; }
+        result.push_back("*" + line + " (" + who + ")");
+    }
+    return result;
 }
 
 

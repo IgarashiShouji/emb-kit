@@ -38,5 +38,14 @@ public:
 std::list<std::string> i2c_port_list(void);
 std::list<std::string> spi_port_list(void);
 
+/**
+ * #23: the lines of a port list with a mark in front: "*" for a port in use, " " for the others.
+ * Linux: the processes that have the device open (/proc/PID/fd) are added after the line:
+ * "(ekit 1234)"; the processes of other users are seen only by root. i2c:N and spi:B.C are
+ * /dev/i2c-N and /dev/spidevB.C. Windows: the port is opened for a moment without sharing; it is
+ * in use if that is denied.
+ */
+std::list<std::string> mark_open_ports(const std::list<std::string> & list);
+
 
 #endif

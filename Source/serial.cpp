@@ -82,17 +82,19 @@ static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self)
     mrb_value arry = mrb_ary_new(mrb);
     mrb_int argc; mrb_value * argv;
     mrb_get_args(mrb, "*", &argv, &argc);
-    /* :all (serial ports, I2C buses, SPI devices), :i2c, :spi (#21); none: serial ports only */
-    bool serial = true, i2c = false, spi = false, sym = false;
+    /* :all (serial ports, I2C buses, SPI devices), :i2c, :spi (#21); none: serial ports only.
+       :open (#23): "*" in front of a port in use, " " for the others */
+    bool serial = true, i2c = false, spi = false, sym = false, mark = false;
     for(auto idx=0; idx < argc; idx++)
     {
         if(MRB_TT_SYMBOL != mrb_type(argv[idx])) { continue; }
         std::string kind(mrb_sym_name(mrb, mrb_symbol(argv[idx])));
+        if(kind == "open") { mark = true; continue; }
         if(!sym) { serial = false; sym = true; }
         if(kind == "all")      { serial = i2c = spi = true; }
         else if(kind == "i2c") { i2c = true; }
         else if(kind == "spi") { spi = true; }
-        else { throw std::invalid_argument("Smon.comlist: :" + kind + ": not :all, :i2c or :spi"); }
+        else { throw std::invalid_argument("Smon.comlist: :" + kind + ": not :all, :i2c, :spi or :open"); }
     }
     std::list<std::string> list;
     if(serial)
@@ -151,6 +153,7 @@ static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self)
             break;
         }
     }
+    if(mark) { list = mark_open_ports(list); }
     for(auto & str : list)
     {
         mrb_ary_push(mrb, arry , mrb_str_new_cstr(mrb, str.c_str()));

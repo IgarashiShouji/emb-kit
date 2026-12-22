@@ -16,6 +16,12 @@ test('comlist(:spi): spi:BUS.CS', :truthy) { Smon.comlist(:spi).all? { |l| l =~ 
 test('comlist(:i2c, :spi): both', :truthy) { Smon.comlist(:i2c, :spi) == Smon.comlist(:i2c) + Smon.comlist(:spi) }
 test('comlist(:all, REGEX): filtered', :truthy) { Smon.comlist(:all, 'i2c:') == Smon.comlist(:i2c) }
 test_raise('comlist(:usb): RuntimeError', RuntimeError, /:usb/) { Smon.comlist(:usb) }
+# issue #23: :open
+test('comlist(:open): the same ports with * or a space', :truthy) do
+  l = Smon.comlist(:open)
+  l.size == ports.size && l.all? { |x| x =~ /\A[* ]/ } && l.zip(ports).all? { |m, p| m[1..-1].start_with?(p) }
+end
+test('comlist(:all, :open): with I2C / SPI', :truthy) { Smon.comlist(:all, :open).size == Smon.comlist(:all).size }
 
 # issue #6: a port that does not open raises RuntimeError, and the script goes on
 no_port = $t_windows ? 'COM250' : '/dev/ttyEMBKIT-NONE'
@@ -98,6 +104,20 @@ else
     end
   ensure
     held.close
+  end
+  # issue #23: a port in the list that this ekit has open is marked (Linux: with ekit and the PID)
+  listed = ports.find { |l| l.sub(/: .*/, '') == port_a.sub(/,.*/, '') }
+  if listed.nil?
+    t_skip('comlist(:open): the open port', "#{port_a} is not in Smon.comlist")
+  else
+    mine = $t_windows ? /\A\*/ : /\A\*.* \(.*(ekit|smon)[^()]* \d+/
+    held = Smon.new(port_a)
+    begin
+      test('comlist(:open): the open port has *', mine) { Smon.comlist(:open).find { |l| l[1..-1].start_with?(listed) } }
+    ensure
+      held.close
+    end
+    test('comlist(:open): no * after close', /\A /) { Smon.comlist(:open).find { |l| l[1..-1].start_with?(listed) } }
   end
   test('busy: free again after close', :truthy) { Smon.new(port_a).close; true }
   # ekit send in a child process (the ports above are closed)

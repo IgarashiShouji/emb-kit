@@ -125,6 +125,26 @@ std::list<std::string> & ComList::ref(void)
 std::list<std::string> i2c_port_list(void) { return std::list<std::string>(); }
 std::list<std::string> spi_port_list(void) { return std::list<std::string>(); }
 
+/**
+ * #23: a port that cannot be opened without sharing (ERROR_ACCESS_DENIED) is in use: "*COM5: ...".
+ * The port is opened for a moment (DTR / RTS may change): only with --open-list / :open.
+ */
+std::list<std::string> mark_open_ports(const std::list<std::string> & list)
+{
+    std::list<std::string> result;
+    for(const auto & line : list)
+    {
+        std::string name = line.substr(0, line.find(':'));     /* "COM5: USB Serial Port (COM5)" */
+        std::string path = "\\\\.\\" + name;
+        HANDLE h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        bool busy = false;
+        if(INVALID_HANDLE_VALUE == h) { busy = (ERROR_ACCESS_DENIED == GetLastError()); }
+        else                          { CloseHandle(h); }
+        result.push_back((busy ? "*" : " ") + line);
+    }
+    return result;
+}
+
 
 /* --------------------------------------------------------------------------------<< PipeList >>-------------------------------------------------------------------------------- */
 /**

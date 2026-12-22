@@ -375,7 +375,7 @@ Use the x86_64 binary on 64-bit Windows; this one is for the old PCs.
 | `ekit xmodem send\|recv [options] PORT FILE` | [XMODEM file transfer](#file-transfer-xmodem-ymodem) | |
 | `ekit ymodem send\|recv [options] PORT FILE...\|[DIR]` | [YMODEM file transfer](#file-transfer-xmodem-ymodem) | |
 | `ekit edit` | [binary editor](#binary-editor-edit) | `smon -2`, `smon` |
-| `ekit ports [--pipe \| -a \| --i2c \| --spi] [REGEX...]` (`comlist`) | serial ports (or named pipes, I2C buses, SPI devices) | `--comlist`, `--pipelist` |
+| `ekit ports [--pipe \| -a \| --i2c \| --spi] [--open-list] [REGEX...]` (`comlist`) | serial ports (or named pipes, I2C buses, SPI devices) | `--comlist`, `--pipelist` |
 | `ekit crc [-t crc16\|crc8\|crc32\|sum\|xsum] HEX...` | check code | `-c`, `--crc8`, `-s` |
 | `ekit conv [-d] [-f FILE \| -x HEX] ARG...` | [hex data to values](#data-conversion-conv-csv-bin-hex2bin) | `-F`, `-f`; bin2format `-m conv` |
 | `ekit csv [-f FILE] FORMAT` | values (CSV) to hex data | bin2format `-m csv` |
@@ -465,6 +465,26 @@ spi:0.0
 spi:0.1
 spi:10.0
 ~~~
+
+`--open-list` marks the ports in use with `*` (the REGEX is matched before the mark, so `^/dev/ttyUSB` still works):
+
+~~~text
+$ ekit ports -a --open-list
+ /dev/ttyAMA0
+*/dev/ttyUSB0: FTDI_FT232R_USB_UART_A1B2C3 (ekit 1234)
+*i2c:1: Synopsys DesignWare I2C adapter (ekit 1240)
+ spi:0.0
+
+> ekit ports --open-list
+*COM5: USB Serial Port (COM5)
+ COM10: com0com - serial port emulator
+~~~
+
+| | Linux | Windows |
+| --- | --- | --- |
+| How | the processes that have the device open (`/proc/PID/fd`, as `fuser` / `lsof`); the port is not opened | the port is opened for a moment without sharing; in use if that is denied |
+| Shown | `*` and the programs with their PIDs (ekit itself too) | `*` only |
+| Note | the processes of other users are seen only by root | opening may change DTR / RTS (some boards reset); another program that opens the port in that moment fails |
 
 #### Output
 
@@ -562,6 +582,7 @@ ekit ymodem recv /dev/ttyUSB0,115200,none logs/
 | `ekit ports --pipe [REGEX...]` | pipe names | named pipes (Windows) |
 | `ekit ports -a [REGEX...]` | port names | serial ports, then I2C buses (`i2c:1: NAME`, NAME from /sys/class/i2c-dev) and SPI devices (`spi:0.0`, from /sys/class/spidev); Linux, nothing is added on Windows |
 | `ekit ports --i2c`, `--spi` | port names | I2C buses / SPI devices only (both with `--i2c --spi`) |
+| `ekit ports --open-list [REGEX...]` | port names with a mark | `*` in front of a port in use, a space in front of the others; can be used with `-a`, `--i2c`, `--spi` (see below) |
 | `ekit version` | version | versions of ekit and the libraries |
 | `ekit license` | license text | the license of ekit and of the software in it (`-t`: only those) |
 
@@ -1150,7 +1171,7 @@ end
 | --- | --- |
 | `Smon.open(ports) { \|smon\| ... }` | open the ports (same strings as the command line), run the block, and close |
 | `Smon.new(ports)` | open the ports; close them with `smon.close` |
-| `Smon.comlist`, `Smon.pipelist` | serial ports / named pipes; `Smon.comlist(:all)`: serial ports, I2C buses and SPI devices, `Smon.comlist(:i2c)`, `Smon.comlist(:spi)`: those only (Linux); strings after the symbols: regular expressions, as without them |
+| `Smon.comlist`, `Smon.pipelist` | serial ports / named pipes; `Smon.comlist(:all)`: serial ports, I2C buses and SPI devices, `Smon.comlist(:i2c)`, `Smon.comlist(:spi)`: those only (Linux); `:open`: `*` or a space in front, as `ekit ports --open-list` (e.g. `Smon.comlist(:all, :open)`); strings after the symbols: regular expressions, as without them |
 | `smon.send(idx, data)` | send hex or `tx:text` to the port |
 | `smon.read_wait(bin)` | wait for an event and read the data into `bin` |
 | `smon.timer(Smon::CTIMER, ms)` | periodic timer event |

@@ -17,6 +17,10 @@ test('ports -a: the serial ports, then i2c: and spi:', ->(r) { r[0][1] == 0 && r
 test('ports --i2c: i2c:BUS[: NAME]', ->(r) { r[1] == 0 && r[0].split("\n").all? { |l| l =~ /\Ai2c:\d+(: .*)?\z/ } }) { t_ekit('ports --i2c') }
 test('ports --spi: spi:BUS.CS', ->(r) { r[1] == 0 && r[0].split("\n").all? { |l| l =~ /\Aspi:\d+\.\d+\z/ } }) { t_ekit('ports --spi') }
 test('ports --i2c --spi: both', ->(r) { r[0][1] == 0 && r[0][0] == r[1][0] + r[2][0] }) { [t_ekit('ports --i2c --spi'), t_ekit('ports --i2c'), t_ekit('ports --spi')] }
+# issue #23: --open-list: "*" (in use, Linux: with the processes) or " " in front of the same lines
+t_unmark = ->(l) { l[0] == '*' ? l[1..-1].sub(/ \([^()]* \d+(, [^()]* \d+)*\)\z/, '') : l[1..-1] }
+test('ports --open-list: the same ports with * or a space', ->(r) { r[1][1] == 0 && r[1][0].split("\n").all? { |l| l =~ /\A[* ]/ } && r[1][0].split("\n").map { |l| t_unmark.(l) } == r[0][0].split("\n") }) { [t_ekit('ports'), t_ekit('ports --open-list')] }
+test('ports -a --open-list REGEX: filtered before the mark', ->(r) { r[1][1] == 0 && r[1][0].split("\n").map { |l| t_unmark.(l) } == r[0][0].split("\n") }) { [t_ekit('ports -a .'), t_ekit('ports -a --open-list .')] }
 test('help: aliases', ->(r) { r =~ /^  mon .*\(also: monitor\)$/ && r =~ /^  ports .*\(also: comlist\)$/ }) { t_ekit('help')[0] }
 test('license: MIT and the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AMIT License\n\nCopyright \(c\) 2018-[0-9]+ Shouji Igarashi\n/ && %w[mruby OpenXLSX pugixml miniz QR LZ4 libgit2].all? { |s| r[0] =~ /^#{s}/ } }) { t_ekit('license') }
 test('license -t: only the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AThird-party software in ekit\n/ && !r[0].include?('Shouji Igarashi\n') }) { t_ekit('license -t') }
