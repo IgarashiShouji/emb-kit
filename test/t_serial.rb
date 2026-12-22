@@ -5,6 +5,18 @@ t_group('serial')
 ports = Smon.comlist
 t_info('Smon.comlist', ports.empty? ? 'no port' : "#{ports.size} ports: #{ports.first(4).join(' ')}#{ports.size > 4 ? ' ...' : ''}")
 
+# issue #21: :all, :i2c, :spi (Linux; nothing is added on Windows)
+t_info('Smon.comlist(:i2c, :spi)', (l = Smon.comlist(:i2c, :spi)).empty? ? 'none' : l.join(' '))
+test('comlist(:all): the serial ports, then i2c: and spi:', :truthy) do
+  all = Smon.comlist(:all)
+  all.first(ports.size) == ports && all[ports.size..-1].all? { |l| l =~ /\A(i2c|spi):/ }
+end
+test('comlist(:i2c): i2c:BUS[: NAME]', :truthy) { Smon.comlist(:i2c).all? { |l| l =~ /\Ai2c:\d+(: .*)?\z/ } }
+test('comlist(:spi): spi:BUS.CS', :truthy) { Smon.comlist(:spi).all? { |l| l =~ /\Aspi:\d+\.\d+\z/ } }
+test('comlist(:i2c, :spi): both', :truthy) { Smon.comlist(:i2c, :spi) == Smon.comlist(:i2c) + Smon.comlist(:spi) }
+test('comlist(:all, REGEX): filtered', :truthy) { Smon.comlist(:all, 'i2c:') == Smon.comlist(:i2c) }
+test_raise('comlist(:usb): RuntimeError', RuntimeError, /:usb/) { Smon.comlist(:usb) }
+
 # issue #6: a port that does not open raises RuntimeError, and the script goes on
 no_port = $t_windows ? 'COM250' : '/dev/ttyEMBKIT-NONE'
 test_raise('open (no port): RuntimeError', RuntimeError, /#{no_port.split('/').last}/) { Smon.open(no_port) { |smon| } }

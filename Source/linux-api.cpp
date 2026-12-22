@@ -401,6 +401,46 @@ std::list<std::string> & ComList::ref(void)
     return list;
 }
 
+/**
+ * I2C buses: /sys/class/i2c-dev/i2c-N, as "i2c:N: NAME" (NAME: the name of the adapter)
+ */
+std::list<std::string> i2c_port_list(void)
+{
+    std::list<std::string> names, list;
+    std::error_code ec;
+    for(const auto & entry : std::filesystem::directory_iterator("/sys/class/i2c-dev", ec))
+    {
+        auto name = entry.path().filename().string();                      /* "i2c-1" */
+        if(0 == name.compare(0, 4, "i2c-")) { names.push_back(name); }
+    }
+    names.sort(natural_less);
+    for(const auto & name : names)
+    {
+        auto dir  = std::filesystem::path("/sys/class/i2c-dev") / name;
+        auto info = read_line(dir / "name");
+        if(info.empty()) { info = read_line(dir / "device" / "name"); }
+        list.push_back("i2c:" + name.substr(4) + (info.empty() ? "" : ": " + info));
+    }
+    return list;
+}
+
+/**
+ * SPI devices: /sys/class/spidev/spidevB.C, as "spi:B.C"
+ */
+std::list<std::string> spi_port_list(void)
+{
+    std::list<std::string> names, list;
+    std::error_code ec;
+    for(const auto & entry : std::filesystem::directory_iterator("/sys/class/spidev", ec))
+    {
+        auto name = entry.path().filename().string();                      /* "spidev0.0" */
+        if(0 == name.compare(0, 6, "spidev")) { names.push_back(name); }
+    }
+    names.sort(natural_less);
+    for(const auto & name : names) { list.push_back("spi:" + name.substr(6)); }
+    return list;
+}
+
 
 /* --------------------------------------------------------------------------------<< PipeList >>-------------------------------------------------------------------------------- */
 /**

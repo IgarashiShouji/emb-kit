@@ -16,6 +16,7 @@
 #include "PipeList.hpp"
 
 #include <chrono>
+#include <iostream>
 #include <list>
 #include <string>
 #include <thread>
@@ -119,6 +120,10 @@ std::list<std::string> & ComList::ref(void)
 {
     return list;
 }
+
+/* no I2C / SPI on Windows (#16) */
+std::list<std::string> i2c_port_list(void) { return std::list<std::string>(); }
+std::list<std::string> spi_port_list(void) { return std::list<std::string>(); }
 
 
 /* --------------------------------------------------------------------------------<< PipeList >>-------------------------------------------------------------------------------- */

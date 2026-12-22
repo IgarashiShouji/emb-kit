@@ -12,6 +12,11 @@ test('unknown sub command: status 1', ->(r) { r[1] == 1 && r[0].include?('unknow
 test('version', /\Aekit Revision [0-9.]+\n *mruby Revision/) { t_ekit('version')[0] }
 test('-v', /\Aekit Revision [0-9.]+\n/) { t_ekit('-v')[0] }
 test('comlist: the same as ports', ->(r) { r[0][1] == 0 && r[0] == r[1] }) { [t_ekit('comlist'), t_ekit('ports')] }
+# issue #21: I2C buses and SPI devices (Linux; nothing is added on Windows)
+test('ports -a: the serial ports, then i2c: and spi:', ->(r) { r[0][1] == 0 && r[1][1] == 0 && r[1][0].start_with?(r[0][0]) && r[1][0][r[0][0].size..-1].split("\n").all? { |l| l =~ /\A(i2c|spi):/ } }) { [t_ekit('ports'), t_ekit('ports -a')] }
+test('ports --i2c: i2c:BUS[: NAME]', ->(r) { r[1] == 0 && r[0].split("\n").all? { |l| l =~ /\Ai2c:\d+(: .*)?\z/ } }) { t_ekit('ports --i2c') }
+test('ports --spi: spi:BUS.CS', ->(r) { r[1] == 0 && r[0].split("\n").all? { |l| l =~ /\Aspi:\d+\.\d+\z/ } }) { t_ekit('ports --spi') }
+test('ports --i2c --spi: both', ->(r) { r[0][1] == 0 && r[0][0] == r[1][0] + r[2][0] }) { [t_ekit('ports --i2c --spi'), t_ekit('ports --i2c'), t_ekit('ports --spi')] }
 test('help: aliases', ->(r) { r =~ /^  mon .*\(also: monitor\)$/ && r =~ /^  ports .*\(also: comlist\)$/ }) { t_ekit('help')[0] }
 test('license: MIT and the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AMIT License\n\nCopyright \(c\) 2018-[0-9]+ Shouji Igarashi\n/ && %w[mruby OpenXLSX pugixml miniz QR LZ4 libgit2].all? { |s| r[0] =~ /^#{s}/ } }) { t_ekit('license') }
 test('license -t: only the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AThird-party software in ekit\n/ && !r[0].include?('Shouji Igarashi\n') }) { t_ekit('license -t') }

@@ -80,11 +80,28 @@ mrb_value Application::smon_init(mrb_state * mrb, mrb_value self)
 static mrb_value mrb_smon_comlist(mrb_state* mrb, mrb_value self)
 {
     mrb_value arry = mrb_ary_new(mrb);
-    ComList comlist;
-    std::list<std::string> list;
-    for(auto & name : comlist.ref()) { list.push_back(comlist_utf8(name)); }
     mrb_int argc; mrb_value * argv;
     mrb_get_args(mrb, "*", &argv, &argc);
+    /* :all (serial ports, I2C buses, SPI devices), :i2c, :spi (#21); none: serial ports only */
+    bool serial = true, i2c = false, spi = false, sym = false;
+    for(auto idx=0; idx < argc; idx++)
+    {
+        if(MRB_TT_SYMBOL != mrb_type(argv[idx])) { continue; }
+        std::string kind(mrb_sym_name(mrb, mrb_symbol(argv[idx])));
+        if(!sym) { serial = false; sym = true; }
+        if(kind == "all")      { serial = i2c = spi = true; }
+        else if(kind == "i2c") { i2c = true; }
+        else if(kind == "spi") { spi = true; }
+        else { throw std::invalid_argument("Smon.comlist: :" + kind + ": not :all, :i2c or :spi"); }
+    }
+    std::list<std::string> list;
+    if(serial)
+    {
+        ComList comlist;
+        for(auto & name : comlist.ref()) { list.push_back(comlist_utf8(name)); }
+    }
+    if(i2c) { list.splice(list.end(), i2c_port_list()); }
+    if(spi) { list.splice(list.end(), spi_port_list()); }
     for(auto idx=0; idx < argc; idx++)
     {
         switch(mrb_type(argv[idx]))

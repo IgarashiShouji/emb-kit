@@ -152,10 +152,20 @@ int sub_ports(const std::string & cmd, const SubCommand & sub, int argc, char * 
 {
     CmdOptions opts("options");
     opts.add("pipe,p", CmdOptions::NoArg, "named pipes instead of serial ports");
+    opts.add("all,a",  CmdOptions::NoArg, "serial ports, I2C buses and SPI devices (Linux)");
+    opts.add("i2c",    CmdOptions::NoArg, "I2C buses (Linux; with --spi: both)");
+    opts.add("spi",    CmdOptions::NoArg, "SPI devices (Linux; with --i2c: both)");
     if(!parse_options(opts, cmd, sub, argc, argv)) { return 0; }
     std::list<std::string> list;
     if(opts.count("pipe")) { PipeList pipes; list = pipes.ref(); }
-    else                   { ComList  ports; list = ports.ref(); }
+    else
+    {
+        bool all = opts.count("all") > 0;
+        bool i2c = all || opts.count("i2c"), spi = all || opts.count("spi");
+        if(all || (!i2c && !spi)) { ComList ports; list = ports.ref(); }
+        if(i2c) { list.splice(list.end(), i2c_port_list()); }
+        if(spi) { list.splice(list.end(), spi_port_list()); }
+    }
     std::vector<std::regex> regs;
     for(auto & arg : opts.positional()) { regs.push_back(std::regex(arg)); }
     for(auto & name : list)
@@ -700,8 +710,8 @@ const SubCommand sub_commands[] =
       "send / receive files with YMODEM (names and sizes; ekit ymodem -h: options)", sub_ymodem },
     { "edit",    "",        "",
       "binary command editor (type help in it)", sub_edit },
-    { "ports",   "comlist", "[--pipe] [REGEX...]",
-      "list the serial ports (or named pipes) that match every REGEX", sub_ports },
+    { "ports",   "comlist", "[--pipe | -a | --i2c | --spi] [REGEX...]",
+      "list the serial ports (or named pipes, I2C buses, SPI devices) that match every REGEX", sub_ports },
     { "crc",     "",        "[-t crc16|crc8|crc32|sum|xsum] HEX...",
       "check code of hex data (default: MODBUS CRC16)", sub_crc },
     { "conv",    "",        "[-d] [-f FILE | -x HEX] FORMAT|/REGEX/|s/REGEX/TEXT/|p/REGEX/TEXT/|/REGEX/:FORMAT...",
