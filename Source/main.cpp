@@ -39,7 +39,7 @@ extern const char    scripts_comp[];
 extern unsigned int  scripts_comp_size;
 }
 
-static const char *  SoftwareRevision = "1.00.09";
+static const char *  SoftwareRevision = "1.00.10";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */

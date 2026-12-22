@@ -54,7 +54,7 @@ public:
 
 protected:
     static std::runtime_error error(const std::string & msg, DWORD code);
-    static std::size_t transfer(HANDLE h, bool is_read, unsigned char * data, std::size_t size);
+    static std::size_t transfer(HANDLE h, bool is_read, unsigned char * data, std::size_t size, DWORD timeout_ms = INFINITE);
 };
 
 std::runtime_error SerialControlWin::error(const std::string & msg, DWORD code)
@@ -153,8 +153,12 @@ SerialControlWin::~SerialControlWin(void)
 
 /**
  * overlapped ReadFile / WriteFile and wait for completion
+ *
+ * timeout_ms: the longest wait (#25). A write to a port that does not take the data (com0com with
+ * the paired port closed, a flow control that never lets it go) would wait for ever: it is
+ * canceled (CancelIo: the I/O of this thread, on XP too) and the bytes written are returned.
  */
-std::size_t SerialControlWin::transfer(HANDLE h, bool is_read, unsigned char * data, std::size_t size)
+std::size_t SerialControlWin::transfer(HANDLE h, bool is_read, unsigned char * data, std::size_t size, DWORD timeout_ms)
 {
     OVERLAPPED ov;
     std::memset(&ov, 0, sizeof(ov));
@@ -171,9 +175,13 @@ std::size_t SerialControlWin::transfer(HANDLE h, bool is_read, unsigned char * d
         len = 0;
         if(ERROR_IO_PENDING == GetLastError())
         {   /* PurgeComm() in close() aborts the wait */
-            if(!GetOverlappedResult(h, &ov, &len, TRUE))
+            if((INFINITE != timeout_ms) && (WAIT_TIMEOUT == WaitForSingleObject(ov.hEvent, timeout_ms)))
             {
-                len = 0;
+                CancelIo(h);
+            }
+            if(!GetOverlappedResult(h, &ov, &len, TRUE))
+            {   /* canceled: len is what was done before (ERROR_OPERATION_ABORTED) */
+                if(ERROR_OPERATION_ABORTED != GetLastError()) { len = 0; }
             }
         }
     }
@@ -199,13 +207,25 @@ std::size_t SerialControlWin::send(unsigned char * data, std::size_t size)
     {
         setRTS(true);
         unsigned int send_time = (((bit_num * 1000000) / profile.baud) * size) + ((2 * 100000) / profile.baud);
+        /* #25: twice the time on the line and 1 s more, then the write is canceled */
+        DWORD limit_ms = static_cast<DWORD>((2ULL * send_time) / 1000 + 1000);
+        auto begin = std::chrono::steady_clock::now();
         while(wr_size < size)
         {
-            auto len = transfer(h, false, &(data[wr_size]), size - wr_size);
+            auto len = transfer(h, false, &(data[wr_size]), size - wr_size, limit_ms);
             if(0 == len) { break; }
             wr_size += len;
+            if(wr_size < size) { break; }   /* canceled */
         }
-        std::this_thread::sleep_for(std::chrono::microseconds(send_time));
+        /* RTS stays on until the data is on the line. A driver that takes the data at once (a UART):
+           the whole time; one that completes the write at the speed of the line (com0com with
+           EmuBR=yes): only what is left (#25: it waited twice the time, and a 1024 byte block at
+           1200 bps took 17 s, more than the 10 s time out of the XMODEM receiver) */
+        auto spent = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - begin).count();
+        if(spent < static_cast<long long>(send_time))
+        {
+            std::this_thread::sleep_for(std::chrono::microseconds(send_time - spent));
+        }
         setRTS(false);
     }
     return wr_size;

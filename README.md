@@ -562,7 +562,10 @@ ekit ymodem recv /dev/ttyUSB0,115200,none logs/
   YMODEM sends the size, and the receiver cuts the padding off.
 - The receiver of XMODEM asks with `C` (CRC) and falls back to the checksum after 3 tries;
   with the checksum, the sender sends 128 byte blocks.
-- A block left in the line from a stopped transfer is thrown away at the start.
+- A block left in the line from a stopped transfer is thrown away at the start: the receiver
+  throws away what is in the line before its first `C` / `NAK` (an old `EOT` was taken for an empty file).
+- Inside a block a gap of up to 5 s is taken (`BLOCK_GAP` in the script; XMODEM says 1 s): a virtual
+  port such as com0com with `EmuBR=yes` gives the data in bursts about 1 s apart, sometimes 2-3 s.
 - The exit status is 1 after an error (`error: ...`): no answer, too many retries, a cancel (`CAN`).
 - The work is done by an mruby script in the binary (`ekit run ekit:xymodem.rb xmodem|ymodem ...`).
   `-x DIR` writes it out, to change it for a device: `ekit run DIR/xymodem.rb xmodem send ...`.
@@ -1199,6 +1202,12 @@ On Linux ekit locks the port (`flock`) and makes it exclusive (`TIOCEXCL`) while
 - another ekit / smon cannot open it, whichever was first (a second open in the same ekit neither);
 - any other program that opens it later gets `EBUSY` (except root);
 - a program that opened it before ekit without a lock (`cat`, some terminal programs) is not found.
+
+On Windows a write that the port does not take (a flow control that never lets it go, or
+[com0com](https://com0com.sourceforge.net/) with `EmuBR=yes` and the paired port closed) is canceled
+after twice its time on the line and 1 s, so `send` and a script go on (#25; it waited for ever before).
+RTS stays on only for what is left of the time on the line after the write (a driver that completes
+the write at the speed of the line, such as com0com with `EmuBR=yes`, made it wait twice the time).
 
 Errors in the C++ code of the other classes (BinEdit, OpenXLSX, ...) are raised as `RuntimeError` too.
 

@@ -125,5 +125,8 @@ else
     test("ekit send (#{port_a} loop back)", /Send: 0102 .*--> 0102/) { t_ekit(%Q(send "#{port_a}" 0102))[0] }
   else
     test("ekit send (#{port_a}, no response)", /Send: 0102 .*No Recived/) { t_ekit(%Q(send "#{port_a}" 0102))[0] }
+    # issue #25: a write that the port does not take (com0com with EmuBR=yes and the paired port
+    # closed) is canceled after twice its time and 1 s; it waited for ever before
+    test("ekit send 64 bytes (#{port_b} closed): no hang", /Send: (00){64}/) { t_ekit(%Q(send "#{port_a}" #{'00' * 64}))[0] }
   end
 end

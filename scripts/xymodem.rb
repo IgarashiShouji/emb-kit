@@ -32,6 +32,8 @@ NAK = 0x15
 CAN = 0x18
 CRC_C = 0x43             # 'C': the receiver asks for CRC
 PAD = 0x1A
+BLOCK_GAP = 5000         # [ms] the longest gap inside a block (#25: com0com with EmuBR=yes gives the data
+                         # in bursts about 1 s apart, sometimes 2-3 s; XMODEM says 1 s)
 
 BLOCK_SIZES = { SOH => 128, STX => 1024, HEAD_256 => 256 }
 HEADS = { 128 => SOH, 1024 => STX, 256 => HEAD_256 }
@@ -282,7 +284,7 @@ class XYReceiver
     end
     size = BLOCK_SIZES[c]
     return [:bad] unless size
-    rest = @link.read(2 + size + (crc ? 2 : 1), 1000, true)   # the rest: no gap over 1 s
+    rest = @link.read(2 + size + (crc ? 2 : 1), BLOCK_GAP, true)   # the rest: no gap over BLOCK_GAP
     return [:bad] if rest.bytesize < 2 + size + (crc ? 2 : 1)
     num = rest.getbyte(0)
     return [:bad] if num != 0xFF - rest.getbyte(1)
@@ -297,6 +299,8 @@ class XYReceiver
   def start(want_crc, nums, again = nil)
     crc = want_crc
     tries = 0
+    @link.purge                   # bytes left in the line by an earlier transfer (#25: an old EOT was
+                                  # taken for an empty file); the sender waits for our C / NAK
     deadline = xy_now + @opt[:first]
     while xy_now < deadline
       crc = false if crc && want_crc && tries >= 3 && !@opt[:ymodem]   # the sender does not know CRC
