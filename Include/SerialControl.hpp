@@ -42,6 +42,7 @@ public:
         enum Parity     parity;
         enum StopBit    stop;
         bool            rtsctrl;
+        bool            lowlat;     /* Linux: ASYNC_LOW_LATENCY while open (USB serial: latency 1 ms; #7) */
     };
 
 public:

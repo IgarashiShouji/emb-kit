@@ -364,7 +364,7 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
     {
         cache[idx] = {idx, NONE, 0, nullptr };
     }
-    SerialControl::Profile info = { 1200, SerialControl::odd, SerialControl::one, true };
+    SerialControl::Profile info = { 1200, SerialControl::odd, SerialControl::one, true, true };
     std::vector<std::regex> regs;
     std::vector<std::function<void(std::string&)>> act;
     regs.push_back(std::regex("one",  std::regex::icase));
@@ -379,6 +379,7 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
     regs.push_back(std::regex("TO3=[0-9]+(\\.[0-9]+)?", std::regex::icase));
     regs.push_back(std::regex("rts(=(true|false))?", std::regex::icase));
     regs.push_back(std::regex("cpu=[0-9]+", std::regex::icase));
+    regs.push_back(std::regex("lowlat(=(true|false))?", std::regex::icase));
     regs.push_back(std::regex("[0-9]+", std::regex::icase));
     act.push_back( [&](std::string & arg) { info.stop = SerialControl::one;    } );
     act.push_back( [&](std::string & arg) { info.stop = SerialControl::two;    } );
@@ -391,6 +392,7 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
     }
     act.push_back( [&](std::string & arg) { info.rtsctrl = (std::regex_match(arg, std::regex("rts=false", std::regex::icase)) ? false : true); } );
     act.push_back( [&](std::string & arg) { cpu = stoi(arg.substr(4)); } );
+    act.push_back( [&](std::string & arg) { info.lowlat = !std::regex_match(arg, std::regex("lowlat=false", std::regex::icase)); } );
     act.push_back( [&](std::string & arg) { info.baud = stoi(arg); } );
     std::regex reg(",");
     std::unique_lock<std::mutex> lock(mtx);

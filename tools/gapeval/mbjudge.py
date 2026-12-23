@@ -1,7 +1,9 @@
 import csv, sys
 # mbjudge.py TAG...: 8 byte frames at 38400 judged by t1.5 / t3.5 (send-TAG-G.csv / recv-TAG-G.csv, G = 1 2)
+import os
+gaps = os.environ.get('GAPS', '1 2').split()
 for tag in sys.argv[1:]:
-    for g in (1, 2):
+    for g in gaps:
         try:
             send = list(csv.DictReader(open(f'send-{tag}-{g}.csv'))); recv = list(csv.DictReader(open(f'recv-{tag}-{g}.csv')))
         except FileNotFoundError:

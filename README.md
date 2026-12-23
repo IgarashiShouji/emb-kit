@@ -425,6 +425,7 @@ On Linux it can also be an [I2C or SPI device](#i2c-and-spi-ports-linux).
 | `GAP=ms` | gap time out: end of a frame; ms with up to one decimal (0.1 ms steps, e.g. `GAP=1.2`; more decimals are rounded) | `30` (or `-g`) |
 | `TO1=ms`, `TO2=ms`, `TO3=ms` | time out 1 / 2 / 3 after the last received byte (0.1 ms steps too) | `300`, `500`, `1000` (or `-t`, `--timer2`, `--timer3`) |
 | `cpu=N` | Linux: the receiver thread of the port runs on CPU `N` only, with `SCHED_FIFO` (see [frame gaps and real time](#frame-gaps-and-real-time-linux-raspberry-pi)); a message if it cannot be done | none |
+| `lowlat`, `lowlat=false` | Linux: the low latency flag of the port (`ASYNC_LOW_LATENCY`) while it is open, cleared again on close: a USB serial converter with an FTDI chip gives the data every 1 ms instead of every 16 ms (its latency timer); a driver without it is not touched | `lowlat` |
 
 The data bits are always 8, with no flow control.
 A setting that is not given takes the value of the port before it in the list
@@ -449,8 +450,28 @@ one read). 32 bits are 2.9 characters of 11 bits, between t1.5 and t3.5 at every
 itself cuts MODBUS RTU frames, and the gap that ekit sees between two frames is the gap on the
 line and the time of the next frame. At 38400 `GAP=1` .. `GAP=2` all cut the frames right
 (`GAP=1.2` is a good value). The PL011 of the Raspberry Pi 4 and earlier, and USB serial
-converters (an FTDI holds the data up to its latency timer, 16 ms by default), are not the same and
-were not measured.
+converters are not the same; the Raspberry Pi 4 and earlier were not measured (#26).
+
+**USB serial converters.** An FTDI chip (Linux `ftdi_sio`) keeps the received bytes for its latency
+timer, 16 ms by default: the program gets them in pieces about 16 ms apart, so no gap under some
+16 ms can be seen, and a long frame is cut inside. With the latency timer at 1 ms it gives them
+every 1 ms (the USB frame), at most about 1 ms late. On Linux ekit sets the low latency flag
+(`ASYNC_LOW_LATENCY`, any user may) while the port is open, which makes the latency timer 1 ms, and
+clears it on close (`lowlat=false`: not touched; `cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer`
+shows it). With the data coming every 1 ms, `GAP` must be over 1 ms and under the gap of the
+protocol: at 38400 `GAP=1.2` .. `GAP=1.5`. On Windows set the latency timer of the FTDI driver to 1 ms
+by hand: Device Manager, the COM port, Properties, Port Settings, Advanced, Latency Timer (msec).
+
+Measured with a RATOC USB-Serial Converter (FTDI, `0584:b026`) on the Raspberry Pi 5, TX and RX
+connected, 38400, 8 byte frames, judged by t1.5 / t3.5 (ekit 1.00.16):
+
+| Latency timer, GAP | split with a gap < t1.5 | merged with a gap >= t3.5 | split inside a frame |
+| --- | --- | --- | --- |
+| 16 ms (before 1.00.16), `GAP=2` .. `GAP=10` | 0 .. 1 / 20 | 109 .. 111 / 139 | about 25 / 200 |
+| 16 ms, `GAP=20` | 0 / 20 | 139 / 139 | 0 / 200 |
+| 1 ms, `GAP=1.2` or `GAP=1.5` | 0 / 20 | 0 / 139 | 0 / 200 |
+| 1 ms, `GAP=1.2` or `GAP=1.5`, load | 0 / 17 .. 18 | 0 / 142 .. 150 | 0 / 200 |
+| 1 ms, `GAP=2` | 0 / 20 | 47 / 139 | 0 / 200 |
 
 **Real time set up (Raspberry Pi; root once).** It keeps the receiver on time when the other CPUs
 are busy. The settings of the test Raspberry Pi 5 (Gentoo, kernel 6.6.21-v8-16k: `CONFIG_PREEMPT=y`,

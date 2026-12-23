@@ -13,7 +13,8 @@ README of ekit, "Frame gaps and real time"). They are not built by `make`.
 | `chunk.c` | `chunk PORT N [BAUD]`: writes N bytes to a looped back UART and shows when `read()` gets them |
 | `run-pty.sh`, `sweep.sh` | GAP 30 10 5 3 2 1 ms on a pty; `load`: a busy loop on every CPU |
 | `run-uart.sh`, `sweep-uart.sh` | the same on a UART with TX and RX connected |
-| `modbus.sh` | 8 byte frames at 38400 with `GAP=1` and `GAP=2` |
+| `modbus.sh`, `modbus2.sh` | 8 byte frames at 38400 with `GAP=1` and `GAP=2` (`modbus2.sh`: `GAPS="1.2 1.5"`; `mbjudge.py` takes `GAPS` too) |
+| `lowlat.c` | `lowlat PORT on\|off`: `ASYNC_LOW_LATENCY` of a port (FTDI: latency timer 1 ms), as ekit does since 1.00.16 |
 
 Build on the PC, e.g. for the Raspberry Pi:
 
