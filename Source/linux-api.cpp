@@ -10,6 +10,7 @@
 #include "SerialControl.hpp"
 #include "ComList.hpp"
 #include "PipeList.hpp"
+#include "pack.hpp"
 
 #include <algorithm>
 #include <array>
@@ -692,3 +693,56 @@ Core * Core::createObject(void)
     }
     return core;
 }
+/* --------------------------------------------------------------------------------<< pack: the OS parts >>-------------------------------------------------------------------------------- */
+namespace pack
+{
+
+bool random_bytes(void * buf, size_t size)
+{
+    int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if(fd < 0) { return false; }
+    auto p = static_cast<unsigned char *>(buf);
+    while(0 < size)
+    {
+        auto len = ::read(fd, p, size);
+        if(len < 0 && EINTR == errno) { continue; }
+        if(len <= 0) { ::close(fd); return false; }
+        p += len;
+        size -= static_cast<size_t>(len);
+    }
+    ::close(fd);
+    return true;
+}
+
+bool read_password(const std::string & prompt, std::string & out)
+{
+    if(!isatty(0))                                          { return false; }
+    if(0 != tcgetattr(0, &saved_termios))                   { return false; }
+    saved_termios_valid = 1;
+    struct termios t = saved_termios;
+    t.c_lflag &= ~(ECHO);                                   /* a line, not shown; ISIG stays: Ctrl-C still stops */
+    t.c_lflag |= ECHONL;
+    signal(SIGINT,  restore_termios_signal);
+    signal(SIGTERM, restore_termios_signal);
+    signal(SIGHUP,  restore_termios_signal);
+    signal(SIGQUIT, restore_termios_signal);
+    tcsetattr(0, TCSANOW, &t);
+    std::cerr << prompt << std::flush;
+    bool ok = static_cast<bool>(std::getline(std::cin, out));
+    restore_termios();
+    saved_termios_valid = 0;
+    signal(SIGINT,  SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGHUP,  SIG_DFL);
+    signal(SIGQUIT, SIG_DFL);
+    if(!ok) { std::cerr << std::endl; }
+    return ok;
+}
+
+std::string getenv_utf8(const char * name)
+{
+    const char * value = getenv(name);
+    return (nullptr != value) ? std::string(value) : std::string();
+}
+
+}   /* namespace pack */

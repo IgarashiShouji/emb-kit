@@ -39,7 +39,7 @@ extern const char    scripts_comp[];
 extern unsigned int  scripts_comp_size;
 }
 
-static const char *  SoftwareRevision = "1.00.11";
+static const char *  SoftwareRevision = "1.00.12";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -743,6 +743,7 @@ void print_version(const std::string & name)
     std::cout << "    OpenXLSX Revision " EMBKIT_OPENXLSX_VERSION << std::endl;
     std::cout << "    QR-Code-generator Revision " EMBKIT_QRCODE_VERSION << std::endl;
     std::cout << "    lz4 Revision " LZ4_VERSION_STRING << std::endl;
+    std::cout << "    Monocypher Revision " EMBKIT_MONO_VERSION << std::endl;
     std::cout << gitdiff::library_versions();
 }
 

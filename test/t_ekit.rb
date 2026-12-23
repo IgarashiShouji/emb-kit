@@ -22,7 +22,7 @@ t_unmark = ->(l) { l[0] == '*' ? l[1..-1].sub(/ \([^()]* \d+(, [^()]* \d+)*\)\z/
 test('ports --open-list: the same ports with * or a space', ->(r) { r[1][1] == 0 && r[1][0].split("\n").all? { |l| l =~ /\A[* ]/ } && r[1][0].split("\n").map { |l| t_unmark.(l) } == r[0][0].split("\n") }) { [t_ekit('ports'), t_ekit('ports --open-list')] }
 test('ports -a --open-list REGEX: filtered before the mark', ->(r) { r[1][1] == 0 && r[1][0].split("\n").map { |l| t_unmark.(l) } == r[0][0].split("\n") }) { [t_ekit('ports -a .'), t_ekit('ports -a --open-list .')] }
 test('help: aliases', ->(r) { r =~ /^  mon .*\(also: monitor\)$/ && r =~ /^  ports .*\(also: comlist\)$/ }) { t_ekit('help')[0] }
-test('license: MIT and the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AMIT License\n\nCopyright \(c\) 2018-[0-9]+ Shouji Igarashi\n/ && %w[mruby OpenXLSX pugixml miniz QR LZ4 libgit2].all? { |s| r[0] =~ /^#{s}/ } }) { t_ekit('license') }
+test('license: MIT and the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AMIT License\n\nCopyright \(c\) 2018-[0-9]+ Shouji Igarashi\n/ && %w[mruby OpenXLSX pugixml miniz QR LZ4 Monocypher libgit2].all? { |s| r[0] =~ /^#{s}/ } }) { t_ekit('license') }
 test('license -t: only the third party licenses', ->(r) { r[1] == 0 && r[0] =~ /\AThird-party software in ekit\n/ && !r[0].include?('Shouji Igarashi\n') }) { t_ekit('license -t') }
 test('test -l: the self test in the binary', ->(r) { r[1] == 0 && r[0] =~ /^run\.rb / && r[0] =~ /^t_ekit\.rb / && r[0] =~ /^data\// }) { t_ekit('test -l') }
 test('test -x DIR: write the scripts', ->(r) { r[1] == 0 && File.exist?(t_work('x/run.rb')) && File.exist?(t_work('x/data/bin-edit.txt')) }) { t_ekit("test -x #{t_work('x')}") }
@@ -81,3 +81,59 @@ test('pack -x DIR', ->(r) { r[1] == 0 && File.exist?(t_work('pkx/lib/a.rb')) && 
 test('pack: PACK must end with .lz4', ->(r) { r[1] == 1 && r[0].include?('ends with .lz4') }) { t_ekit("pack #{t_work('pk.bin')} #{t_work('pk')}") }
 test('run: not a pack', ->(r) { r[1] == 1 && r[0].include?('not a script pack') }) { t_ekit("run #{t_write('fake.lz4', 'puts 1')}") }
 test('pack -h: how to pack', ->(r) { r[1] == 0 && r[0].include?('ekit run app.lz4') }) { t_ekit('pack -h') }
+
+# encrypted pack (#8): Monocypher, XChaCha20-Poly1305 with a key of Argon2id of the password
+t_key_saved = ENV['EKIT_PACK_KEY']
+ENV.delete('EKIT_PACK_KEY')
+t_nul = $t_windows ? 'NUL' : '/dev/null'      # stdin not a terminal: no password prompt
+t_read_bin = ->(name) { File.open(t_work(name), 'rb') { |f| f.read } }
+test('pack -k: encrypted', ->(r) { r[1] == 0 && r[0].include?('5 files (4 scripts)') && r[0].include?(', encrypted') }) { t_ekit("pack -k ekit-test-key #{t_work('pke.lz4')} #{t_work('pk')}") }
+test('pack -k: no name nor source in the file', true) { d = t_read_bin.call('pke.lz4'); d[0, 4] == 'EKP2' && !d.include?('helper') && !d.include?('main.rb') && !d.include?('top') }
+test('pack -k: another salt each time', true) { t_ekit("pack -k ekit-test-key #{t_work('pke2.lz4')} #{t_work('pk')}"); t_read_bin.call('pke.lz4') != t_read_bin.call('pke2.lz4') }
+test('run -k PACK: the same as the plain pack', ["top\nmain lib [\"a\", \"-b\"]\n", 2]) { t_ekit("run -k ekit-test-key #{t_work('pke.lz4')} a -b") }
+test('run PACK: the password of EKIT_PACK_KEY', ["top\nmain lib []\n", 2]) do
+  ENV['EKIT_PACK_KEY'] = 'ekit-test-key'
+  r = t_ekit("run #{t_work('pke.lz4')}")
+  ENV.delete('EKIT_PACK_KEY')
+  r
+end
+test('smon -m PACK: the password of EKIT_PACK_KEY', ["top\nmain lib []\n", 2]) do
+  ENV['EKIT_PACK_KEY'] = 'ekit-test-key'
+  r = t_smon("-m #{t_work('pke.lz4')}")
+  ENV.delete('EKIT_PACK_KEY')
+  r
+end
+test('run -k: -k before EKIT_PACK_KEY', ["top\nmain lib []\n", 2]) do
+  ENV['EKIT_PACK_KEY'] = 'wrong-key'
+  r = t_ekit("run -k ekit-test-key #{t_work('pke.lz4')}")
+  ENV.delete('EKIT_PACK_KEY')
+  r
+end
+test('run -k: wrong password: status 1', ->(r) { r[1] == 1 && r[0].include?('wrong password') && !r[0].include?('top') }) { t_ekit("run -k wrong-key #{t_work('pke.lz4')}") }
+test('run -k: a changed byte: status 1', ->(r) { r[1] == 1 && r[0].include?('wrong password, or the file is broken') }) do
+  d = t_read_bin.call('pke.lz4')
+  d.setbyte(d.bytesize - 1, d.getbyte(d.bytesize - 1) ^ 1)
+  File.open(t_work('pke-bad.lz4'), 'wb') { |f| f.write(d) }
+  t_ekit("run -k ekit-test-key #{t_work('pke-bad.lz4')}")
+end
+test('run -k: a changed header: status 1', ->(r) { r[1] == 1 && r[0].include?('wrong password, or the file is broken') }) do
+  d = t_read_bin.call('pke.lz4')
+  d.setbyte(30, d.getbyte(30) ^ 1)          # in the salt
+  File.open(t_work('pke-bad2.lz4'), 'wb') { |f| f.write(d) }
+  t_ekit("run -k ekit-test-key #{t_work('pke-bad2.lz4')}")
+end
+test('run: no password and no terminal: status 1', ->(r) { r[1] == 1 && r[0].include?('no password') }) { t_ekit("run #{t_work('pke.lz4')} < #{t_nul}") }
+test('pack -l -k: the list', /\A00_top\.rb  \d+\nlib\/a\.rb  \d+\nmain\.rb  \d+\nnote\.txt  \d+  \(not run\)\nzz\.rb  \d+\n\z/) { t_ekit("pack -l -k ekit-test-key #{t_work('pke.lz4')}")[0] }
+test('pack -x -k DIR: the files', true) do
+  t_ekit("pack -x #{t_work('pkex')} -k ekit-test-key #{t_work('pke.lz4')}")
+  File.exist?(t_work('pkex/lib/a.rb')) && File.open(t_work('pkex/main.rb')) { |f| f.read } == File.open(t_work('pk/main.rb')) { |f| f.read }
+end
+test('pack -l: wrong password: status 1', ->(r) { r[1] == 1 && r[0].include?('wrong password') }) { t_ekit("pack -l -k wrong-key #{t_work('pke.lz4')}") }
+test('pack -e: the password of EKIT_PACK_KEY', ["top\nmain lib []\n", 2]) do
+  ENV['EKIT_PACK_KEY'] = 'ekit-test-key2'
+  t_ekit("pack -e #{t_work('pke3.lz4')} #{t_work('pk')}")
+  ENV.delete('EKIT_PACK_KEY')
+  t_ekit("run -k ekit-test-key2 #{t_work('pke3.lz4')}")
+end
+test('pack -e: no password and no terminal: status 1', ->(r) { r[1] == 1 && r[0].include?('no password') }) { t_ekit("pack -e #{t_work('pke4.lz4')} #{t_work('pk')} < #{t_nul}") }
+ENV['EKIT_PACK_KEY'] = t_key_saved if t_key_saved

@@ -137,9 +137,11 @@ int sub_run(const std::string & cmd, const SubCommand & sub, int argc, char * ar
 {
     CmdOptions opts("options");
     add_timer_options(opts);
+    opts.add("key,k", CmdOptions::String, "the password of an encrypted PACK.lz4 (else EKIT_PACK_KEY, else asked)");
     if(!parse_options(opts, cmd, sub, argc, argv, true)) { return 0; }
     auto & pos = opts.positional();
     if(pos.empty()) { return usage_error(cmd, sub, "no script"); }
+    if(opts.count("key")) { pack::set_key(gitdiff::arg_to_utf8(opts["key"].as<std::string>())); }
     CmdOptions app = smon_options(cmd);
     copy_timer_options(opts, app);
     app.set("mruby-script", pos[0]);
@@ -477,6 +479,14 @@ const char * pack_help =
     "  ekit pack -l app.lz4              list the files (\"not run\": not a .rb file)\n"
     "  ekit pack -x DIR app.lz4          write the files to DIR\n"
     "\n"
+    "Encrypted pack (the sources cannot be read without the password):\n"
+    "  ekit pack -k PASSWORD app.lz4 app/  encrypt with the password\n"
+    "  ekit pack -e app.lz4 app/           encrypt; the password from EKIT_PACK_KEY, else asked twice\n"
+    "  ekit run [-k PASSWORD] app.lz4      run, pack -l and pack -x need the password: -k, else\n"
+    "                                      EKIT_PACK_KEY, else it is asked on the terminal\n"
+    "The scripts are decrypted in memory only. It keeps the sources from being read in the file;\n"
+    "it does not keep them from a debugger on the running ekit.\n"
+    "\n"
     "Name the files for the order, e.g. 00_lib.rb, 10_main.rb (lib/x.rb comes before main.rb).\n"
     "Only the .rb files run; other files are kept in the pack (pack -x writes them).\n"
     "An error shows the script as app.lz4:main.rb:LINE.\n";
@@ -485,7 +495,9 @@ int sub_pack(const std::string & cmd, const SubCommand & sub, int argc, char * a
 {
     CmdOptions opts("options");
     opts.add("list,l",    CmdOptions::NoArg,  "list the files of PACK")
-        .add("extract,x", CmdOptions::String, "write the files of PACK to DIR");
+        .add("extract,x", CmdOptions::String, "write the files of PACK to DIR")
+        .add("encrypt,e", CmdOptions::NoArg,  "encrypt PACK (the password: EKIT_PACK_KEY, else asked twice)")
+        .add("key,k",     CmdOptions::String, "the password: encrypt PACK with it, or for -l / -x of an encrypted PACK");
     if(!parse_options(opts, cmd, sub, argc, argv))
     {
         std::cout << pack_help << std::endl;
@@ -494,6 +506,7 @@ int sub_pack(const std::string & cmd, const SubCommand & sub, int argc, char * a
     auto & pos = opts.positional();
     try
     {
+        if(opts.count("key")) { pack::set_key(gitdiff::arg_to_utf8(opts["key"].as<std::string>())); }
         if(opts.count("list") || opts.count("extract"))
         {
             if(1 != pos.size()) { return usage_error(cmd, sub, "give one PACK"); }
@@ -512,13 +525,15 @@ int sub_pack(const std::string & cmd, const SubCommand & sub, int argc, char * a
         if(!pack::has_pack_ext(pos[0])) { return usage_error(cmd, sub, "the name of PACK ends with .lz4: " + pos[0]); }
         auto files = pack::collect(std::vector<std::string>(pos.begin() + 1, pos.end()));
         auto data  = pack::encode(files);
+        bool encrypted = opts.count("encrypt") || opts.count("key");
+        if(encrypted) { data = pack::encrypt(data, pack::key(pos[0], true)); }
         std::ofstream fout(pos[0], std::ios::binary | std::ios::trunc);
         if(!fout.is_open()) { throw std::runtime_error("pack: write error: " + pos[0]); }
         fout.write(data.data(), static_cast<std::streamsize>(data.size()));
         if(!fout) { throw std::runtime_error("pack: write error: " + pos[0]); }
         size_t scripts = 0;
         for(auto & file : files) { if(pack::is_script(file.first)) { scripts ++; } }
-        std::cout << pos[0] << ": " << files.size() << " files (" << scripts << " scripts), " << data.size() << " bytes" << std::endl;
+        std::cout << pos[0] << ": " << files.size() << " files (" << scripts << " scripts), " << data.size() << " bytes" << (encrypted ? ", encrypted" : "") << std::endl;
         return 0;
     }
     catch(const std::exception & exp)

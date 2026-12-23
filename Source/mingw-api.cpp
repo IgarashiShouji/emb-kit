@@ -13,6 +13,7 @@
 #include "SerialControl.hpp"
 #include "ComList.hpp"
 #include "PipeList.hpp"
+#include "pack.hpp"
 
 #include <chrono>
 #include <iostream>
@@ -580,3 +581,74 @@ SerialControl * SerialControl::createObject(const std::string & name, SerialCont
     return new SerialControlWinAPI(name.c_str(), profile);
 }
 #endif
+/* --------------------------------------------------------------------------------<< pack: the OS parts >>-------------------------------------------------------------------------------- */
+/* RtlGenRandom (SystemFunction036 of advapi32.dll): on Windows XP too (BCryptGenRandom is Vista and later) */
+extern "C" BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG size);
+
+namespace pack
+{
+
+static std::string utf8_of(const std::wstring & w)
+{
+    if(w.empty()) { return std::string(); }
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), &out[0], len, nullptr, nullptr);
+    return out;
+}
+
+bool random_bytes(void * buf, size_t size)
+{
+    auto p = static_cast<unsigned char *>(buf);
+    while(0 < size)
+    {
+        ULONG len = (size < 0x10000) ? static_cast<ULONG>(size) : 0x10000;
+        if(!SystemFunction036(p, len)) { return false; }
+        p += len;
+        size -= len;
+    }
+    return true;
+}
+
+bool read_password(const std::string & prompt, std::string & out)
+{
+    HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    if(!GetConsoleMode(hIn, &mode))                         { return false; }    /* not a console (redirected) */
+    saved_console_mode  = mode;
+    saved_console_valid = true;
+    SetConsoleCtrlHandler(restore_console_ctrl, TRUE);
+    SetConsoleMode(hIn, (mode | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT) & ~ENABLE_ECHO_INPUT);
+    std::cerr << prompt << std::flush;
+    std::wstring line;
+    bool ok = false;
+    for(;;)
+    {
+        wchar_t buf[256];
+        DWORD len = 0;
+        if(!ReadConsoleW(hIn, buf, 256, &len, nullptr) || (0 == len)) { break; }
+        line.append(buf, len);
+        if(std::wstring::npos != line.find(L'\n')) { ok = true; break; }
+    }
+    restore_console_mode();
+    saved_console_valid = false;
+    SetConsoleCtrlHandler(restore_console_ctrl, FALSE);
+    std::cerr << std::endl;
+    auto end = line.find_first_of(L"\r\n");
+    if(std::wstring::npos != end) { line.erase(end); }
+    out = utf8_of(line);
+    return ok;
+}
+
+std::string getenv_utf8(const char * name)
+{
+    std::wstring wname(name, name + strlen(name));
+    DWORD size = GetEnvironmentVariableW(wname.c_str(), nullptr, 0);
+    if(0 == size) { return std::string(); }
+    std::wstring value(size, L'\0');
+    size = GetEnvironmentVariableW(wname.c_str(), &value[0], size);
+    value.resize(size);
+    return utf8_of(value);
+}
+
+}   /* namespace pack */

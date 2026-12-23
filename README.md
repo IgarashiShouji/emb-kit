@@ -34,6 +34,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
   - [smon command line](#smon-command-line)
 - [mruby scripting](#mruby-scripting)
   - [Script pack (`pack`)](#script-pack-pack)
+    - [Encrypted pack](#encrypted-pack)
 - [Known issues](#known-issues)
 - [Repository layout](#repository-layout)
 - [License](#license)
@@ -118,11 +119,12 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 | `OpenXLSX/` | <https://github.com/troldal/OpenXLSX> | v0.5.1 |
 | `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
 | `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
+| `Monocypher/` | <https://github.com/LoupVaillant/Monocypher> | 4.0.2 ([encrypted pack](#encrypted-pack)) |
 | `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 6aa9c56 (Rev1.00.00; only the header `Entity.hpp` for `CalcCRC16`, nothing of it is compiled or linked) |
 | `libgit2/` | <https://github.com/libgit2/libgit2> | v1.9.8 (Windows only) |
 | `libiconv/` | <https://ftp.gnu.org/gnu/libiconv/> | 1.19 (release archive, checked with its SHA-256) |
 
-The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ..., `MYUTIL_VERSION`).
+The versions are set at the top of the `Makefile` (`MRUBY_VERSION`, `OPENXLSX_VERSION`, ..., `MONO_VERSION`, `MYUTIL_VERSION`).
 After changing one, `make` checks out that version in the existing clone and rebuilds what uses it
 (`<directory>/.embkit-version` records the version that is checked out).
 
@@ -386,8 +388,8 @@ Use the x86_64 binary on 64-bit Windows; this one is for the old PCs.
 | `ekit spi [-s HZ] [-m MODE] DEVICE DATA [r:N]...` | [SPI](#gpio-i2c-spi-gpio-i2c-spi) (Linux) | |
 | `ekit gitdiff [options] A B [REGEX...]` | [diff of git revisions as SVG](#diff-of-git-revisions-as-svg-gitdiff) | |
 | `ekit qr TEXT` | QR code (SVG) | `-3` |
-| `ekit run [timer options] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) (`SCRIPT`: a `.rb` file or a [pack](#script-pack-pack)) | `-m` |
-| `ekit pack PACK.lz4 FILE\|DIR...`, `ekit pack -l\|-x DIR PACK` | [script pack](#script-pack-pack): scripts in one LZ4 file | |
+| `ekit run [timer options] [-k PASSWORD] SCRIPT[,SCRIPT...] [ARGS...]` | [mruby script](#mruby-scripting) (`SCRIPT`: a `.rb` file or a [pack](#script-pack-pack); `-k`: the password of an [encrypted pack](#encrypted-pack)) | `-m` |
+| `ekit pack [-k PASSWORD \| -e] PACK.lz4 FILE\|DIR...`, `ekit pack [-k PASSWORD] -l\|-x DIR PACK` | [script pack](#script-pack-pack): scripts in one LZ4 file, [encrypted](#encrypted-pack) with `-k` / `-e` | |
 | `ekit test [-l \| -x DIR \| -d DIR] [PORT_A [PORT_B]]` | [self test](#self-test) in the binary | |
 | `ekit version` (`-v`) | versions | `-v` |
 | `ekit license [-t]` | [license](#license) of ekit and of the software in it | |
@@ -872,6 +874,7 @@ smon.exe [Options]:
 ekit run script.rb [ARG...]
 ekit run lib.rb,test.rb [ARG...]    # several files, run in order
 ekit run app.lz4 [ARG...]           # a script pack (ekit pack): its .rb files in the order of the names
+ekit run -k PASSWORD app.lz4        # an encrypted script pack (ekit pack -k)
 ekit run -g 50 script.rb -x 1       # options of run before the script; -x 1 goes to the script
 ~~~
 
@@ -924,6 +927,33 @@ $ ekit pack -x DIR app.lz4              # write the files to DIR
 | help | `ekit pack -h` |
 
 The [self test](#self-test) in the binary is a pack too (`ekit test -x DIR` writes it).
+
+#### Encrypted pack
+
+A pack can be encrypted with a password, so that the scripts in a file given to others cannot be read
+without it. `ekit run` decrypts it in memory and runs it; nothing is written to the disk.
+
+~~~text
+$ ekit pack -k PASSWORD app.lz4 app/    # encrypt with the password
+app.lz4: 4 files (3 scripts), 244 bytes, encrypted
+$ ekit pack -e app.lz4 app/             # the password from EKIT_PACK_KEY, else asked twice (not shown)
+$ ekit run -k PASSWORD app.lz4 x -y     # run it
+$ ekit run app.lz4                      # the password from EKIT_PACK_KEY, else asked
+password for app.lz4:
+$ ekit pack -l -k PASSWORD app.lz4      # list and -x DIR need the password too
+~~~
+
+| Point | Meaning |
+| --- | --- |
+| password | `-k PASSWORD`, else the environment variable `EKIT_PACK_KEY` (a batch file need not have it on the command line), else asked on the terminal without echo; with no terminal (input redirected) and no password: an error. `smon -m app.lz4` takes `EKIT_PACK_KEY` or asks |
+| wrong password | `app.lz4: wrong password, or the file is broken` (status 1); a changed byte anywhere in the file gives the same error |
+| method | [Monocypher](https://monocypher.org/) 4.0.2: XChaCha20-Poly1305 (encryption and the check of the whole file); the key is Argon2id of the password (64 MiB, 3 passes) with a random salt; a new salt and nonce every time |
+| format | `EKP2`, the Argon2id settings, salt, nonce and MAC, then the encrypted plain pack (`EKP1`); see [`Include/pack.hpp`](Include/pack.hpp) |
+| platforms | the same file on all of them: a pack made on Linux runs on Windows (the password is taken as UTF-8) |
+
+What it keeps from being read: the scripts in the file. What it does not: the scripts in the memory of
+a running ekit (anyone who runs it with the password, or who can read its memory with a debugger, can
+get them). Do not use it for secrets that must not be read by the users of the tool.
 
 The built-in scripts are good examples:
 [`Source/default_script.rb`](Source/default_script.rb) (the serial monitor) and
