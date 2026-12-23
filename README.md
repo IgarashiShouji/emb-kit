@@ -932,6 +932,9 @@ The [self test](#self-test) in the binary is a pack too (`ekit test -x DIR` writ
 
 A pack can be encrypted with a password, so that the scripts in a file given to others cannot be read
 without it. `ekit run` decrypts it in memory and runs it; nothing is written to the disk.
+Only `-k` or `-e` encrypts: without them `ekit pack` makes a plain pack as before (`EKIT_PACK_KEY`
+alone does not encrypt). `ekit run`, `pack -l` and `pack -x` see from the file whether it is
+encrypted: a plain pack needs no password (`-k` is not used for it).
 
 ~~~text
 $ ekit pack -k PASSWORD app.lz4 app/    # encrypt with the password

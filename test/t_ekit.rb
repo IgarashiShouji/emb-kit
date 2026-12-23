@@ -136,4 +136,12 @@ test('pack -e: the password of EKIT_PACK_KEY', ["top\nmain lib []\n", 2]) do
   t_ekit("run -k ekit-test-key2 #{t_work('pke3.lz4')}")
 end
 test('pack -e: no password and no terminal: status 1', ->(r) { r[1] == 1 && r[0].include?('no password') }) { t_ekit("pack -e #{t_work('pke4.lz4')} #{t_work('pk')} < #{t_nul}") }
+test('pack without -k / -e: not encrypted, also with EKIT_PACK_KEY', true) do
+  ENV['EKIT_PACK_KEY'] = 'ekit-test-key'
+  r = t_ekit("pack #{t_work('pkp.lz4')} #{t_work('pk')}")
+  ENV.delete('EKIT_PACK_KEY')
+  r[1] == 0 && !r[0].include?('encrypted') && t_read_bin.call('pkp.lz4')[0, 4] == 'EKP1'
+end
+test('run -k PACK: a plain pack runs (-k not used)', ["top\nmain lib []\n", 2]) { t_ekit("run -k ekit-test-key #{t_work('pk.lz4')}") }
+test('run PACK: a plain pack needs no password (no terminal)', ["top\nmain lib []\n", 2]) { t_ekit("run #{t_work('pk.lz4')} < #{t_nul}") }
 ENV['EKIT_PACK_KEY'] = t_key_saved if t_key_saved
