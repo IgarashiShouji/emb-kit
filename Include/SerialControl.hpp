@@ -51,7 +51,15 @@ public:
     virtual bool rts_status(void) const = 0;
     virtual void setRTS(bool rts) = 0;
     virtual void close(void) = 0;
-    static void setHiPriorityThread(void);
+    /* #7: wait up to timeout_us (< 0: no limit) for data and read what is there (size at most):
+       1: data (len), 0: time out or wake(), -1: closed or an error, -2: not supported (use read) */
+    virtual int read_for(unsigned char * data, std::size_t size, long long timeout_us, std::size_t & len) { return -2; }
+    /* read_for() returns 0 now (another thread changed the time outs) */
+    virtual void wake(void) { }
+    virtual bool has_read_for(void) const { return false; }
+    /* the receiver thread: SCHED_FIFO (Linux) / time critical (Windows); cpu >= 0: on that CPU only.
+       false if it could not be done (Linux: no root and no rtprio, or no such CPU) */
+    static bool setHiPriorityThread(int cpu = -1);
 };
 
 

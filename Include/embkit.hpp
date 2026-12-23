@@ -63,8 +63,31 @@
 
 
 /**
+ * a time in ms with up to one decimal (#7): "30", "1.2" -> us (0.1 ms steps; more decimals are
+ * rounded to 0.1 ms). false if it is not a number.
+ */
+inline bool parse_ms(const std::string & text, size_t & us)
+{
+    static const std::regex reg("[0-9]+(\\.[0-9]+)?");
+    if(!std::regex_match(text, reg)) { return false; }
+    double ms = std::stod(text);
+    if(1e9 < ms) { return false; }
+    us = static_cast<size_t>(std::llround(ms * 10.0)) * 100;
+    return true;
+}
+
+/* us -> "30", "1.2" (ms) */
+inline std::string ms_text(size_t us)
+{
+    std::string text = std::to_string(us / 1000);
+    if(0 != (us % 1000) / 100) { text += "." + std::to_string((us % 1000) / 100); }
+    return text;
+}
+
+/**
  * One Shot Timer Control Class
  *
+ * the times are in us (#7), on the steady clock (system_clock of Windows XP has steps of 15.6 ms)
  */
 class OneShotTimer
 {
@@ -74,25 +97,25 @@ private:
     std::atomic<unsigned int>               idx;
     std::vector<size_t>                     timer;
     std::function<void(size_t)>             act;
-    std::atomic<std::chrono::system_clock::time_point> begin;
+    std::atomic<std::chrono::steady_clock::time_point> begin;
     std::thread                             task;
     std::mutex                              mtx;        /*! mutex object                */
 private:
     inline void start(void);
-    inline unsigned long int get_timeout_tick(std::chrono::system_clock::time_point now) const;
+    inline unsigned long int get_timeout_tick(std::chrono::steady_clock::time_point now) const;
 public:
     inline OneShotTimer(std::vector<size_t> & timer_list, std::function<void(size_t)> callback);
     inline ~OneShotTimer();
     inline void restart(void);
     inline void stop(void);
 };
-inline unsigned long int OneShotTimer::get_timeout_tick(std::chrono::system_clock::time_point now) const
+inline unsigned long int OneShotTimer::get_timeout_tick(std::chrono::steady_clock::time_point now) const
 {
     if(idx.load() < timer.size())
     {
-        auto interval = std::chrono::duration_cast<std::chrono::milliseconds>(now - begin.load()).count();
+        auto interval = std::chrono::duration_cast<std::chrono::microseconds>(now - begin.load()).count();
         auto timeout_value = timer[idx.load()];
-        if(interval < timeout_value) { return (timeout_value - interval); }
+        if(interval < static_cast<long long>(timeout_value)) { return (timeout_value - interval); }
     }
     return 0;
 }
@@ -106,11 +129,11 @@ inline void OneShotTimer::start(void)
             auto max = timer.size();
             if(idx.load() < max)
             {
-                auto now = std::chrono::system_clock::now();
+                auto now = std::chrono::steady_clock::now();
                 auto tick = this->get_timeout_tick(now);
                 if(tick < timer[0])
                 {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(tick));
+                    std::this_thread::sleep_for(std::chrono::microseconds(tick));
                     if(running.load())
                     {
                         std::lock_guard<std::mutex> lock(mtx);
@@ -125,14 +148,14 @@ inline void OneShotTimer::start(void)
                 }
                 else
                 {
-                    if(200 < timer[0])  { std::this_thread::sleep_for(std::chrono::milliseconds(200));      }
-                    else                { std::this_thread::sleep_for(std::chrono::milliseconds(timer[0])); }
+                    if(200000 < timer[0]) { std::this_thread::sleep_for(std::chrono::microseconds(200000));   }
+                    else                  { std::this_thread::sleep_for(std::chrono::microseconds(timer[0])); }
                 }
             }
             else
             {
-                if(200 < timer[0]) { std::this_thread::sleep_for(std::chrono::milliseconds(200));      }
-                else               { std::this_thread::sleep_for(std::chrono::milliseconds(timer[0])); }
+                if(200000 < timer[0]) { std::this_thread::sleep_for(std::chrono::microseconds(200000));   }
+                else                  { std::this_thread::sleep_for(std::chrono::microseconds(timer[0])); }
             }
         }
         running.store(false);
@@ -146,7 +169,7 @@ inline void OneShotTimer::restart(void)
     std::lock_guard<std::mutex> lock(mtx);
     this->id ++;
     this->idx.store(timer.size());
-    begin.store(std::chrono::system_clock::now());
+    begin.store(std::chrono::steady_clock::now());
     if(!running.load())
     {
         if(task.joinable()) { task.join(); }
@@ -162,7 +185,7 @@ inline void OneShotTimer::stop(void)
     if(task.joinable()) { task.join(); }
 }
 inline OneShotTimer::OneShotTimer(std::vector<size_t> & timer_list, std::function<void(size_t)> callback)
-  : id(0), running(true), idx(0), timer(timer_list), act(callback), begin(std::chrono::system_clock::now())
+  : id(0), running(true), idx(0), timer(timer_list), act(callback), begin(std::chrono::steady_clock::now())
 {
     start();
 }
@@ -420,7 +443,9 @@ protected:
     std::mutex                      mtx;
     std::condition_variable         cond;
     std::list<ReciveInfo>           rcv_cache;
-    std::vector<size_t>             timer;
+    std::vector<size_t>             timer;          /* GAP, TO1 .. TO3 [us] of the port being opened */
+    int                             cpu;            /* cpu=N of the port being opened (-1: none) */
+    std::vector<unsigned int>       restart;        /* send(): the time outs again from now (read_for ports) */
 public:
     SerialMonitor(mrb_value & self, std::list<std::string> & ports, std::vector<size_t> & timer_def);
     virtual ~SerialMonitor(void);
@@ -429,6 +454,7 @@ public:
     SerialMonitor::ReciveInfo read(BinaryControl & bin);
     SerialMonitor::State read_wait(BinaryControl & bin);
     void reciver(size_t id);
+    void reciver_for(size_t idx, const std::vector<size_t> & timer, std::function<void(size_t)> fire);
     void user_timer(int mode, unsigned int tick);
     inline void set_sync(SerialMonitor::Sync * sync);
     inline SerialMonitor::ReciveInfo refInfo(void);
@@ -902,10 +928,10 @@ public:
       : mrb_main(nullptr), prog(program), opts(optmap), args(arg), timer(4), id(1), core(nullptr)
     {
         obj = this;
-        timer[0] =   30;
-        timer[1] =  300;
-        timer[2] =  500;
-        timer[3] = 1000;
+        timer[0] =   30000;     /* [us] (#7) */
+        timer[1] =  300000;
+        timer[2] =  500000;
+        timer[3] = 1000000;
         is_gets.store(false);
         is_cin_open.store(true);
         core = Core::createObject();

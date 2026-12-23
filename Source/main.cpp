@@ -39,7 +39,7 @@ extern const char    scripts_comp[];
 extern unsigned int  scripts_comp_size;
 }
 
-static const char *  SoftwareRevision = "1.00.13";
+static const char *  SoftwareRevision = "1.00.14";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -95,10 +95,16 @@ mrb_value Application::core_get_opts(mrb_state * mrb, mrb_value self)
     mrb_value hash = mrb_hash_new(mrb);
     if(opts.count("comlist"))          { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "comlist"),          mrb_bool_value(true)); }
     if(opts.count("pipelist"))         { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "pipelist"),         mrb_bool_value(true)); }
-    if(opts.count("gap"))              { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "gap"),              mrb_int_value(mrb,     opts["gap"].as<unsigned int>()));                      }
-    if(opts.count("timer"))            { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "timer"),            mrb_int_value(mrb,     opts["timer"].as<unsigned int>()));                    }
-    if(opts.count("timer2"))           { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "timer2"),           mrb_int_value(mrb,     opts["timer2"].as<unsigned int>()));                   }
-    if(opts.count("timer3"))           { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "timer3"),           mrb_int_value(mrb,     opts["timer3"].as<unsigned int>()));                   }
+    {   /* the times [ms]: an Integer, or a Float with a decimal (1.2) */
+        const char * names[] = { "gap", "timer", "timer2", "timer3" };
+        for(size_t t_idx = 0; t_idx < 4; t_idx ++)
+        {
+            size_t us = 0;
+            if(!opts.count(names[t_idx]) || !parse_ms(opts[names[t_idx]].as<std::string>(), us)) { continue; }
+            mrb_value v = (0 == us % 1000) ? mrb_int_value(mrb, static_cast<mrb_int>(us / 1000)) : mrb_float_value(mrb, us / 1000.0);
+            mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, names[t_idx]), v);
+        }
+    }
     if(opts.count("crc"))              { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "crc"),              mrb_str_new_cstr(mrb, (opts["crc"].as<std::string>()).c_str()));              }
     if(opts.count("crc8"))             { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "crc8"),             mrb_str_new_cstr(mrb, (opts["crc8"].as<std::string>()).c_str()));             }
     if(opts.count("sum"))              { mrb_hash_set(mrb, hash, mrb_str_new_cstr(mrb, "sum"),              mrb_str_new_cstr(mrb, (opts["sum"].as<std::string>()).c_str()));              }
@@ -259,25 +265,18 @@ bool Application::script_result(mrb_state * mrb, mrbc_context * ctx, int & statu
 int Application::main(void)
 {
     int status = 0;
-    if(opts.count("gap"))
-    {
-        unsigned int val = opts["gap"].as<unsigned int>();
-        timer[0] = val;
-    }
-    if(opts.count("timer"))
-    {
-        unsigned int val = opts["timer"].as<unsigned int>();
-        timer[1] = val;
-    }
-    if(opts.count("timer2"))
-    {
-        unsigned int val = opts["timer2"].as<unsigned int>();
-        timer[2] = val;
-    }
-    if(opts.count("timer3"))
-    {
-        unsigned int val = opts["timer3"].as<unsigned int>();
-        timer[3] = val;
+    {   /* #7: [ms], 0.1 ms steps (-g 1.2); kept in us */
+        const char * names[] = { "gap", "timer", "timer2", "timer3" };
+        for(size_t t_idx = 0; t_idx < 4; t_idx ++)
+        {
+            if(!opts.count(names[t_idx])) { continue; }
+            auto text = opts[names[t_idx]].as<std::string>();
+            if(!parse_ms(text, timer[t_idx]))
+            {
+                fprintf(stderr, "--%s: not a time in ms: %s (e.g. 30 or 1.2)\n", names[t_idx], text.c_str());
+                return 1;
+            }
+        }
     }
     mrb_state * mrb = mrb_open();
     if( nullptr != mrb )
@@ -717,10 +716,10 @@ CmdOptions smon_options(const std::string & caption)
     CmdOptions desc(caption);
     desc.add("comlist",          CmdOptions::NoArg,  "print com port list"                             )
         .add("pipelist",         CmdOptions::NoArg,  "print pipe name list"                            )
-        .add("gap,g",            CmdOptions::UInt,   "time out tick. Default   30 ( 30 [ms])"          )
-        .add("timer,t",          CmdOptions::UInt,   "time out tick. Default  300 (300 [ms])"          )
-        .add("timer2",           CmdOptions::UInt,   "time out tick. Default  500 (500 [ms])"          )
-        .add("timer3",           CmdOptions::UInt,   "time out tick. Default 1000 (  1 [s])"           )
+        .add("gap,g",            CmdOptions::String, "time out tick. Default   30 ( 30 [ms]; 0.1 ms steps, e.g. 1.2)")
+        .add("timer,t",          CmdOptions::String, "time out tick. Default  300 (300 [ms])"          )
+        .add("timer2",           CmdOptions::String, "time out tick. Default  500 (500 [ms])"          )
+        .add("timer3",           CmdOptions::String, "time out tick. Default 1000 (  1 [s])"           )
         .add("crc,c",            CmdOptions::String, "calclate modbus RTU CRC"                         )
         .add("crc8",             CmdOptions::String, "calclate CRC8"                                   )
         .add("sum,s",            CmdOptions::String, "calclate checksum of XOR"                        )

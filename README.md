@@ -24,6 +24,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
 - [Usage](#usage)
   - [Sub commands](#sub-commands)
   - [Serial monitor (`mon`)](#serial-monitor-mon)
+    - [Frame gaps and real time](#frame-gaps-and-real-time-linux-raspberry-pi)
   - [One shot send (`send`)](#one-shot-send-send)
   - [File transfer (`xmodem`, `ymodem`)](#file-transfer-xmodem-ymodem)
   - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
@@ -421,12 +422,68 @@ On Linux it can also be an [I2C or SPI device](#i2c-and-spi-ports-linux).
 | `none`, `even`, `odd` | parity | `odd` |
 | `one`, `two` | stop bits | `one` |
 | `rts`, `rts=true`, `rts=false` | RTS control: RTS is on while sending, and off while receiving | `rts=true` |
-| `GAP=ms` | gap time out: end of a frame | `30` (or `-g`) |
-| `TO1=ms`, `TO2=ms`, `TO3=ms` | time out 1 / 2 / 3 after the last received byte | `300`, `500`, `1000` (or `-t`, `--timer2`, `--timer3`) |
+| `GAP=ms` | gap time out: end of a frame; ms with up to one decimal (0.1 ms steps, e.g. `GAP=1.2`; more decimals are rounded) | `30` (or `-g`) |
+| `TO1=ms`, `TO2=ms`, `TO3=ms` | time out 1 / 2 / 3 after the last received byte (0.1 ms steps too) | `300`, `500`, `1000` (or `-t`, `--timer2`, `--timer3`) |
+| `cpu=N` | Linux: the receiver thread of the port runs on CPU `N` only, with `SCHED_FIFO` (see [frame gaps and real time](#frame-gaps-and-real-time-linux-raspberry-pi)); a message if it cannot be done | none |
 
 The data bits are always 8, with no flow control.
 A setting that is not given takes the value of the port before it in the list
 (the first port takes the default).
+
+#### Frame gaps and real time (Linux, Raspberry Pi)
+
+A frame ends when no byte comes for `GAP` ms (#7). How well the frames are cut depends on the
+platform; the Raspberry Pi is the one to use for a protocol with short gaps such as MODBUS RTU
+(at 38400 bps: 0.75 ms at most inside a frame (t1.5), 1.75 ms at least between frames (t3.5)).
+
+| Platform | How the gap is found | Accuracy (measured, `tools/gapeval`) |
+| --- | --- | --- |
+| Linux, Raspberry Pi | the receiver thread waits for the data and the time out together (`ppoll`, us) and reads all the bytes that are there: data that is there is never taken for a gap | the GAP event comes +0.06 ms (median) after the gap; +0.01 ms with `cpu=N` below |
+| Windows 10 / 11 | a timer thread (`Sleep`, about 15.6 ms steps) | up to about 16 ms late |
+| Windows XP | the same; XP is left as it is | about +-15 ms: not for gaps under some 50 ms |
+
+The UART of the Raspberry Pi 5 (`/dev/ttyAMA0`, RP1) gives the received bytes to the program
+32 bit times after the last byte (its idle time out): 1200 bps +26.7 ms, 9600 +3.33 ms, 19200
++1.67 ms, 38400 +0.83 ms, 115200 +0.28 ms; a whole frame comes in one piece (300 bytes at 38400 in
+one read). 32 bits are 2.9 characters of 11 bits, between t1.5 and t3.5 at every speed: the UART
+itself cuts MODBUS RTU frames, and the gap that ekit sees between two frames is the gap on the
+line and the time of the next frame. At 38400 `GAP=1` .. `GAP=2` all cut the frames right
+(`GAP=1.2` is a good value). The PL011 of the Raspberry Pi 4 and earlier, and USB serial
+converters (an FTDI holds the data up to its latency timer, 16 ms by default), are not the same and
+were not measured.
+
+**Real time set up (Raspberry Pi; root once).** It keeps the receiver on time when the other CPUs
+are busy. The settings of the test Raspberry Pi 5 (Gentoo, kernel 6.6.21-v8-16k: `CONFIG_PREEMPT=y`,
+`CONFIG_CPU_ISOLATION=y`, no `CONFIG_NO_HZ_FULL`, no `CONFIG_RCU_NOCB_CPU`):
+
+| Step | Setting | Check |
+| --- | --- | --- |
+| 1. SCHED_FIFO without root | `/etc/security/limits.d/30-ekit-rtprio.conf`: `@dialout - rtprio 95` (the users that may open serial ports; PAM must use `pam_limits`, as `system-auth` of Gentoo does); a new login | `ulimit -r` gives `95` |
+| 2. one CPU for the receiver | `/boot/cmdline.txt` (one line): add `isolcpus=3 irqaffinity=0-2`; reboot. The other programs and the interrupts stay on CPU 0 .. 2 | `cat /sys/devices/system/cpu/isolated` gives `3`; `nproc` gives `3` |
+| 3. the port | `cpu=3` after the port: `ekit mon /dev/ttyAMA0,38400,none,one,GAP=1.2,cpu=3` | `ps -eLo tid,psr,cls,rtprio,comm \| grep ekit`: one thread `3 FF 95` |
+| (4.) not needed | `echo f > /sys/devices/virtual/workqueue/cpumask` (kernel workers on CPU 3 too; lost at a reboot) | no effect was measured |
+
+`cpu=N` alone (no isolation) also works: the thread is put on that CPU with SCHED_FIFO. If SCHED_FIFO
+or the CPU is not allowed, a line says so on stderr and the port works as without it.
+`nohz_full` and `rcu_nocbs` need a kernel built with them; they were not used.
+
+Do not run a busy loop with SCHED_FIFO on the other CPUs: it keeps the kernel worker that gives
+the received data to the programs from running (a test program did so: the data came only once a
+second, when the RT throttling let the worker run).
+
+Measured on the Raspberry Pi 5 (ttyAMA0 with TX and RX connected, 38400, 8 byte frames, the gaps
+judged by t1.5 / t3.5; "load": a busy loop on every CPU that the other programs may use):
+
+| ekit, set up | `GAP=1`: merged frames (gap >= t3.5) | `GAP=2`: merged frames | split inside a frame |
+| --- | --- | --- | --- |
+| 1.00.12, no set up, load | 3 / 145 | 1 / 149 | 0 |
+| 1.00.14, no set up, load | 1 / 144 | 1 / 143 | 0 |
+| 1.00.14, steps 1 .. 3, load | 0 / 144 | 0 / 152 | 0 |
+| 1.00.14, steps 1 .. 4, load | 0 / 151 | 0 / 147 | 0 |
+| any of them, no load | 0 / 139 | 0 / 139 | 0 |
+
+`tools/gapeval` has the programs of these measurements (a sender with exact gaps, the receiver
+script, the analysis); see its README.
 
 #### I2C and SPI ports (Linux)
 
@@ -843,7 +900,7 @@ smon [options] [port...]
 smon.exe [Options]:
   --comlist                 print com port list
   --pipelist                print pipe name list
-  -g [ --gap ] arg          time out tick. Default   30 ( 30 [ms])
+  -g [ --gap ] arg          time out tick. Default   30 ( 30 [ms]; 0.1 ms steps, e.g. 1.2)
   -t [ --timer ] arg        time out tick. Default  300 (300 [ms])
   --timer2 arg              time out tick. Default  500 (500 [ms])
   --timer3 arg              time out tick. Default 1000 (  1 [s])
@@ -978,7 +1035,7 @@ The built-in scripts are good examples:
 | Method | Returns |
 | --- | --- |
 | `Core.args` | arguments of the command line (ports and `ARG`s) as an array |
-| `Core.opts` | options as a hash with the names of the smon options, e.g. `{"gap"=>50, "mruby-script"=>"test.rb"}` |
+| `Core.opts` | options as a hash with the names of the smon options, e.g. `{"gap"=>50, "mruby-script"=>"test.rb"}` (a time with a decimal is a Float: `-g 1.2` gives `1.2`) |
 | `Core.prog` | path of the program |
 | `Core.date` | date and time, e.g. `"2026/12/17 14:50:03.975"` |
 | `Core.tick` | ms since the last call |
@@ -1339,6 +1396,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `patches/` | fixes applied to the third party sources |
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
+| `tools/gapeval/` | the measurement of the GAP timer (#7): `gapsend.c` (packets with exact gaps), `gaprecv.rb` (ekit cuts them), `gapana.py`, `chunk.c` (how a UART gives the bytes) |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack) |
 | `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |
 | `examples/` | example mruby scripts for `ekit run` ([examples/README.md](examples/README.md)) |

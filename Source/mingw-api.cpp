@@ -328,11 +328,11 @@ Core * Core::createObject(void)
 
 
 /* --------------------------------------------------------------------------------<< Serial Control >>-------------------------------------------------------------------------------- */
-void SerialControl::setHiPriorityThread(void)
+bool SerialControl::setHiPriorityThread(int cpu)
 {
     HANDLE hThread = GetCurrentThread();
-    SetThreadAffinityMask(hThread, 1);
-    SetThreadPriority(hThread, THREAD_PRIORITY_TIME_CRITICAL);
+    bool ok = (0 != SetThreadAffinityMask(hThread, (0 <= cpu && cpu < 32) ? (DWORD_PTR(1) << cpu) : 1));
+    return SetThreadPriority(hThread, THREAD_PRIORITY_TIME_CRITICAL) && ok;
 }
 
 #if 0

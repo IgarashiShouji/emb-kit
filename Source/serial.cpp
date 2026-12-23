@@ -357,7 +357,8 @@ SerialMonitor * get_smon_ptr(mrb_value & argv)
 
 /* -------- << class SerialMonitor >>-------- */
 SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, std::vector<size_t> & timer_default)
-  : com(ports.size()), oneshot(ports.size()), cache(ports.size()), sync(nullptr), cache_size(1024), rcv_enable(true)
+  : com(ports.size()), oneshot(ports.size()), cache(ports.size()), sync(nullptr), cache_size(1024), rcv_enable(true),
+    cpu(-1), restart(ports.size(), 0)
 {
     for(size_t idx=0; idx < cache.size(); idx++)
     {
@@ -371,22 +372,25 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
     regs.push_back(std::regex("none", std::regex::icase));
     regs.push_back(std::regex("even", std::regex::icase));
     regs.push_back(std::regex("odd",  std::regex::icase));
-    regs.push_back(std::regex("GAP=[0-9]+", std::regex::icase));
-    regs.push_back(std::regex("TO1=[0-9]+", std::regex::icase));
-    regs.push_back(std::regex("TO2=[0-9]+", std::regex::icase));
-    regs.push_back(std::regex("TO3=[0-9]+", std::regex::icase));
+    /* #7: the times in ms, 0.1 ms steps (GAP=1.2) */
+    regs.push_back(std::regex("GAP=[0-9]+(\\.[0-9]+)?", std::regex::icase));
+    regs.push_back(std::regex("TO1=[0-9]+(\\.[0-9]+)?", std::regex::icase));
+    regs.push_back(std::regex("TO2=[0-9]+(\\.[0-9]+)?", std::regex::icase));
+    regs.push_back(std::regex("TO3=[0-9]+(\\.[0-9]+)?", std::regex::icase));
     regs.push_back(std::regex("rts(=(true|false))?", std::regex::icase));
+    regs.push_back(std::regex("cpu=[0-9]+", std::regex::icase));
     regs.push_back(std::regex("[0-9]+", std::regex::icase));
     act.push_back( [&](std::string & arg) { info.stop = SerialControl::one;    } );
     act.push_back( [&](std::string & arg) { info.stop = SerialControl::two;    } );
     act.push_back( [&](std::string & arg) { info.parity = SerialControl::none; } );
     act.push_back( [&](std::string & arg) { info.parity = SerialControl::even; } );
     act.push_back( [&](std::string & arg) { info.parity = SerialControl::odd;  } );
-    act.push_back( [&](std::string & arg) { timer[0] = stoi(std::regex_replace(arg, std::regex("GAP=([0-9]+)", std::regex::icase), "$1")); } );
-    act.push_back( [&](std::string & arg) { timer[1] = stoi(std::regex_replace(arg, std::regex("TO1=([0-9]+)", std::regex::icase), "$1")); } );
-    act.push_back( [&](std::string & arg) { timer[2] = stoi(std::regex_replace(arg, std::regex("TO2=([0-9]+)", std::regex::icase), "$1")); } );
-    act.push_back( [&](std::string & arg) { timer[3] = stoi(std::regex_replace(arg, std::regex("TO3=([0-9]+)", std::regex::icase), "$1")); } );
+    for(size_t t_idx = 0; t_idx < 4; t_idx ++)
+    {
+        act.push_back( [&, t_idx](std::string & arg) { parse_ms(arg.substr(arg.find('=') + 1), timer[t_idx]); } );
+    }
     act.push_back( [&](std::string & arg) { info.rtsctrl = (std::regex_match(arg, std::regex("rts=false", std::regex::icase)) ? false : true); } );
+    act.push_back( [&](std::string & arg) { cpu = stoi(arg.substr(4)); } );
     act.push_back( [&](std::string & arg) { info.baud = stoi(arg); } );
     std::regex reg(",");
     std::unique_lock<std::mutex> lock(mtx);
@@ -396,6 +400,7 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
     for(auto & port : ports)
     {
         timer = timer_default;
+        cpu   = -1;
         auto args = str_split( port, reg);
         auto name = *(args.begin());
         args.pop_front();
@@ -405,8 +410,9 @@ SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, s
             for(auto arg : args)
             {
                 bool is_timer = false;
-                for(size_t r_idx = 5; r_idx <= 8; r_idx ++)
+                for(size_t r_idx = 5; r_idx <= 10; r_idx ++)     /* GAP= TO1= .. TO3=, cpu=N (not rts) */
                 {
+                    if(9 == r_idx) { continue; }
                     if(std::regex_match(arg, regs[r_idx])) { (act[r_idx])(arg); is_timer = true; break; }
                 }
                 if(!is_timer) { rest.push_back(arg); }
@@ -534,6 +540,14 @@ void SerialMonitor::send(size_t idx, BinaryControl & bin, uint32_t timer)
                 {
                     oneshot[idx]->restart();
                 }
+                else
+                {   /* #7: the receiver waits with read_for(): the time outs again from now */
+                    {
+                        std::lock_guard<std::mutex> lock(mtx);
+                        restart[idx] ++;
+                    }
+                    com[idx]->wake();
+                }
             } catch(...) { }
         }
     }
@@ -591,11 +605,19 @@ SerialMonitor::State SerialMonitor::read_wait(BinaryControl & bin)
 }
 void SerialMonitor::reciver(size_t idx)
 {
-    SerialControl::setHiPriorityThread();
     std::vector<size_t> timer;
+    int cpu_no;
     {
         std::lock_guard<std::mutex> lock(mtx);
-        timer = this->timer;
+        timer  = this->timer;
+        cpu_no = this->cpu;
+    }
+    if(!SerialControl::setHiPriorityThread(cpu_no) && (0 <= cpu_no))
+    {   /* asked for (cpu=N): say that it is not as asked */
+        fprintf(stderr, "cpu=%d: the receiver runs without SCHED_FIFO or not on CPU %d (rtprio in /etc/security/limits.conf, or root; see README)\n", cpu_no, cpu_no);
+    }
+    {
+        std::lock_guard<std::mutex> lock(mtx);
         cache[idx].state = NONE;
         cond.notify_all();
     }
@@ -628,6 +650,12 @@ void SerialMonitor::reciver(size_t idx)
             }
         }
     };
+    /* #7: a port that can wait with a time out (Linux): one thread for the data and the time outs */
+    if(com[idx]->has_read_for())
+    {
+        reciver_for(idx, timer, user_timer);
+        return;
+    }
     OneShotTimer timeout_evter(timer, user_timer);
     {
         std::lock_guard<std::mutex> lock(mtx);
@@ -673,6 +701,89 @@ void SerialMonitor::reciver(size_t idx)
     timeout_evter.stop();
     std::lock_guard<std::mutex> lock(mtx);
     oneshot[idx] = nullptr;
+    rcv_enable.store(false);
+    cache[idx].state = CLOSE;
+    cache[idx].cnt   = 0;
+    rcv_cache.push_back(cache[idx]);
+    cache[idx].buff  = static_cast<unsigned char *>(std::malloc(cache_size));
+    cache[idx].cnt   = 0;
+    cond.notify_all();
+}
+
+/* #7: the receiver of a port with read_for() (Linux): it waits for the data and for the next time
+   out together (ppoll, us), and reads all the bytes that are there. The time outs (GAP, TO1 .. TO3)
+   count from the last data read (or from send()), on the steady clock. */
+void SerialMonitor::reciver_for(size_t idx, const std::vector<size_t> & timer, std::function<void(size_t)> fire)
+{
+    using clock = std::chrono::steady_clock;
+    auto last = clock::now();
+    size_t next = 0;                /* the next time out: timer[next] after last */
+    unsigned int seen;
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        seen = restart[idx];
+    }
+    while(rcv_enable.load() && (nullptr != com[idx]))
+    {
+        long long wait = -1;
+        if(next < timer.size())
+        {
+            auto due = last + std::chrono::microseconds(timer[next]);
+            wait = std::chrono::duration_cast<std::chrono::microseconds>(due - clock::now()).count();
+            if(wait < 0) { wait = 0; }
+        }
+        unsigned char buf[256];
+        size_t len = 0;
+        int result;
+        try { result = com[idx]->read_for(buf, sizeof(buf), wait, len); } catch(...) { break; }
+        if(result < 0) { break; }
+        auto now = clock::now();
+        bool again = false;
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            if(seen != restart[idx]) { seen = restart[idx]; again = true; }
+        }
+        if((1 == result) && rcv_enable.load())
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            for(size_t pos = 0; pos < len; pos ++)
+            {
+                cache[idx].buff[cache[idx].cnt ++] = buf[pos];
+                if(cache_size <= cache[idx].cnt)
+                {
+                    cache[idx].state = CACHE_FULL;
+                    if(nullptr != sync)
+                    {
+                        std::lock_guard<std::mutex> lock(sync->mtx);
+                        rcv_cache.push_back(cache[idx]);
+                        sync->cond.notify_all();
+                    }
+                    else
+                    {
+                        rcv_cache.push_back(cache[idx]);
+                    }
+                    cache[idx].buff = static_cast<unsigned char *>(std::malloc(cache_size));
+                    cache[idx].cnt  = 0;
+                    cond.notify_all();
+                }
+            }
+            last = now;
+            next = 0;
+            continue;
+        }
+        if(again)
+        {
+            last = now;
+            next = 0;
+            continue;
+        }
+        if((next < timer.size()) && (last + std::chrono::microseconds(timer[next]) <= now))
+        {
+            fire(next);
+            next ++;
+        }
+    }
+    std::lock_guard<std::mutex> lock(mtx);
     rcv_enable.store(false);
     cache[idx].state = CLOSE;
     cache[idx].cnt   = 0;

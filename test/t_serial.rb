@@ -120,6 +120,38 @@ else
     test('comlist(:open): no * after close', /\A /) { Smon.comlist(:open).find { |l| l[1..-1].start_with?(listed) } }
   end
   test('busy: free again after close', :truthy) { Smon.new(port_a).close; true }
+  # issue #7: GAP= in ms with a decimal (0.1 ms steps); the frames are cut by the gaps.
+  # send waits for the time on the line (18 ms for 2 bytes at the 1200 bps default): GAP above it
+  begin
+    a = Smon.new(port_a)
+    b = port_b ? Smon.new("#{port_b},GAP=40.5,TO1=400") : nil
+    if b.nil?
+      a.close
+      a = Smon.new("#{port_a},GAP=40.5,TO1=400")
+      b = a
+    end
+    frames = lambda do
+      bin = BinEdit.new
+      list = []
+      30.times do
+        state = b.read_wait(bin)
+        list << bin.dump if state == Smon::GAP && 0 < bin.length
+        break if state == Smon::TO1 || state == Smon::CLOSE
+      end
+      list
+    end
+    a.send('0102', 150)
+    a.send('0304')
+    test('GAP=40.5: two sends 150 ms apart: two frames', %w[0102 0304]) { frames.call }
+    a.send('0506')
+    a.send('0708')
+    test('GAP=40.5: two sends without a wait: one frame', %w[05060708]) { frames.call }
+  rescue => e
+    t_put('NG', 'GAP', "#{e.class}: #{e.message}")
+  ensure
+    a.close if a
+    b.close if b && !b.equal?(a)
+  end
   # ekit send in a child process (the ports above are closed)
   if port_b.nil?
     test("ekit send (#{port_a} loop back)", /Send: 0102 .*--> 0102/) { t_ekit(%Q(send "#{port_a}" 0102))[0] }

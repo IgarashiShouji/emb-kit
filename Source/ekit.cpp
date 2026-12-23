@@ -80,10 +80,10 @@ int usage_error(const std::string & cmd, const SubCommand & sub, const std::stri
 /* timer options of the serial port sub commands */
 void add_timer_options(CmdOptions & opts)
 {
-    opts.add("gap,g",  CmdOptions::UInt, "gap time out [ms] (default   30)")
-        .add("timer,t", CmdOptions::UInt, "time out 1 [ms]  (default  300)")
-        .add("timer2",  CmdOptions::UInt, "time out 2 [ms]  (default  500)")
-        .add("timer3",  CmdOptions::UInt, "time out 3 [ms]  (default 1000)");
+    opts.add("gap,g",  CmdOptions::String, "gap time out [ms] (default   30; 0.1 ms steps, e.g. 1.2)")
+        .add("timer,t", CmdOptions::String, "time out 1 [ms]  (default  300)")
+        .add("timer2",  CmdOptions::String, "time out 2 [ms]  (default  500)")
+        .add("timer3",  CmdOptions::String, "time out 3 [ms]  (default 1000)");
 }
 
 void copy_timer_options(const CmdOptions & from, CmdOptions & to)

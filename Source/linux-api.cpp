@@ -39,6 +39,11 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
+#include <sys/eventfd.h>
+#include <sys/resource.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sched.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -57,6 +62,7 @@ protected:
     int fd;
     int rfd;
     int wfd;
+    int efd;        /* eventfd: wake() (#7) */
 
 public:
     SerialControlLinux(const char * name, struct Profile & prof);
@@ -66,6 +72,9 @@ public:
     virtual bool rts_status(void) const;
     virtual void setRTS(bool rts);
     virtual void close(void);
+    virtual int read_for(unsigned char * data, std::size_t size, long long timeout_us, std::size_t & len);
+    virtual void wake(void);
+    virtual bool has_read_for(void) const { return true; }
 
 protected:
     static speed_t toSpeed(unsigned int baud);
@@ -137,7 +146,7 @@ void SerialControlLinux::configure(void)
 }
 
 SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
-  : profile(prof), rts(true), bit_num(1 + 8), fd(-1), rfd(-1), wfd(-1)
+  : profile(prof), rts(true), bit_num(1 + 8), fd(-1), rfd(-1), wfd(-1), efd(-1)
 {
     bit_num += profile.stop;
     bit_num += (profile.parity != none ? 1 : 0);
@@ -185,12 +194,66 @@ SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
         throw;
     }
     { int fds[2]; auto presult = ::pipe(&fds[0]); rfd = fds[0]; wfd = fds[1]; }
+    efd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     setRTS(false);
 }
 
 SerialControlLinux::~SerialControlLinux(void)
 {
     close();
+    if(0 <= efd) { ::close(efd); efd = -1; }
+}
+
+/* #7: one thread waits for the data and for the time outs (ppoll, us), and reads all that is there:
+   data that is there is never taken for a gap, however late the thread runs */
+int SerialControlLinux::read_for(unsigned char * data, std::size_t size, long long timeout_us, std::size_t & len)
+{
+    len = 0;
+    const int sfd = fd;     /* close() may reset fd from another thread */
+    if((sfd < 0) || (rfd < 0)) { return -1; }
+    struct pollfd fds[3] = { { rfd, POLLIN, 0 }, { sfd, POLLIN, 0 }, { efd, POLLIN, 0 } };
+    struct timespec ts, * pts = nullptr;
+    if(0 <= timeout_us)
+    {
+        ts.tv_sec  = static_cast<time_t>(timeout_us / 1000000);
+        ts.tv_nsec = static_cast<long>((timeout_us % 1000000) * 1000);
+        pts = &ts;
+    }
+    int result;
+    do { result = ::ppoll(fds, (0 <= efd) ? 3 : 2, pts, nullptr); } while((result < 0) && (EINTR == errno));
+    if(result < 0) { return -1; }
+    if(fds[0].revents)
+    {
+        ::close(wfd);
+        ::close(rfd);
+        wfd = rfd = -1;
+        return -1;
+    }
+    if((0 <= efd) && (fds[2].revents & POLLIN))
+    {
+        uint64_t count;
+        auto rlen = ::read(efd, &count, sizeof(count));
+        (void)rlen;
+    }
+    if(fds[1].revents & (POLLIN | POLLERR | POLLHUP))
+    {
+        ssize_t rlen;
+        do { rlen = ::read(sfd, data, size); } while((rlen < 0) && (EINTR == errno));
+        if(rlen <= 0) { return -1; }
+        len = static_cast<size_t>(rlen);
+        return 1;
+    }
+    return 0;
+}
+
+void SerialControlLinux::wake(void)
+{
+    if(0 <= efd)
+    {
+        uint64_t one = 1;
+        auto wlen = ::write(efd, &one, sizeof(one));
+        (void)wlen;
+    }
 }
 
 std::size_t SerialControlLinux::read(unsigned char * data, std::size_t size)
@@ -304,19 +367,27 @@ SerialControl * SerialControl::createObject(const std::string & name, SerialCont
     return new SerialControlLinux(name.c_str(), profile);
 }
 
-void SerialControl::setHiPriorityThread(void)
+bool SerialControl::setHiPriorityThread(int cpu)
 {
     pthread_t thread = pthread_self();
-    struct sched_param param;
-    int policy;
-    pthread_getschedparam(thread, &policy, &param);
-    policy = SCHED_FIFO;
-    param.sched_priority = sched_get_priority_max(SCHED_FIFO);
-    if (pthread_setschedparam(thread, policy, &param) == 0) {
-//        std::cout << "Thread priority set to highest.\n";
-    } else {
-//        std::cerr << "Failed to set thread priority. (Are you root?)\n";
+    bool ok = true;
+    if(0 <= cpu)
+    {   /* #7: on that CPU only (e.g. one kept free with isolcpus=N); no root needed */
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        CPU_SET(cpu, &set);
+        ok = (0 == pthread_setaffinity_np(thread, sizeof(set), &set));
     }
+    /* SCHED_FIFO: root, or a user with rtprio in /etc/security/limits.conf (the highest it allows) */
+    struct sched_param param;
+    param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+    struct rlimit lim;
+    if((0 != geteuid()) && (0 == getrlimit(RLIMIT_RTPRIO, &lim)) && (lim.rlim_cur < static_cast<rlim_t>(param.sched_priority)))
+    {
+        param.sched_priority = static_cast<int>(lim.rlim_cur);
+    }
+    if((param.sched_priority <= 0) || (0 != pthread_setschedparam(thread, SCHED_FIFO, &param))) { ok = false; }
+    return ok;
 #if 0
     if(setpriority(PRIO_PROCESS, 0, -20) != 0)
     {

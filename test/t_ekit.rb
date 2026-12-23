@@ -145,3 +145,10 @@ end
 test('run -k PACK: a plain pack runs (-k not used)', ["top\nmain lib []\n", 2]) { t_ekit("run -k ekit-test-key #{t_work('pk.lz4')}") }
 test('run PACK: a plain pack needs no password (no terminal)', ["top\nmain lib []\n", 2]) { t_ekit("run #{t_work('pk.lz4')} < #{t_nul}") }
 ENV['EKIT_PACK_KEY'] = t_key_saved if t_key_saved
+
+# issue #7: the times in ms with a decimal (0.1 ms steps)
+t_write('gapopt.rb', "p Core.opts['gap']\n")
+test('run -g 1.2: 0.1 ms steps (Core.opts: a Float)', ["1.2\n", 0]) { t_ekit("run -g 1.2 #{t_work('gapopt.rb')}") }
+test('run -g 30: an Integer as before', ["30\n", 0]) { t_ekit("run -g 30 #{t_work('gapopt.rb')}") }
+test('run -g 1.25: rounded to 0.1 ms', ["1.3\n", 0]) { t_ekit("run -g 1.25 #{t_work('gapopt.rb')}") }
+test('run -g x: status 1', ->(r) { r[1] == 1 && r[0].include?('not a time in ms') }) { t_ekit("run -g x #{t_work('gapopt.rb')}") }
