@@ -633,7 +633,13 @@ bool read_password(const std::string & prompt, std::string & out)
     restore_console_mode();
     saved_console_valid = false;
     SetConsoleCtrlHandler(restore_console_ctrl, FALSE);
-    std::cerr << std::endl;
+    /* a new line only if the cursor is still after the prompt: the console may have gone to the
+       next line with the Enter itself (an empty line between the prompts, #8) */
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if(!GetConsoleScreenBufferInfo(GetStdHandle(STD_ERROR_HANDLE), &info) || (0 != info.dwCursorPosition.X))
+    {
+        std::cerr << std::endl;
+    }
     auto end = line.find_first_of(L"\r\n");
     if(std::wstring::npos != end) { line.erase(end); }
     out = utf8_of(line);
