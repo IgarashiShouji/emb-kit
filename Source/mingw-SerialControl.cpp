@@ -8,7 +8,6 @@
  * (c) 2018 Shouji, Igarashi.
  */
 
-#include "Entity.hpp"
 #include "SerialControl.hpp"
 #include <atomic>
 #include <chrono>
@@ -21,7 +20,6 @@
 #include <windows.h>
 #include <iostream>
 
-using namespace MyEntity;
 using namespace std;
 
 /**

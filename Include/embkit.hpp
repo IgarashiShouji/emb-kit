@@ -11,7 +11,6 @@
  * (c) 2018 Shouji, Igarashi.
  */
 
-#include "Entity.hpp"
 #include "SerialControl.hpp"
 #include "ComList.hpp"
 #include "PipeList.hpp"
@@ -28,6 +27,8 @@
 #include <iostream>
 #include <fstream>
 #include <stdio.h>
+#include <stdint.h>
+#include <string.h>
 #include <regex>
 #include <filesystem>
 #include <time.h>
@@ -765,8 +766,9 @@ inline void OpenXLSXCtrl::set_cell_value(std::string & cell, char * val)
 
 inline void OpenXLSXCtrl::set_cell_value(std::string & cell, float val)
 {
-    DWord temp = { .value = val };
-    if((temp.uint32 & 0x7fffff) != 0x7fffff)
+    uint32_t bits;
+    memcpy(&bits, &val, sizeof(bits));   /* the bits of the float (was union DWord of MyUtilities) */
+    if((bits & 0x7fffff) != 0x7fffff)
     {
         sheet.cell(OpenXLSX::XLCellReference(cell)).value() = val;
     }

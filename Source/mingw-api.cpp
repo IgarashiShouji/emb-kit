@@ -10,7 +10,6 @@
  * @see string
  * @see vector
  */
-#include "Entity.hpp"
 #include "SerialControl.hpp"
 #include "ComList.hpp"
 #include "PipeList.hpp"

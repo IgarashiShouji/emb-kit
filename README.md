@@ -118,7 +118,7 @@ Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 | `OpenXLSX/` | <https://github.com/troldal/OpenXLSX> | v0.5.1 |
 | `QR-Code-generator/` | <https://github.com/nayuki/QR-Code-generator> | v1.8.0 |
 | `lz4/` | <https://github.com/lz4/lz4> | v1.11.1 |
-| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 6aa9c56 (Rev1.00.00) |
+| `MyUtilities/` | <https://github.com/IgarashiShouji/MyUtilities> | 6aa9c56 (Rev1.00.00; only the header `Entity.hpp` for `CalcCRC16`, nothing of it is compiled or linked) |
 | `libgit2/` | <https://github.com/libgit2/libgit2> | v1.9.8 (Windows only) |
 | `libiconv/` | <https://ftp.gnu.org/gnu/libiconv/> | 1.19 (release archive, checked with its SHA-256) |
 

@@ -7,7 +7,6 @@
  *
  * (c) 2018 Shouji, Igarashi.
  */
-#include "Entity.hpp"
 #include "SerialControl.hpp"
 #include "ComList.hpp"
 #include "PipeList.hpp"
@@ -42,7 +41,6 @@
 #include <termios.h>
 #include <unistd.h>
 
-using namespace MyEntity;
 using namespace std;
 
 extern "C" int linux_set_custom_baud(int fd, unsigned int baud);   /* linux-termios2.c */

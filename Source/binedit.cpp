@@ -9,6 +9,7 @@
  */
 
 #include "embkit.hpp"
+#include "Entity.hpp"   /* MyEntity::CalcCRC16 (header only): the only part of MyUtilities in ekit */
 
 static mrb_value mrb_bedit_initialize(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_bedit_length(mrb_state * mrb, mrb_value self);

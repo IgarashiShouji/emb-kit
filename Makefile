@@ -125,7 +125,7 @@ HEADERS := $(wildcard Include/*.hpp)
 TEST_SRC := $(sort $(wildcard test/*.rb)) $(sort $(shell find test/data -type f))
 # scripts in the binary (ekit xmodem / ymodem: scripts/xymodem.rb; ekit:NAME for ekit run)
 SCRIPTS_SRC := $(sort $(wildcard scripts/*.rb))
-COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o Entity.o MyUtilities.o MyConsole.o
+COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o
 
 .PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help dist
 .DELETE_ON_ERROR:
@@ -221,7 +221,7 @@ $(LIBICONV_STAMP): $(call stamp_force,$(LIBICONV_STAMP),$(LIBICONV_VERSION))
 	echo '$(LIBICONV_SHA256)  libiconv/libiconv-$(LIBICONV_VERSION).tar.gz' | sha256sum -c --quiet
 	tar xzf libiconv/libiconv-$(LIBICONV_VERSION).tar.gz -C libiconv --strip-components=1
 	echo '$(LIBICONV_VERSION)' > $@
-$(MYUTIL_SRC) MyUtilities/Source/Entity.cpp MyUtilities/Source/MyUtilities.c MyUtilities/Source/MyConsole.c: | $(MYUTIL_STAMP)
+$(MYUTIL_SRC): | $(MYUTIL_STAMP)
 
 # ------------------------------------------------------------------------------------------ mruby
 # one mruby tree is shared by all targets: minirake runs are serialized with flock
@@ -352,9 +352,5 @@ $$($(1)_OBJDIR)/qrcodegen.o: $(QRCODE_SRC) $(QRCODE_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
 $$($(1)_OBJDIR)/lz4.o: $(LZ4_SRC) $(LZ4_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CC) $$($(1)_CFLAGS) -c -o $$@ $$<
-$$($(1)_OBJDIR)/Entity.o: MyUtilities/Source/Entity.cpp | $$($(1)_OBJDIR)
-	$$($(1)_CXX) $$($(1)_CXXFLAGS) -c -o $$@ $$<
-$$($(1)_OBJDIR)/%.o: MyUtilities/Source/%.c | $$($(1)_OBJDIR)
-	$$($(1)_CC) $$($(1)_CFLAGS) -std=c99 -I MyUtilities -I MyUtilities/Include -c -o $$@ $$<
 endef
 $(foreach t,$(TARGETS),$(eval $(call TARGET_RULES,$(t))))
