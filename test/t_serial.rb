@@ -120,7 +120,7 @@ else
     test('comlist(:open): no * after close', /\A /) { Smon.comlist(:open).find { |l| l[1..-1].start_with?(listed) } }
   end
   test('busy: free again after close', :truthy) { Smon.new(port_a).close; true }
-  # issue #7: lowlat (Linux: ASYNC_LOW_LATENCY while open, on by default) and cpu=N are accepted
+  # issue #7: lowlat (Linux: ASYNC_LOW_LATENCY set at open and left on, on by default) and cpu=N are accepted
   test('lowlat=false, cpu=0: the port opens', :truthy) { Smon.new("#{port_a},lowlat=false").close; Smon.new("#{port_a},cpu=0").close; true }
   # issue #7: GAP= in ms with a decimal (0.1 ms steps); the frames are cut by the gaps.
   # send waits for the time on the line (18 ms for 2 bytes at the 1200 bps default): GAP above it

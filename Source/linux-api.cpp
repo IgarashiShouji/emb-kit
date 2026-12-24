@@ -63,7 +63,6 @@ protected:
     int rfd;
     int wfd;
     int efd;        /* eventfd: wake() (#7) */
-    bool lowlat_set;    /* ASYNC_LOW_LATENCY was set by this object: cleared again on close (#7) */
 
 public:
     SerialControlLinux(const char * name, struct Profile & prof);
@@ -147,7 +146,7 @@ void SerialControlLinux::configure(void)
 }
 
 SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
-  : profile(prof), rts(true), bit_num(1 + 8), fd(-1), rfd(-1), wfd(-1), efd(-1), lowlat_set(false)
+  : profile(prof), rts(true), bit_num(1 + 8), fd(-1), rfd(-1), wfd(-1), efd(-1)
 {
     bit_num += profile.stop;
     bit_num += (profile.parity != none ? 1 : 0);
@@ -199,12 +198,14 @@ SerialControlLinux::SerialControlLinux(const char * name, struct Profile & prof)
     if(profile.lowlat)
     {   /* #7: a USB serial converter keeps the received bytes for its latency timer (FTDI: 16 ms),
            so the gaps between frames cannot be seen. ASYNC_LOW_LATENCY (a flag that any user may
-           set) makes it 1 ms (ftdi_sio). Not supported by the driver: nothing is done. */
+           set) makes it 1 ms (ftdi_sio). Not supported by the driver: nothing is done.
+           It is left on at close: cleared on close, the next open soon after (another program)
+           got its first data about 250 ms late (ftdi_sio, RATOC FTDI converter, Linux 6.6 / 6.18). */
         struct serial_struct ss;
         if((0 == ::ioctl(fd, TIOCGSERIAL, &ss)) && !(ss.flags & ASYNC_LOW_LATENCY))
         {
             ss.flags |= ASYNC_LOW_LATENCY;
-            lowlat_set = (0 == ::ioctl(fd, TIOCSSERIAL, &ss));
+            ::ioctl(fd, TIOCSSERIAL, &ss);
         }
     }
     setRTS(false);
@@ -367,16 +368,6 @@ void SerialControlLinux::close(void)
         {
             uint8_t data[] = {"close"};
             auto wlen = ::write(wfd, data, sizeof(data));
-        }
-        if(lowlat_set)
-        {   /* #7: as it was before this program */
-            struct serial_struct ss;
-            if(0 == ::ioctl(fd, TIOCGSERIAL, &ss))
-            {
-                ss.flags &= ~ASYNC_LOW_LATENCY;
-                ::ioctl(fd, TIOCSSERIAL, &ss);
-            }
-            lowlat_set = false;
         }
         ::ioctl(fd, TIOCNXCL);                  /* #22: TIOCEXCL of the constructor */
         ::close(fd);
