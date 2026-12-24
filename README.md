@@ -236,8 +236,9 @@ EKIT_TEST_GPIO=24,23 EKIT_TEST_I2C=1,0x08,0x04 EKIT_TEST_SPI=0.0,loop ekit test
 
 The test scripts are `test/run.rb` (framework and summary) and `test/t_*.rb` (one file for each
 area: ekit sub commands, bin2format, smon command line, Core, BinEdit, CppRegexp, WorkerThread, OpenXLSX, Smon,
-GPIO / I2C / SPI, XMODEM / YMODEM).
-`make` puts them into the binary (`tools/lz4pack -a`). They can also be run from the source
+GPIO / I2C / SPI, XMODEM / YMODEM, the register definitions of `examples/modbus_monitor.rb`).
+`make` puts them into the binary (`tools/lz4pack -a`; `examples/modbus_monitor.rb` too, as
+`examples/modbus_monitor.rb` in the archive). They can also be run from the source
 tree: `build/linux/ekit run test/run.rb [PORT_A [PORT_B]]`.
 
 ## Development and test environment
@@ -1418,7 +1419,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
 | `tools/gapeval/` | the measurement of the GAP timer (#7): `gapsend.c` (packets with exact gaps), `gaprecv.rb` (ekit cuts them), `gapana.py`, `chunk.c` (how a UART gives the bytes) |
-| `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack) |
+| `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack, `NAME=PATH`: a file under another name) |
 | `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |
 | `examples/` | example mruby scripts for `ekit run` ([examples/README.md](examples/README.md)) |
 | `LICENSE`, `THIRD-PARTY-NOTICES.txt` | license of ekit, licenses of the third party software (shown by `ekit license`) |

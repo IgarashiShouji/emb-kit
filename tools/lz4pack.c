@@ -8,7 +8,8 @@
  * usage: lz4pack OUTPUT INPUT...       the files one after another, as one LZ4 block
  *        lz4pack -a OUTPUT INPUT...    a script pack (Include/pack.hpp): "EKP1", the raw size
  *                                      (uint32 LE), then one LZ4 block of
- *                                      { name '\0', size (uint32 LE), data } for each file
+ *                                      { name '\0', size (uint32 LE), data } for each file;
+ *                                      an INPUT NAME=PATH is the file PATH under the name NAME
  *
  * (c) 2026 Shouji, Igarashi.
  */
@@ -50,13 +51,18 @@ int main(int argc, char * argv[])
     size_t size = 0;
     for(int idx = (archive ? 3 : 2); idx < argc; idx ++)
     {
-        FILE * fp = fopen(argv[idx], "rb");
-        if(NULL == fp) { perror(argv[idx]); return 1; }
+        const char * name = argv[idx];
+        const char * path = argv[idx];
+        size_t       nlen = strlen(name);
+        const char * eq   = archive ? strchr(name, '=') : NULL;
+        if(NULL != eq) { nlen = (size_t)(eq - name); path = eq + 1; }
+        FILE * fp = fopen(path, "rb");
+        if(NULL == fp) { perror(path); return 1; }
         size_t head = size;
         if(archive)
         {
-            size_t nlen = strlen(argv[idx]) + 1;
-            if(0 != append(&src, &size, argv[idx], nlen)) { fclose(fp); return 1; }
+            if(0 != append(&src, &size, name, nlen))   { fclose(fp); return 1; }
+            if(0 != append(&src, &size, "", 1))        { fclose(fp); return 1; }
             if(0 != append(&src, &size, "\0\0\0\0", 4))   { fclose(fp); return 1; }
             head = size;
         }

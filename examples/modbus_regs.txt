@@ -1,0 +1,20 @@
+# register definitions for modbus_monitor.rb -d (a made-up device: the frames of modbus_traffic.rb)
+#
+#   KIND[:SLAVE]:ADDRESS  FORMAT  [NAME, ...]  [swap | swap2]
+#
+# KIND: IR (input registers) or HR (holding registers). SLAVE: S1, S2, ... (none: every slave).
+# ADDRESS: as in the frame, 0 is the first register. FORMAT: letters of bin2format (ekit conv):
+#   w / W uint16, s / S int16, d / D uint32, i / I int32, f / F float, q / Q uint64, j / J int64,
+#   v / V double, aN / AN text of N bytes, hN / HN N bytes as hex (upper case: big endian)
+# The registers are big endian: use the upper case letters (lower case reads the bytes in reverse).
+# swap: the registers of each value in the reverse order; swap2: the registers of each 32 bit part
+# swapped (for a value of 64 bit: 2 1 4 3)
+
+[register]
+HR:S1:100  F      temperature
+HR:S1:102  F      offset            swap
+HR:S1:104  D      counter
+HR:S1:106  V      total             swap
+HR:S1:110  Q      serial            swap2
+IR:256     WWWW   in1, in2, in3, in4
+HR:S2:0    SSWW   a, b, c, d

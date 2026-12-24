@@ -8,7 +8,7 @@ Each script prints its usage when it is run without arguments.
 | [i2c_regs.rb](i2c_regs.rb) | dump, read and write the registers of an I2C device; `-i`: type the commands in | `ekit run i2c_regs.rb 1,0x08` |
 | [spi_loopback.rb](spi_loopback.rb) | SPI loop back check (MOSI and MISO wired): random data at 100k/1M/10M Hz in the modes 0-3 | `ekit run spi_loopback.rb 0.0` |
 | [gpio_loop.rb](gpio_loop.rb) | drive one GPIO and check the level and the edge of another GPIO wired to it | `ekit run gpio_loop.rb 23 24` |
-| [modbus_monitor.rb](modbus_monitor.rb) | MODBUS RTU monitor (listen only): the register ranges in use, the values of the one selected and the frames on the bus, on one screen (escape codes, keys) | `ekit run modbus_monitor.rb /dev/ttyUSB0,9600,none,one,GAP=5` |
+| [modbus_monitor.rb](modbus_monitor.rb) | MODBUS RTU monitor (listen only): the register ranges in use, the values of the one selected and the frames on the bus, on one screen (escape codes, keys); float, uint32, ... of 2 or 4 registers from a definition file | `ekit run modbus_monitor.rb /dev/ttyUSB0,9600,none,one,GAP=5 -d modbus_regs.txt` |
 | [modbus_traffic.rb](modbus_traffic.rb) | MODBUS RTU requests and responses of a master and two slaves on one port, to test the monitor | `ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one` |
 | [greenpak.rb](greenpak.rb) | GreenPAK (CHIP: SLG46826): read, write and verify the NVM (configuration) and the EEPROM, from a Go Configure export; `ram`: load a circuit into the registers only | `ekit run greenpak.rb SLG46826 1 write design.txt` |
 | [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK running the [sample design](#sample-designs) SLG46826V_nvm (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
@@ -121,17 +121,70 @@ Holding Register                |     4: 0004       5: 0005       6: 03EE       
 - `GAP=` (ms) splits the frames: shorter than the time between a request and its response, longer
   than a pause inside a frame.
 - `-l LOG`: each frame also to a file. `-c N`: no screen, stop after N frames and print the ranges
-  and their values (a test without a terminal).
+  and their values (a test without a terminal). `-r LOG`: no port and no screen: read the frames of
+  a log of `-l` (or a file with one hex frame on each line) and print the ranges as `-c` does.
 - The screen needs escape codes and a key mode: a Linux terminal (also over ssh), or on Windows
   Windows Terminal or the PowerShell console of Windows 10 / 11. The size of the terminal is read
   each time the screen is drawn.
 - To try it without a device, connect two serial ports (TX to RX both ways, GND) and run
-  `modbus_traffic.rb` on the other port: FC03 / FC04 of slave 1 and 2, every 5th cycle FC06,
-  FC16 and an exception, every 10th cycle a wrong CRC. On Linux a pair of virtual ports works too:
+  `modbus_traffic.rb` on the other port: FC03 / FC04 of slave 1 and 2, FC03 of the holding
+  registers 100-113 of slave 1 (float, uint32, double, uint64: see below) and of 101-102 (the middle
+  of two values), every 5th cycle FC06, FC16 and an exception, every 10th cycle a wrong CRC. On Linux a pair of virtual ports works too:
   `socat pty,raw,echo=0,link=/tmp/ptyA pty,raw,echo=0,link=/tmp/ptyB`.
 
 ~~~
 $ ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one 10 80     # 10 cycles, 80 ms between frames
+~~~
+
+### Values of more than 16 bits: the register definitions
+
+A register has 16 bits; a device keeps a float or a uint32 in 2 registers and a double or a uint64
+in 4. Which registers hold which values is written in a definition file (the register map of the
+device: the user writes it from its manual), given with `-d FILE` (more than one: a later one wins
+where they overlap). `-f LINE` gives one line on the command line (read after the files; on Windows
+in double quotes: `-f "HR:0 FF"`).
+
+~~~
+# KIND[:SLAVE]:ADDRESS  FORMAT  [NAME, ...]  [swap | swap2]          (# to the end of a line: a comment)
+[register]                       # optional: the lines of other [sections] are not read
+HR:S1:100  F      temperature    # holding registers 100-101 of slave 1: float
+HR:S1:102  F      offset   swap  # 102-103: float, the low word first
+HR:S1:104  D      counter        # uint32
+HR:S1:106  V      total    swap  # double, the registers in the reverse order (4 3 2 1)
+HR:S1:110  Q      serial   swap2 # uint64, the registers of each 32 bit part swapped (2 1 4 3)
+IR:256     WWWW   in1, in2, in3, in4   # no slave: every slave
+~~~
+
+| Item | |
+| --- | --- |
+| KIND | `IR` input registers (FC04), `HR` holding registers (FC03, FC06, FC16) |
+| SLAVE | `S1`, `S2`, ...; none: the line is for every slave (a line with the slave can take its place) |
+| ADDRESS | as in the frame: 0 is the first register (`HR:0`, not `40001`); decimal, or hex with `0x` |
+| FORMAT | the letters of bin2format ([ekit conv](../README.md#data-conversion-conv-csv-bin-hex2bin)), one value after the other from ADDRESS: `W` / `S` 16 bit, `D` / `I` / `F` 32 bit (2 registers), `Q` / `J` / `V` 64 bit (4 registers), `AN` text and `HN` hex of N bytes, `bb` two bytes. The registers are big endian: use the upper case letters (lower case reads the bytes in reverse) |
+| NAME | the names of the values, in order, separated by `,` (UTF-8 may be used); a value without a name shows its address only |
+| swap | the registers of each value in the reverse order: the low word first (32 bit: 2 1; 64 bit: 4 3 2 1). Most devices that do not send the high word first do this |
+| swap2 | the two registers of each 32 bit part swapped (64 bit: 2 1 4 3; 32 bit: the same as swap) |
+
+A value is shown when a frame (a response, FC06 or FC16) has all its registers from its first one.
+A read from the middle of a value, or one that ends inside it, shows those registers as hex, as do
+the registers with no definition. The values are shown at the top right (one value on a row, the
+format at the end; a value that changed in reverse video), under each frame at the bottom, under
+each frame of `-l LOG`, and under each range of `-c` / `-r`. [modbus_regs.txt](modbus_regs.txt)
+is the definition file of the frames of `modbus_traffic.rb` (slave 1 sends the values above):
+
+~~~
+$ ekit run modbus_monitor.rb /dev/ttyUSB0,9600,none,one,GAP=5 -d modbus_regs.txt -c 40
+...
+Holding Register
+  S1 0 .. 7 (8): 0000 0100 0200 0300 0400 0500 0600 0700
+  S1 100 .. 113 (14): 41B0 0000 0000 BFA0 0001 86A4 999A 9999 9999 3FB9 0304 0102 0708 0506
+    100-101 temperature: 22 (F)
+    102-103 offset: -1.25 (F swap)
+    104-105 counter: 100004 (D)
+    106-109 total: 0.1 (V swap)
+    110-113 serial: 72623859790382856 (Q swap2)
+  S1 101 .. 102 (2): 0000 0000
+$ ekit run modbus_monitor.rb /dev/ttyUSB0,9600,none,one,GAP=5 -f 'HR:S1:100 FF t1, t2' -f 'HR:S1:104 D'
 ~~~
 
 ## eeprom.rb
