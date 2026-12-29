@@ -843,7 +843,13 @@ ekit gitdiff HEAD^ HEAD                          # every file that differs
 ekit gitdiff -t 'release: ' v1.0 v1.1 '\.c$'     # only the paths that match a REGEX, with a title
 ekit gitdiff -r ../work -o svg -e CP932,UTF-8 HEAD~3 HEAD
 ekit gitdiff -l HEAD^ HEAD                       # only list the files
+ekit gitdiff -S 257 -c 8 v1 v2 'rom[.]bin$'      # 8 rows from byte 0x1000 (16 bytes per row)
 ```
+
+If either revision of a file contains a NUL, both sides show the byte offset, the bytes in
+hex and the printable ASCII characters (`.` for the other bytes). The rows are compared at
+the same offset. Inserting a byte can therefore mark the following rows as changed too.
+For a large file, use `-S` and `-c` to select the rows to dump. Only those rows are formatted.
 
 | Option | Meaning |
 | --- | --- |
@@ -854,6 +860,8 @@ ekit gitdiff -l HEAD^ HEAD                       # only list the files
 | `-w WIDTH[,RATIO]` | width of the text (`0`: auto); `RATIO`: % of A (default 60) |
 | `-T N`, `-f FONT`, `-s N` | tab size (4), font family (`monospace`), font size (12) |
 | `-S N`, `-c N` | the first line and the number of lines shown |
+| `--hex` | show a hex dump even for files without a NUL |
+| `--hex-width N` | bytes per row of a hex dump (1 to 256, default 16) |
 | `--display-lineno`, `--disable-lineno` | line numbers of the display at the left; no line numbers of the files |
 
 How the repository is read:
