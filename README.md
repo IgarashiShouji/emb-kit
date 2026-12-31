@@ -1516,7 +1516,7 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
 ### Set up of a Raspberry Pi only for monitoring
 
 From a Raspberry Pi with Linux (systemd), a C compiler, network and ssh to a monitor that starts by itself. Used in this
-way on the Pi 2B, 3B, 3B+ and 4B with Gentoo; not tried on a Pi 5 or with Raspberry Pi OS. `gentoo` below is the user that runs the
+way on the Pi 2B, 3B, 3B+, 4B and 5 with Gentoo; not tried with Raspberry Pi OS. `gentoo` below is the user that runs the
 monitor. Do the steps as that user in the directory of this repository.
 
 **1. Wiring.** The pins take 3.3 V only. RS-485 and RS-232 need a converter with a 3.3 V side; never connect them, or a 5 V
@@ -1529,6 +1529,7 @@ Keep the driver of an RS-485 converter off (DE low).
 | Pi 3B, 3B+ | `enable_uart=1`, `dtoverlay=miniuart-bt`, `core_freq=250` (Bluetooth moves to the mini UART) | `ttyAMA0`: 10 |
 | Pi 4B | `dtoverlay=uart3`, `dtoverlay=uart5` | `ttyAMA3`: 29, `ttyAMA5`: 33 |
 | Pi 4B, pins of SPI0 | nothing (not `dtoverlay=uart4`), see [below](#which-ports-are-monitored) | `ttyAMA4`: 21 |
+| Pi 5 | `dtparam=uart0=on` (its other UARTs: not tried) | `ttyAMA0`: 10 |
 | all | a USB serial converter (3.3 V for a 3.3 V signal) | `ttyUSB0`, better a fixed name (step 5) |
 
 **2. Boot settings.** Make copies of both files first (`/boot/firmware/` in place of `/boot/` on newer Raspberry Pi OS).
@@ -1553,8 +1554,8 @@ gcc -O2 -o ekit-web tools/monitor/ekit-web.c && sudo install -m 755 ekit-web /us
 the table below), then start those to use now, at most 4:
 
 ~~~sh
-sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.7,cpu=3 gentoo    # Pi 4; Pi 2 / 3: ttyAMA0 and GAP=1.2
-sudo systemctl enable --now ekit-monitor@ttyAMA5
+sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.7,cpu=3 gentoo    # Pi 4; Pi 5: ttyAMA0; Pi 2 / 3: ttyAMA0 and GAP=1.2
+sudo systemctl enable --now ekit-monitor@ttyAMA5     # the same port
 sudo systemctl enable --now ekit-web                # the page, port 80
 sudo systemctl enable --now ekit-setting.socket     # only if the page may change the settings and the ports
 ~~~
@@ -1604,6 +1605,8 @@ settings (it runs as a CGI program, `mod_cgid`), and
 sudo cp tools/monitor/ekit.apache.conf /etc/apache2/modules.d/99_ekit.conf   # Gentoo; Debian: conf-available, a2enconf
 sudo systemctl restart apache2
 ~~~
+
+While a monitor runs, its port is in use: stop it on the page ("Devices") before another program, such as `ekit test`, needs the port.
 
 ### Settings of the monitor
 
