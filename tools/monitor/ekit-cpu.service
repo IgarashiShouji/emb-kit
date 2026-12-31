@@ -1,0 +1,12 @@
+# the highest CPU clock while a monitor runs, the governor of before when the last one has stopped (#34)
+# not wanted: systemctl mask ekit-cpu
+[Unit]
+Description=Highest CPU clock while a MODBUS RTU monitor runs (ekit)
+StopWhenUnneeded=yes
+ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'g=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor; cat $$g > /run/ekit-governor; echo performance > $$g'
+ExecStop=/bin/sh -c 'cat /run/ekit-governor > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor; rm -f /run/ekit-governor'

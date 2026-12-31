@@ -1538,14 +1538,7 @@ Keep the driver of an RS-485 converter off (DE low).
   `console=serial0,115200` or `console=ttyAMA0,...`, which would use the port.
 - No login on the port: `sudo systemctl disable --now serial-getty@ttyAMA0` (when it is there).
 
-- The highest CPU clock all the time (optional; for gaps near the limit of MODBUS, see [the table](#settings-of-the-monitor)); a
-  little more power and heat:
-
-  ~~~sh
-  echo 'w /sys/devices/system/cpu/cpufreq/policy0/scaling_governor - - - - performance' | sudo tee /etc/tmpfiles.d/ekit-cpu.conf
-  ~~~
-
-Reboot, then check: `cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor` gives `performance`, `cat /sys/devices/system/cpu/isolated` gives `3`, and `ls /dev/ttyAMA*` shows the ports.
+Reboot, then check: `cat /sys/devices/system/cpu/isolated` gives `3`, and `ls /dev/ttyAMA*` shows the ports.
 
 **3. Programs.** `ekit` is `build/raspi/ekit` (64 bit) or `build/raspi32/ekit` (32 bit), see [Install](#install). Build the two
 small ones on the Pi itself: a static program built on a newer model may not run (illegal instruction).
@@ -1656,6 +1649,9 @@ Gaps near the limit of MODBUS (1.8 ms at 38400) on a Pi 4B, three UARTs with the
 With gaps of 5 ms and `GAP=1.8` `ondemand` lost nothing (41875 frames on each of the three, all the same). The 6 are two
 moments within 2 s, at which all three ports were late together (reason not known): at such short gaps a joined frame now and then cannot be
 ruled out. `performance` helps clearly at `GAP=1.8`; at `GAP=1.7` the difference is small.
+
+`ekit-monitor@` starts `ekit-cpu`: the governor is `performance` while at least one monitor runs, and that of before (such as `ondemand`)
+again when the last one has stopped. Not wanted: `sudo systemctl mask ekit-cpu`.
 
 #### Which ports are monitored
 
