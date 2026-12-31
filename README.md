@@ -480,21 +480,36 @@ gives them in pieces** (`tools/gapeval/chunk.c`, 64 bytes at 38400, kernel 6.18)
 (On the Raspberry Pi 5 with kernel 6.6.21 a frame of 300 bytes came in one read, #7.) So with a `GAP`
 shorter than the time between pieces, **a frame longer than one piece is cut inside**.
 
-**MODBUS RTU at 38400 on the Raspberry Pi 2 .. 5** (#26; `cpu=3` with the real time set up below, TX - RX,
-`ondemand` and `performance` governor, with and without load):
+**The FIFO level (`tools/rxfifo`, #30).** The size of a piece is the receive FIFO level of the PL011, which the
+Linux driver sets to 1/2. `rxfifo` sets it to 1/8: pieces of 2 bytes every 0.5 ms on the Pi 2 / 3, 4 bytes
+every 1.0 ms on the Pi 4 / 5 (38400). It is a small program for the Raspberry Pi only, not a part of ekit and not
+built by `make`; it needs root (`/dev/mem`), ekit does not:
 
-- `GAP=1.2`: **frames are not merged** (a gap >= t3.5 was taken as inside a frame 3 times in 23019,
-  on the Pi 2 and 3 under load) and 8 byte frames are never cut inside. Frames of 64 and 256 bytes are
-  always cut inside, on every model. On the Pi 2 / 3 a 5 byte frame after a 64 byte frame was cut inside
-  2 or 3 times in 200.
-- A larger `GAP` keeps long frames whole: 2.5 on the Pi 2 / 3 (64 byte frames: none cut, none merged;
-  mixed lengths, `ondemand`: merged 2 of 6911, a few cut inside). On the Pi 4 / 5 it needs 4.5, and then short
-  frames are merged (8 byte frames: 97 of 279): **there is no `GAP` for the Pi 4 / 5 that does both.**
+~~~sh
+gcc -O2 -o rxfifo tools/rxfifo/rxfifo.c          # on the Pi, or with the cross compiler and -static
+sudo ./rxfifo --hold /dev/ttyAMA0                # keep the level (and the port open) until Ctrl-C
+sudo ./rxfifo --wait 5 /dev/ttyAMA0              # set it once, after a program has opened the port (services)
+sudo ./rxfifo --show /dev/ttyAMA0
+~~~
 
-| Frames | Use |
-| --- | --- |
-| all up to 8 bytes | `GAP=1.2` |
-| longer frames, must not be merged | `GAP=1.2`; join the pieces in the script (by the length and the CRC) |
+The driver sets 1/2 again when a closed port is opened, so set the level after the open, or hold the port
+open. ekit can open a held port as usual (`ekit ports --open-list` shows it as in use only to root).
+
+**MODBUS RTU at 38400 on the Raspberry Pi 2B, 3B, 3B+, 4B and 5** (#26, #30; `cpu=3` with the real time set up
+below, TX - RX, frames of 8, 64 + 8, 64 + 5 and 256 + 8 bytes in turn, with and without load), `GAP=1.2`:
+
+| FIFO level | merged frames (gap >= t3.5) | 64 and 256 byte frames cut inside |
+| --- | --- | --- |
+| 1/2 (the driver) | 3 / 23019 (Pi 2 / 3 under load) | always |
+| 1/8 (`rxfifo`) | 0 / 11472 (2 / 2285 in an earlier run, Pi 3B+ under load) | never |
+
+- Use `GAP=1.2`: with 1/8, `GAP=1.5` merged frames after a 5 byte frame on the Pi 3B+ (44 / 2291).
+- On the Pi 4 / 5 with 1/8, 14 .. 21 of 400 frames were cut inside with 64 + 5 bytes, all of them beside a gap
+  under t1.5 (0.75 ms): a device that stops for a moment inside a frame may be cut there.
+- Without `rxfifo`, join the pieces of a frame longer than 8 (Pi 2 / 3) or 16 bytes (Pi 4 / 5) in the script,
+  by the length and the CRC. A larger `GAP` does not do it on the Pi 4 / 5: it merges short frames
+  (`GAP=4.5`: 97 of 279 frames of 8 bytes).
+- Other speeds were not measured with `rxfifo`.
 
 **USB serial converters.** An FTDI chip (Linux `ftdi_sio`) keeps the received bytes for its latency
 timer, 16 ms by default: the program gets them in pieces about 16 ms apart, so no gap under some
@@ -1466,6 +1481,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
 | `tools/gapeval/` | the measurement of the GAP timer (#7): `gapsend.c` (packets with exact gaps), `gaprecv.rb` (ekit cuts them), `gapana.py`, `chunk.c` (how a UART gives the bytes) |
+| `tools/rxfifo/` | the receive FIFO level of a Raspberry Pi UART, for frames longer than 8 / 16 bytes (#30; root, Raspberry Pi only) |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack, `NAME=PATH`: a file under another name) |
 | `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |
 | `examples/` | example mruby scripts for `ekit run` ([examples/README.md](examples/README.md)) |
