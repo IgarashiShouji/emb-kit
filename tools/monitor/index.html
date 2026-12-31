@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MODBUS RTU monitor</title>
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f8; --panel:#fff; --line:#d5d9dd; --text:#1c2126; --dim:#626b74; --sel:#dcebfa; --chg:#ffe9a8; --ok:#1a7f45; --warn:#a15c00; --err:#c0292b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15181b; --panel:#1e2226; --line:#363c42; --text:#e4e7ea; --dim:#9aa4ad; --sel:#1f3d5a; --chg:#5a4a12; --ok:#5fd08d; --warn:#f0b35a; --err:#ff8482; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; height:100dvh; display:flex; flex-direction:column; gap:10px; padding:12px; }
+header { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline; }
+h1 { font-size:18px; margin:0; } h2 { font-size:14px; margin:0; padding:8px 12px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; }
+h2 span { font-weight:normal; color:var(--dim); } h2 button { margin-left:auto; }
+#state { font-weight:600; } .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+#counts { color:var(--dim); } nav a { margin-right:10px; color:inherit; } nav a.sel { font-weight:600; text-decoration:none; }
+main { flex:1; min-height:0; display:grid; gap:10px; grid-template: minmax(0,1fr) minmax(0,1fr) / minmax(200px,280px) minmax(0,1fr); }
+section { background:var(--panel); border:1px solid var(--line); border-radius:6px; display:flex; flex-direction:column; min-height:0; min-width:0; }
+section > div { overflow:auto; flex:1; } #frames { grid-column:1 / -1; }
+button { font:inherit; color:inherit; background:none; border:1px solid var(--line); border-radius:4px; padding:1px 10px; cursor:pointer; }
+#list button { display:block; width:100%; text-align:left; border:0; border-radius:0; padding:5px 12px; } #list button.sel { background:var(--sel); } #list p { margin:8px 12px 2px; color:var(--dim); font-size:13px; }
+table { border-collapse:collapse; width:100%; font:14px/1.5 ui-monospace, monospace; } th { position:sticky; top:0; background:var(--panel); color:var(--dim); font-weight:normal; }
+th, td { padding:2px 12px; text-align:right; vertical-align:top; } h2 b { white-space:nowrap; } #frames th, #frames td { text-align:left; white-space:nowrap; } #frames td:last-child { white-space:normal; word-break:break-all; width:99%; }
+tr.chg td { background:var(--chg); } tr.err td { color:var(--err); } tr.write td { color:var(--warn); }
+@media (max-width:700px) { body { height:auto; } main { display:flex; flex-direction:column; } section > div { max-height:60vh; } #frames thead { display:none; } #frames tr { display:flex; flex-wrap:wrap; border-bottom:1px solid var(--line); } #frames td:last-child { width:100%; } }
+</style>
+</head>
+<body>
+<header><h1>MODBUS RTU monitor</h1><nav id="ports"></nav><span id="port"></span><span id="state" role="status"></span><span id="counts"></span></header>
+<main>
+<section><h2 id="t-list"></h2><div id="list"></div></section>
+<section><h2><b id="t-reg"></b><span id="reg-info"></span></h2><div><table><thead><tr id="reg-head"></tr></thead><tbody id="regs"></tbody></table></div></section>
+<section id="frames"><h2><b id="t-frames"></b><span id="frames-info"></span><button id="pause"></button></h2><div id="frames-box"><table><thead><tr id="frames-head"></tr></thead><tbody id="rows"></tbody></table></div></section>
+</main>
+<script>
+'use strict';
+// shows /run/ekit/NAME.json of examples/modbus_monitor.rb (Apache: data/); it never writes anything
+const JA = { ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
+  busy:'使用中', wait:'ポートを開けません', none:'モニタの情報がありません', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
+  addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他' };
+const EN = { ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
+  busy:'in use', wait:'cannot open the port', none:'no monitor data', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
+  addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other' };
+const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id);
+const KIND = { ir:'Input Register', hr:'Holding Register' };
+document.documentElement.lang = ja ? 'ja' : 'en';
+let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '';
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const row = (cells, cls) => { const r = el('tr', undefined, cls); cells.forEach(c => r.append(el('td', c))); return r; };
+$('t-list').textContent = T.ranges; $('t-reg').textContent = T.regs; $('t-frames').textContent = T.frames; $('pause').textContent = T.pause;
+[T.addr, T.hex, T.uns, T.sig].forEach(t => $('reg-head').append(el('th', t)));
+[T.time, T.kind, T.data].forEach(t => $('frames-head').append(el('th', t)));
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; $('frames-info').textContent = paused ? T.paused : ''; };
+const state = (text, cls) => { if ($('state').textContent !== text) $('state').textContent = text; $('state').className = cls; };
+
+function draw(d) {
+  const key = r => r.slice(0, 4).join();
+  if (!d.ranges.some(r => key(r) === sel)) sel = d.ranges.length ? key(d.ranges[0]) : null;
+  const sig = JSON.stringify([d.ranges, sel]);
+  if (sig !== shown) {
+    shown = sig;
+    const focus = document.activeElement && document.activeElement.dataset.key, list = [];
+    for (const k of ['ir', 'hr']) {
+      const rs = d.ranges.filter(r => r[0] === k);
+      if (rs.length) list.push(el('p', KIND[k]));
+      for (const r of rs) {
+        const b = el('button', `S${r[1]}  ${r[2]} .. ${r[2] + r[3] - 1} (${r[3]})`, key(r) === sel ? 'sel' : '');
+        b.dataset.key = key(r); b.onclick = () => { sel = key(r); draw(d); };
+        list.push(b);
+      }
+    }
+    $('list').replaceChildren(...list);
+    if (focus) { const b = list.find(e => e.dataset.key === focus); if (b) b.focus(); }
+    const r = d.ranges.find(r => key(r) === sel);
+    $('reg-info').textContent = r ? `${KIND[r[0]]} ${r[2]} .. ${r[2] + r[3] - 1}  ${T.slave} ${r[1]}  ` + (r[4] ? `${T.last} ${r[4]}${r[5] ? ' ' + T.written : ''}` : T.nodata) : '';
+    const chg = new Set(r ? r[7].split(' ') : []);
+    $('regs').replaceChildren(...(r ? r[6].match(/.{4}/g) || [] : []).map((h, i) => { const v = parseInt(h, 16); return row([r[2] + i, h, v, v > 32767 ? v - 65536 : v], chg.has(String(i)) ? 'chg' : ''); }));
+  }
+  const last = d.start + ':' + (d.frames.length ? d.frames[d.frames.length - 1][0] : 0);
+  if (!paused && last !== shownFrames) {
+    shownFrames = last;
+    const box = $('frames-box'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    $('rows').replaceChildren(...d.frames.map(f => row([f[1].slice(11), f[2], f[3]], /^(CRC|exception)/.test(f[2]) ? 'err' : /^write/.test(f[2]) ? 'write' : '')));
+    if (end) box.scrollTop = box.scrollHeight;
+  }
+  const c = d.count;
+  $('counts').textContent = `${T.cFrames} ${c.frames}  ${T.cReq} ${c.request}  ${T.cResp} ${c.response}  ${T.cWrite} ${c.write}  ${T.cExc} ${c.exception}  ${T.cCrc} ${c.crc}  ${T.cOther} ${c.other}`;
+}
+async function get(name) {
+  const r = await fetch('data/' + encodeURIComponent(name) + '.json', { cache:'no-store', signal:AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
+  return r.ok ? { d: await r.json(), now: Date.parse(r.headers.get('Date')) / 1000 } : null;
+}
+async function poll() {
+  try {
+    const idx = await get('index'), names = idx ? idx.d : [];
+    if (!port && names.length) port = names[0];
+    if ($('ports').dataset.names !== names.join()) {
+      $('ports').dataset.names = names.join();
+      $('ports').replaceChildren(...(names.length > 1 ? names.map(n => { const a = el('a', n, n === port ? 'sel' : ''); a.href = '?port=' + encodeURIComponent(n); return a; }) : []));
+    }
+    const a = port ? await get(port) : null;
+    if (!a) state(idx ? T.stopped : T.none, 'warn');
+    else {
+      const d = a.d;
+      $('port').textContent = d.port + '  ' + d.setting;
+      // both times are of the Raspberry Pi: the clock of this computer does not matter
+      if (Math.abs(a.now - d.epoch) > 5) state(T.stopped, 'warn');
+      else if (d.state === 'wait') state(d.by || /busy/.test(d.message) ? T.busy + (d.by ? ': ' + d.by : '') : T.wait + ': ' + d.message, 'warn');
+      else state(T.run, 'ok');
+      if (d.state === 'run') draw(d);
+    }
+  } catch (e) { state(T.offline, 'err'); }
+  setTimeout(poll, document.hidden ? 5000 : 1000);
+}
+poll();
+</script>
+</body>
+</html>

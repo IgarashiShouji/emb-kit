@@ -492,6 +492,9 @@ sudo ./rxfifo --wait 5 /dev/ttyAMA0              # set it once, after a program 
 sudo ./rxfifo --show /dev/ttyAMA0
 ~~~
 
+When ekit is killed while the level is held, the port is free again after about 1 s (`rxfifo` clears the
+exclusive flag that is left; in Rev1.00.20 the port stayed busy until `rxfifo` ended).
+
 The driver sets 1/2 again when a closed port is opened, so set the level after the open, or hold the port
 open. ekit can open a held port as usual (`ekit ports --open-list` shows it as in use only to root).
 
@@ -1452,6 +1455,49 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 - The static Linux / Raspberry Pi binaries need the glibc shared libraries at run time only for
   `File.expand_path('~user')` and host name lookup in sockets (`getpwnam`, `getaddrinfo`).
 
+## A Raspberry Pi as a MODBUS RTU monitor
+
+`tools/monitor` makes a Raspberry Pi a monitor that always listens to a bus (#31). It never sends. The program that
+has the port open publishes what it receives, all others only show it:
+
+~~~
+RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
+                  |  /run/ekit/ttyAMA5.json (RAM): the registers, the last 200 frames, the settings in use
+                  +- Apache - web page http://HOST/ekit/
+                  +- ekit run modbus_monitor.rb /dev/ttyAMA5     (the same screen as without the service)
+~~~
+
+| The port is used by | web page | `ekit run modbus_monitor.rb PORT` |
+| --- | --- | --- |
+| the service | its data | its data (first line: `VIEW (service)`) |
+| a monitor on the command line | its data | its data (`VIEW (ekit PID)`) |
+| nobody | stopped | opens the port and monitors |
+| another program (`ekit mon`, `ekit send`) | in use (with the service running) | error: busy |
+
+- The service waits for a port in use and takes it when it is free. Stop it to use the port for something else:
+  `sudo systemctl stop ekit-monitor@ttyAMA5`.
+- A viewer shows the settings of the monitor that has the port; settings on its own command line that are not in
+  use are named in the first line. The register definitions (`-d`, `-f`) are those of the viewer. The web page
+  shows hex, unsigned and signed 16 bit values; it does not read definitions yet.
+- Nothing is kept: the data is in RAM and gone after a reboot. Everyone who reaches the web server can read it.
+- Only with the directory `/run/ekit` (made by `install.sh`) does the monitor publish; without it, and so on Windows
+  and on a PC, it works as before.
+
+Set up (UART on, CPU 3 kept free as in [Frame gaps and real time](#frame-gaps-and-real-time-linux-raspberry-pi), Apache installed):
+
+~~~sh
+sudo install -m 755 ekit /usr/local/bin/ekit
+gcc -O2 -o rxfifo tools/rxfifo/rxfifo.c && sudo install -m 755 rxfifo /usr/local/sbin/rxfifo
+sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.2,cpu=3 gentoo    # port, settings, user of the service
+sudo cp tools/monitor/ekit.apache.conf /etc/apache2/modules.d/99_ekit.conf   # Gentoo; Debian: conf-available, a2enconf
+sudo systemctl enable --now ekit-monitor@ttyAMA5
+sudo systemctl restart apache2
+~~~
+
+The settings are in `/etc/ekit/ttyAMA5.conf` (then `systemctl restart ekit-monitor@ttyAMA5`). The page reads the data
+every second: add `env=!ekit_data` to the `CustomLog` line of Apache to keep these requests out of the log.
+`ekit-monitor@` starts `ekit-rxfifo@` for the FIFO level; it is for the PL011 UARTs (`ttyAMAn`).
+
 ## Repository layout
 
 | Path | Contents |
@@ -1481,6 +1527,7 @@ See [`Source/default_options.rb`](Source/default_options.rb).
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
 | `tools/gapeval/` | the measurement of the GAP timer (#7): `gapsend.c` (packets with exact gaps), `gaprecv.rb` (ekit cuts them), `gapana.py`, `chunk.c` (how a UART gives the bytes) |
+| `tools/monitor/` | a Raspberry Pi as a MODBUS RTU monitor (#31): systemd units, web page, Apache configuration, `install.sh` |
 | `tools/rxfifo/` | the receive FIFO level of a Raspberry Pi UART, for frames longer than 8 / 16 bytes (#30; root, Raspberry Pi only) |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack, `NAME=PATH`: a file under another name) |
 | `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |

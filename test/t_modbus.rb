@@ -74,3 +74,27 @@ test('b alone: not a whole register', ->(r) { r[1] == 1 && r[0].include?('-f HR:
 test('a bad letter', ->(r) { r[1] == 1 && r[0].include?('the format: letters of bin2format') }) { mb_run("-r #{log} -f \"HR:0 FX\"") }
 test('no such file: status 1', ->(r) { r[1] == 1 }) { mb_run("-r #{log} -d #{t_work('mb-none.txt')}") }
 test('no PORT and no -r: usage', ->(r) { r[1] == 1 && r[0].include?('usage: ekit run modbus_monitor.rb') }) { mb_run('-c 1') }
+
+# publishing for the web page and for --view (#31; Linux: a Raspberry Pi as a monitor)
+if Dir.exist?('/proc/self')
+  dir = t_work('mb-run')
+  Dir.mkdir(dir) unless Dir.exist?(dir)
+  Dir.entries(dir).each { |n| File.delete("#{dir}/#{n}") unless n =~ /\A\.\.?\z/ }
+  out  = mb_run("-r #{log} -d #{defs}")
+  out2 = mb_run("-r #{log} -d #{defs} -p #{dir}")
+  test('-p: the same output', true) { out == out2 }
+  file = Dir.entries(dir).find { |n| n =~ /mb-frames/ }
+  test('-p: NAME.json and index.json, no temporary file', ->(r) { r.size == 2 && r.include?('index.json') }) { Dir.entries(dir).reject { |n| n =~ /\A\.\.?\z/ } }
+  json = File.open("#{dir}/#{file}") { |f| f.read }
+  test('-p: a range (kind, slave, start, count, time, written, values, changed)', /^\["ir",2,0,3,"[0-9:.]+",0,"0001FFFE0102",""\],$/) { json }
+  test('-p: the last frame', /^\[10,"[^"]+","response FC10","011000680002[0-9A-F]{4}"\]\n\]\}$/) { json }
+  view = mb_run("--view -c 1 #{log} -d #{defs} -p #{dir}")
+  test('--view: the writer has ended', ->(r) { r[1] == 0 && r[0].start_with?('VIEW (stopped)') }) { view }
+  json = json.sub(/"pid":\d+/, "\"pid\":#{Process.pid}").sub(/"epoch":\d+/, "\"epoch\":#{Time.now.to_i}")
+  File.open("#{dir}/#{file}", 'w') { |f| f.write(json) }
+  view = mb_run("--view -c 1 #{log},9600,none -d #{defs} -p #{dir}")
+  test('--view: the writer runs, a setting that is not in use', ->(r) { r.start_with?("VIEW (ekit #{Process.pid})") && r.include?('(not in use: 9600)') }) { view[0] }
+  test('--view: the same ranges and values', true) { view[0].split("\n")[1..-1] == out[0].split("\n") }
+  test('--view: no data: status 1', ->(r) { r[1] == 1 && r[0].include?('no monitor is running') }) { mb_run("--view -c 1 /dev/ttyNONE9 -p #{dir}") }
+  test('--service without the directory: status 1', ->(r) { r[1] == 1 && r[0].include?('no such directory') }) { mb_run("--service /dev/ttyNONE9 -p #{dir}/none") }
+end

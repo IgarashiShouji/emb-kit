@@ -1,6 +1,7 @@
 # MODBUS RTU monitor: listen to a bus and show the input registers and holding registers in use
 #
 #   ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG]
+#            [--view | --service] [-p DIR]
 #   ekit run modbus_monitor.rb -r LOG [-d DEFS]... [-f LINE]... [-c COUNT]
 #
 # PORT: as for "ekit mon", e.g. /dev/ttyUSB0,9600,none,one,GAP=5 or COM3,19200,even,one,GAP=5.
@@ -11,6 +12,16 @@
 # -l LOG: also write each frame to LOG (time, kind, hex; the values of the definitions below it)
 # -r LOG: no port and no screen: the frames of a log of -l (or one hex frame on each line), then
 #   the ranges as for -c
+#
+# --view: only show what another monitor of the PORT publishes (see below), never open the port
+# --service: no screen; publish, and wait for the port when it is not free (a systemd service)
+# -p DIR: the directory of the published data (default /run/ekit)
+#
+# Publishing (a Raspberry Pi as a monitor, tools/monitor): when the directory /run/ekit exists, the monitor
+# that has the port open writes the ranges and the last frames to /run/ekit/NAME.json (NAME: ttyAMA5) up
+# to 4 times a second, for the web page and for other monitors. A monitor started on a port that is already
+# monitored shows the same data in place of the error "busy" (first line: VIEW). Without the directory
+# nothing of this is done.
 #
 # It only listens (it never sends). The screen (escape codes: a Linux terminal, Windows Terminal or
 # PowerShell on Windows 10 / 11) has three parts:
@@ -51,6 +62,9 @@ max  = nil
 log  = nil
 play = nil
 defs = []
+view = false
+serv = false
+pdir = '/run/ekit'
 args = Core.args.dup
 while (a = args.shift)
   case a
@@ -59,11 +73,14 @@ while (a = args.shift)
   when '-r' then play = args.shift
   when '-d' then defs.push([:file, args.shift])
   when '-f' then defs.push([:line, args.shift])
+  when '-p' then pdir = args.shift
+  when '--view' then view = true
+  when '--service' then serv = true
   else port = a
   end
 end
-if (nil == port && nil == play) || defs.any? { |d| nil == d[1] }
-  print "usage: ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG]\n"
+if (nil == port && nil == play) || nil == pdir || (nil == port && (view || serv)) || defs.any? { |d| nil == d[1] }
+  print "usage: ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG] [--view | --service] [-p DIR]\n"
   print "       ekit run modbus_monitor.rb -r LOG [-d DEFS]... [-f LINE]... [-c COUNT]\n"
   exit(1)
 end
@@ -235,7 +252,7 @@ class RegDefs
 end
 
 class RegRange
-  attr_accessor :kind, :slave, :start, :count, :values, :raw, :time, :changed, :written
+  attr_accessor :kind, :slave, :start, :count, :values, :raw, :time, :changed, :written, :json
   def initialize(kind, slave, start, count)
     @kind, @slave, @start, @count = kind, slave, start, count
     @values  = []
@@ -252,14 +269,17 @@ class RegRange
     @raw     = raw
     @time    = Core.date[11..-1]
     @written = written
+    @json    = nil
   end
 end
 
 class ModbusMonitor
-  attr_reader :frames, :ranges, :values
+  attr_reader :frames, :ranges, :values, :count, :total
+  attr_accessor :title, :view          # view: the state of the monitor that has the port, nil: this one
 
   def initialize(port, defs)
-    @port    = port
+    @title   = port
+    @total   = 0                       # the number of the last frame
     @defs    = defs
     @ranges  = {}                      # [kind, slave, start, count] => RegRange
     @pending = {}                      # slave => [kind, start, count]: the last read request
@@ -331,12 +351,40 @@ class ModbusMonitor
     end
   end
 
+  def add_frame(date, kind, hex)
+    @total += 1
+    @frames.push([date[11..-1], kind, hex, @values, date])
+    @frames.shift while 500 < @frames.size
+  end
+
+  # the data of another monitor (Snapshot): its ranges and counts; its new frames, [date, kind, hex] each,
+  # go to the block. The values of the definitions are found here, from the frames.
+  def follow(snap)
+    if @from != snap.id                # another monitor, or started again
+      @from    = snap.id
+      @total   = 0
+      @frames  = []
+      @pending = {}
+      @decoder = ModbusMonitor.new('', @defs)
+    end
+    @count  = snap.count
+    @ranges = {}
+    snap.ranges.each { |r| @ranges[[r.kind, r.slave, r.start, r.count]] = r }
+    snap.frames.each do |seq, date, kind, hex|
+      next if seq <= @total
+      @decoder.frame(hex)
+      @values = @decoder.values
+      @total  = seq - 1
+      add_frame(date, kind, hex)
+      yield [date, kind, hex] if block_given?
+    end
+  end
+
   def frame(hex)
     @values = nil
     kind = decode(hex)
     @last = hex
-    @frames.push([Core.date[11..-1], kind, hex, @values])
-    @frames.shift while 500 < @frames.size
+    add_frame(Core.date, kind, hex)
     key = case kind
           when /^request/   then :request
           when /^response/  then :response
@@ -468,8 +516,8 @@ class ModbusMonitor
     right.push([' ' * right_w, '']) while right.size < top_h
 
     out = CSI + 'H'
-    head = sprintf(' MODBUS RTU monitor  %s  frames %d  req %d  resp %d  write %d  exception %d  CRC error %d  (q: quit)',
-                   @port, @count[:frames], @count[:request], @count[:response], @count[:write], @count[:exception], @count[:crc])
+    head = sprintf(' %s  %s  frames %d  req %d  resp %d  write %d  exception %d  CRC error %d  (q: quit)',
+                   @view ? "VIEW (#{@view})" : 'MODBUS RTU monitor', @title, @count[:frames], @count[:request], @count[:response], @count[:write], @count[:exception], @count[:crc])
     out += REV + fit(head, cols) + OFF + "\r\n"
     top_h.times do |i|
       r = right[i]
@@ -496,6 +544,159 @@ class ModbusMonitor
       out += (i + 1 < bottom_h ? "\r\n" : '')
     end
     print out
+  end
+end
+
+# "/dev/ttyAMA5,38400,GAP=1.2" => ["/dev/ttyAMA5", "38400,GAP=1.2"]
+def split_port(port)
+  i = port.index(',')
+  i ? [port[0...i], port[(i + 1)..-1]] : [port, '']
+end
+
+# the name of the published file: ttyAMA5 (a link such as /dev/serial0: the port it stands for)
+def port_name(dev)
+  begin
+    dev = File.realpath(dev)
+  rescue StandardError
+  end
+  dev.sub(/\A\/dev\//, '').gsub(/[^A-Za-z0-9_.-]/, '_')
+end
+
+def json_str(s)
+  '"' + s.gsub('\\') { '\\\\' }.gsub('"') { '\\"' }.gsub(/[\x00-\x1f]/, ' ') + '"'
+end
+
+# write the data of a monitor for the others: one JSON file, replaced as a whole. The items of "ranges" and
+# "frames" have a line each, so that Snapshot reads them without a JSON class.
+class Publisher
+  FRAMES = 200                         # the last frames in the file
+  HEART  = 1.0                         # s: written again without a new frame (a sign of life)
+
+  def initialize(dir, dev, setting, mode)
+    @dir     = dir
+    @name    = port_name(dev)
+    @path    = "#{dir}/#{@name}.json"
+    @tmp     = "#{dir}/.#{@name}.#{Process.pid}"
+    @head    = "\"port\":#{json_str(dev)},\"setting\":#{json_str(setting)},\"mode\":\"#{mode}\",\"pid\":#{Process.pid}," +
+               "\"start\":#{Time.now.to_i}"
+    @lines   = []
+    @written = -1
+    @time    = 0
+  end
+
+  def put(path, text)
+    File.open(@tmp, 'w') { |f| f.write(text) }
+    File.rename(@tmp, path)
+  end
+
+  # the ports with a file, for the web page
+  def index
+    names = Dir.entries(@dir).select { |n| n =~ /\A[^.].*\.json\z/ && 'index.json' != n }.map { |n| n[0...-5] }
+    put("#{@dir}/index.json", '[' + (names | [@name]).sort.map { |n| json_str(n) }.join(',') + "]\n")
+  end
+
+  # the port cannot be opened
+  def wait(message, by)
+    put(@path, "{\"version\":1,\"state\":\"wait\",#{@head},\"epoch\":#{Time.now.to_i},\"message\":#{json_str(message)}," +
+               "\"by\":#{json_str(by)}}\n")
+  end
+
+  def frame(mon)
+    f = mon.frames[-1]
+    @lines.push("[#{mon.total},\"#{f[4]}\",\"#{f[1]}\",\"#{f[2]}\"]")
+    @lines.shift while FRAMES < @lines.size
+  end
+
+  def range(r)
+    r.json ||= "[\"#{r.kind}\",#{r.slave},#{r.start},#{r.count},\"#{r.time}\",#{r.written ? 1 : 0}," +
+               "\"#{r.values.map { |v| sprintf('%04X', v) }.join}\",\"#{r.changed.keys.join(' ')}\"]"
+  end
+
+  # called 4 times a second
+  def tick(mon, force = false)
+    now = Time.now.to_f
+    return if !force && @written == mon.total && (now - @time).abs < HEART
+    count  = [:frames, :request, :response, :write, :exception, :crc, :other].map { |k| "\"#{k}\":#{mon.count[k]}" }
+    ranges = mon.ranges.values.sort_by { |r| [:ir == r.kind ? 0 : 1, r.slave, r.start, r.count] }.map { |r| range(r) }
+    put(@path, "{\"version\":1,\"state\":\"run\",#{@head},\"epoch\":#{now.to_i},\"count\":{#{count.join(',')}},\n" +
+               "\"ranges\":[\n#{ranges.join(",\n")}\n],\n\"frames\":[\n#{@lines.join(",\n")}\n]}\n")
+    @written = mon.total
+    @time    = now
+  end
+
+  def close
+    File.delete(@path) if File.exist?(@path)
+  end
+end
+
+# the published data of a port, read by another monitor
+class Snapshot
+  STALE = 5                            # s: older than this: the monitor does not run any more
+  attr_reader :count, :ranges, :frames, :port, :setting, :id, :state
+
+  # nil when there is no file
+  def self.read(dir, dev)
+    path = "#{dir}/#{port_name(dev)}.json"
+    return nil unless File.exist?(path)
+    begin
+      new(File.open(path, 'r') { |f| f.read })
+    rescue SystemCallError             # removed just now
+      nil
+    end
+  end
+
+  def initialize(text)
+    @count  = Hash.new(0)
+    @ranges = []
+    @frames = []
+    part = nil
+    text.split("\n").each do |line|
+      if '{' == line[0] then head(line)
+      elsif '"ranges":[' == line then part = :ranges
+      elsif '"frames":[' == line then part = :frames
+      elsif '[' == line[0]
+        v = line.sub(/\],?\z/, '')[1..-1].split(',').map { |t| '"' == t[0] ? t[1...-1] : t.to_i }
+        :ranges == part ? add_range(v) : @frames.push(v)
+      end
+    end
+  end
+
+  def head(line)
+    @state   = line =~ /"state":"(\w+)"/ ? $1 : ''
+    @port    = line =~ /"port":"([^"]*)"/ ? $1 : ''
+    @setting = line =~ /"setting":"([^"]*)"/ ? $1 : ''
+    @mode    = line =~ /"mode":"(\w+)"/ ? $1 : ''
+    @pid     = line =~ /"pid":(\d+)/ ? $1.to_i : 0
+    @epoch   = line =~ /"epoch":(\d+)/ ? $1.to_i : 0
+    @id      = [@pid, line =~ /"start":(\d+)/ ? $1.to_i : 0]
+    line.scan(/"(frames|request|response|write|exception|crc|other)":(\d+)/).each { |k, n| @count[k.to_sym] = n.to_i }
+  end
+
+  def add_range(v)
+    r = RegRange.new(v[0].to_sym, v[1], v[2], v[3])
+    r.time    = v[4]
+    r.written = (1 == v[5])
+    r.raw     = v[6]
+    r.values  = v[6].scan(/..../).map { |w| w.to_i(16) }
+    v[7].split(' ').each { |i| r.changed[i.to_i] = true }
+    @ranges.push(r)
+  end
+
+  # does the monitor that wrote it still run?
+  def live?
+    'run' == @state && (Time.now.to_i - @epoch).abs <= STALE && File.exist?("/proc/#{@pid}")
+  end
+
+  def text
+    live? ? ('service' == @mode ? 'service' : "ekit #{@pid}") : 'stopped'
+  end
+
+  # the settings asked for (a part of them may be given) that are not the ones in use
+  def differs(setting)
+    used = @setting.downcase.split(',')
+    setting.downcase.split(',').reject do |s|
+      used.include?(s) || ('none' == s && !used.include?('odd') && !used.include?('even')) || ('one' == s && !used.include?('two'))
+    end
   end
 end
 
@@ -529,14 +730,90 @@ def print_ranges(mon)
   end
 end
 
-def log_frame(logf, mon, kind, hex)
+def log_frame(logf, mon, kind, hex, date = nil)
   return unless logf
-  logf.write("#{Core.date} #{kind}: #{hex}\n")
+  logf.write("#{date || Core.date} #{kind}: #{hex}\n")
   logf.write("    #{mon.values}\n") if mon.values
+end
+
+# the monitor on the screen or for max frames: shows what another monitor of the port publishes
+def view_port(mon, dir, dev, setting, max, logf)
+  n    = 0
+  note = nil
+  load = lambda do
+    snap = Snapshot.read(dir, dev)
+    if snap && 'run' == snap.state
+      mon.follow(snap) do |date, kind, hex|
+        log_frame(logf, mon, kind, hex, date)
+        n += 1
+      end
+      diff = snap.differs(setting)
+      note = diff.empty? ? '' : "  (not in use: #{diff.join(',')})"
+      mon.title = "#{snap.port},#{snap.setting}#{note}"
+      mon.view  = snap.text
+    else
+      mon.view  = 'stopped'
+    end
+    'stopped' != mon.view
+  end
+  if max
+    live = load.call
+    raise RuntimeError, "#{dev}: no monitor is running" if !live && 0 == n
+    while live && n < max
+      WorkerThread.ms_sleep(250)
+      live = load.call
+    end
+    print "VIEW (#{mon.view})  #{mon.title}\n"
+    print_ranges(mon)
+    return
+  end
+  Core.rawkey(true)
+  begin
+    print CSI + '2J'
+    time = 0
+    loop do
+      now = Time.now.to_f
+      if 0.5 <= (now - time).abs
+        load.call
+        mon.draw
+        time = now
+      end
+      next unless IO.select([STDIN], nil, nil, 0.25)
+      keys = split_keys(STDIN.sysread(64))
+      break if keys.include?('q') || keys.include?('Q') || keys.include?("\x03")
+      keys.each { |key| mon.key(key) }
+      mon.draw
+    end
+  rescue EOFError                      # the terminal is gone
+  ensure
+    Core.rawkey(false)
+    print CSI + '0m' + CSI + '2J' + CSI + 'H'
+  end
+end
+
+# --service: open the port; while it is not free, say so (unless a monitor there publishes) and try again
+def wait_port(port, dev, dir, pub)
+  last = nil
+  loop do
+    begin
+      return Smon.new(port)
+    rescue RuntimeError => e
+      snap = Snapshot.read(dir, dev)
+      unless snap && snap.live?
+        line = Smon.comlist(:open).find { |l| l =~ /\A\*(\S+)/ && port_name($1) == port_name(dev) }
+        pub.wait(e.message, line && line =~ /\((.*)\)\s*\z/ ? $1 : '')
+      end
+      print "#{e.message}: waiting\n" if last != e.message
+      last = e.message
+    end
+    WorkerThread.ms_sleep(2000)
+  end
 end
 
 logf = nil
 screen = false
+smon = nil
+pub  = nil
 begin
   regs = RegDefs.new
   defs.each_with_index do |d, i|
@@ -544,28 +821,63 @@ begin
   end
   mon  = ModbusMonitor.new(port || play, regs)
   logf = log ? File.open(log, 'a') : nil
+  dev, setting = split_port(port || play)
+  if (serv || play.nil? || pdir != '/run/ekit') && !view && Dir.exist?(pdir)
+    begin
+      pub = Publisher.new(pdir, dev, setting, serv ? 'service' : 'cli')
+      pub.index
+    rescue SystemCallError => e        # not a member of the group of the directory
+      raise e if serv
+      pub = nil
+    end
+  end
+  raise RuntimeError, "#{pdir}: no such directory (--service publishes there)" if serv && nil == pub
+  got = lambda do |bin|
+    hex = bin.dump
+    log_frame(logf, mon, mon.frame(hex), hex)
+    pub.frame(mon) if pub
+  end
   if play
     # a log: the hex at the end of each line that does not start with a space (the values of -l)
     File.open(play, 'r') { |f| f.read }.split("\n").each do |line|
-      break if max && max <= mon.frames.size
+      break if max && max <= mon.total
       next if line =~ /\A\s/
       next unless line =~ /([0-9A-Fa-f]+)\s*\z/
       hex = $1.upcase
       log_frame(logf, mon, mon.frame(hex), hex)
+      pub.frame(mon) if pub
     end
+    pub.tick(mon, true) if pub
+    pub = nil                          # the file stays: a test of the web page and of --view
     print_ranges(mon)
+  elsif view
+    view_port(mon, pdir, dev, setting, max, logf)
   else
-    Smon.open(port) do |smon|
+    begin
+      smon = serv ? wait_port(port, dev, pdir, pub) : Smon.new(port)
+    rescue RuntimeError => e
+      snap = pub ? Snapshot.read(pdir, dev) : nil
+      pub = nil
+      raise e unless snap && snap.live?
+      view_port(mon, pdir, dev, setting, max, logf)
+    end
+    if smon
       bin = BinEdit.new
-      if max
+      if pub
+        smon.timer(Smon::CTIMER, 250)
+        pub.tick(mon, true)
+      end
+      if max || serv
         # no screen: count the frames, then print the ranges
-        while mon.frames.size < max
+        print "#{port}: monitoring\n" if serv
+        while nil == max || mon.total < max
           state = smon.read_wait(bin)
           break if Smon::CLOSE == state
+          pub.tick(mon) if pub && Smon::CTIMER == state
           next unless Smon::GAP == state && 0 < bin.length
-          log_frame(logf, mon, mon.frame(bin.dump), bin.dump)
+          got.call(bin)
         end
-        print_ranges(mon)
+        print_ranges(mon) if max
       else
         Core.rawkey(true)
         screen = true
@@ -573,8 +885,9 @@ begin
         mon.draw
         loop do
           k = Core.gets(smon, bin) do |idx, state|
+            pub.tick(mon) if pub && Smon::CTIMER == state
             if Smon::GAP == state && 0 < bin.length
-              log_frame(logf, mon, mon.frame(bin.dump), bin.dump)
+              got.call(bin)
               mon.draw
             end
           end
@@ -595,5 +908,7 @@ rescue => e                            # a port, a file or a definition
   print e.message, "\n"
   exit(1)
 ensure
+  pub.close if pub && smon
+  smon.close if smon
   logf.close if logf
 end

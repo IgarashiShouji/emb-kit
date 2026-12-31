@@ -1,0 +1,23 @@
+# MODBUS RTU monitor on a UART of the Raspberry Pi (#31): ekit-monitor@ttyAMA5, settings in /etc/ekit/ttyAMA5.conf
+[Unit]
+Description=MODBUS RTU monitor on /dev/%I (ekit)
+Wants=ekit-rxfifo@%i.service
+After=ekit-rxfifo@%i.service systemd-tmpfiles-setup.service
+
+[Service]
+Type=exec
+User=@USER@
+SupplementaryGroups=dialout
+EnvironmentFile=/etc/ekit/%I.conf
+ExecStart=/usr/local/bin/ekit run /usr/local/share/ekit/modbus_monitor.rb /dev/%I,${SETTING} --service
+ExecStopPost=-/bin/rm -f /run/ekit/%I.json
+LimitRTPRIO=95
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/ekit
+ProtectHome=read-only
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

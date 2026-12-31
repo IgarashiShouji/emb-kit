@@ -9,7 +9,8 @@
  *
  * The driver sets UARTIFLS to 1/2 when the first program opens the port, so a level that was set
  * before is lost then: set it after the open, or hold the port open. Only the RX bits of UARTIFLS are
- * written. Root only (/dev/mem). The address is the one of the driver (/sys/class/tty/PORT/iomem_base).
+ * written. While it holds the port, it clears the exclusive flag (TIOCEXCL) that an ekit leaves when it is
+ * killed: without this the port would stay busy until rxfifo ends (#31). Root only (/dev/mem). The address is the one of the driver (/sys/class/tty/PORT/iomem_base).
  */
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
@@ -22,6 +23,9 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <time.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 
@@ -57,6 +61,16 @@ static int opened(dev_t rdev)
     }
     if(proc) { closedir(proc); }
     return found;
+}
+
+/* the exclusive flag stays until the last close of the port, and that is ours: clear it when its owner is gone.
+   ekit locks the port (flock) as long as it runs, so the lock is tried first (/proc only when it is free) */
+static void free_exclusive(int fd, dev_t rdev)
+{
+    int excl = 0;
+    if(ioctl(fd, TIOCGEXCL, &excl) || !excl || flock(fd, LOCK_EX | LOCK_NB)) { return; }
+    if(!opened(rdev)) { ioctl(fd, TIOCNXCL); }
+    flock(fd, LOCK_UN);
 }
 
 int main(int argc, char * argv[])
@@ -126,8 +140,8 @@ int main(int argc, char * argv[])
     if((int)((now & RX_MASK) >> 3) != level) { fprintf(stderr, "%s: the level was not taken\n", port); return 1; }
     if(hold)
     {
-        int sig;
-        sigwait(&set, &sig);
+        const struct timespec sec = { 1, 0 };
+        while(sigtimedwait(&set, NULL, &sec) < 0) { free_exclusive(fd, st.st_rdev); }
         *ifls = (*ifls & ~RX_MASK) | (old & RX_MASK);
     }
     return 0;

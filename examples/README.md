@@ -136,6 +136,13 @@ Holding Register                |     4: 0004       5: 0005       6: 03EE       
 $ ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one 10 80     # 10 cycles, 80 ms between frames
 ~~~
 
+### More than one monitor on a port
+
+On a Raspberry Pi set up as a monitor ([tools/monitor](../README.md#a-raspberry-pi-as-a-modbus-rtu-monitor)) the
+monitor that has the port open publishes its data in `/run/ekit`, and a second one shows them (`VIEW` in the
+first line) in place of the error "busy". `--view`: never open the port, only show; `--service`: no screen, publish and
+wait for the port; `-p DIR`: another directory. Without `/run/ekit` nothing of this is done.
+
 ### Values of more than 16 bits: the register definitions
 
 A register has 16 bits; a device keeps a float or a uint32 in 2 registers and a double or a uint64

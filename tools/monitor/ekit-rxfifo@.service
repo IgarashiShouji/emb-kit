@@ -1,0 +1,9 @@
+# the receive FIFO level of a UART of the Raspberry Pi for short gaps (#30): ekit-rxfifo@ttyAMA5
+[Unit]
+Description=UART receive FIFO level 1/8 on /dev/%I
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/rxfifo --hold /dev/%I
+Restart=on-failure
+RestartSec=5
