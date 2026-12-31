@@ -508,7 +508,7 @@ below, TX - RX, frames of 8, 64 + 8, 64 + 5 and 256 + 8 bytes in turn, with and 
 | 1/2 (the driver) | 3 / 23019 (Pi 2 / 3 under load) | always |
 | 1/8 (`rxfifo`) | 0 / 11472 (2 / 2285 in an earlier run, Pi 3B+ under load) | never |
 
-- On the Pi 4 / 5 use `GAP=1.8` (#33): a rest of 3 bytes comes 1.6 ms after the last piece, so `GAP=1.2` cuts frames of 7,
+- On the Pi 4 / 5 use `GAP=1.7` (#33, #34): a rest of 3 bytes comes 1.6 ms after the last piece, so `GAP=1.2` cuts frames of 7,
   11, 15 .. bytes (the response with 1, 3, 5 .. registers), a length that is not in this table.
 - On the Pi 2 / 3 use `GAP=1.2`: with 1/8, `GAP=1.5` merged frames after a 5 byte frame on the Pi 3B+ (44 / 2291).
 - On the Pi 4 / 5 with 1/8, 14 .. 21 of 400 frames were cut inside with 64 + 5 bytes, all of them beside a gap
@@ -1538,7 +1538,14 @@ Keep the driver of an RS-485 converter off (DE low).
   `console=serial0,115200` or `console=ttyAMA0,...`, which would use the port.
 - No login on the port: `sudo systemctl disable --now serial-getty@ttyAMA0` (when it is there).
 
-Reboot, then check: `cat /sys/devices/system/cpu/isolated` gives `3`, and `ls /dev/ttyAMA*` shows the ports.
+- The highest CPU clock all the time (optional; for gaps near the limit of MODBUS, see [the table](#settings-of-the-monitor)); a
+  little more power and heat:
+
+  ~~~sh
+  echo 'w /sys/devices/system/cpu/cpufreq/policy0/scaling_governor - - - - performance' | sudo tee /etc/tmpfiles.d/ekit-cpu.conf
+  ~~~
+
+Reboot, then check: `cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor` gives `performance`, `cat /sys/devices/system/cpu/isolated` gives `3`, and `ls /dev/ttyAMA*` shows the ports.
 
 **3. Programs.** `ekit` is `build/raspi/ekit` (64 bit) or `build/raspi32/ekit` (32 bit), see [Install](#install). Build the two
 small ones on the Pi itself: a static program built on a newer model may not run (illegal instruction).
@@ -1553,7 +1560,7 @@ gcc -O2 -o ekit-web tools/monitor/ekit-web.c && sudo install -m 755 ekit-web /us
 the table below), then start those to use now, at most 4:
 
 ~~~sh
-sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.8,cpu=3 gentoo    # Pi 4; Pi 2 / 3: ttyAMA0 and GAP=1.2
+sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.7,cpu=3 gentoo    # Pi 4; Pi 2 / 3: ttyAMA0 and GAP=1.2
 sudo systemctl enable --now ekit-monitor@ttyAMA5
 sudo systemctl enable --now ekit-web                # the page, port 80
 sudo systemctl enable --now ekit-setting.socket     # only if the page may change the settings and the ports
@@ -1629,14 +1636,26 @@ character (10 bits; 11 or 12 with parity or 2 stop bits); a `GAP` set by hand st
 
 | `GAP` in ms | 1200 | 9600 | 19200 | 38400 |
 | --- | --- | --- | --- | --- |
-| `ttyAMAn` of a Pi 4 / 5 | 55.3 .. 60.7 | 7.0 .. 7.6 | 3.5 .. 3.8 | 1.8 .. 1.9 |
-| `ttyAMAn` of a Pi 2 / 3 | 37.5 .. 39.3 | 4.7 .. 5.0 | 2.4 .. 2.5 | 1.2 .. 1.3 |
+| `ttyAMAn` of a Pi 4 / 5 | 54.3 .. 59.6 | 6.8 .. 7.5 | 3.4 .. 3.8 | 1.7 .. 1.9 |
+| `ttyAMAn` of a Pi 2 / 3 | 36.8 .. 38.6 | 4.6 .. 4.9 | 2.3 .. 2.5 | 1.2 .. 1.3 |
 | others (USB converters) | 25.1 .. 30.1 | 3.2 .. 3.8 | 2.0 | 2.0 |
 
 The PL011 gives pieces of 4 (Pi 2 / 3: 2) bytes, and what is left at the end of a frame 32 bits late. So at 1200 .. 19200
 a frame needs a gap of about 6 characters behind it (9600: 6 ms); with the 3.5 characters of MODBUS alone two frames can become one. The page reads the data
 every second: add `env=!ekit_data` to the `CustomLog` line of Apache to keep these requests out of the log.
 `ekit-monitor@` starts `ekit-rxfifo@` for the FIFO level; it is for the PL011 UARTs (`ttyAMAn`) and does nothing for others.
+
+Gaps near the limit of MODBUS (1.8 ms at 38400) on a Pi 4B, three UARTs with the same signal and no load, frames merged with the next
+(`ondemand`: the CPU clock goes down when there is little to do; `performance`: always the highest):
+
+| | `ondemand` | `performance` |
+| --- | --- | --- |
+| `GAP=1.8` | 18 of 9720 | 0 of 6210 |
+| `GAP=1.7` | 5 of 18243 | 6 of 47337 |
+
+With gaps of 5 ms and `GAP=1.8` `ondemand` lost nothing (41875 frames on each of the three, all the same). The 6 are two
+moments within 2 s, at which all three ports were late together (reason not known): at such short gaps a joined frame now and then cannot be
+ruled out. `performance` helps clearly at `GAP=1.8`; at `GAP=1.7` the difference is small.
 
 #### Which ports are monitored
 

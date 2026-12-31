@@ -79,7 +79,7 @@ auto() {
     case $port in
     ttyAMA*)
         left=1; model | grep -q 'bcm271[12]' && left=3
-        n=$(((left * char + 32) * 10700 / $1 + 1)) ;;
+        n=$(((left * char + 32) * 10500 / $1 + 1)) ;;
     *)  n=$((3 * char * 10000 / $1 + 1)); [ $n -ge 20 ] || n=20 ;;
     esac
     echo $((n / 10)).$((n % 10))

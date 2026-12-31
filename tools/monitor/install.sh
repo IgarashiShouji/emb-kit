@@ -1,6 +1,6 @@
 #!/bin/sh
 # install.sh PORT SETTING [USER]: a Raspberry Pi as a MODBUS RTU monitor (#31), run as root, e.g.
-#   sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.8,cpu=3 gentoo      (Pi 2 / 3: GAP=1.2)
+#   sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.7,cpu=3 gentoo      (Pi 2 / 3: GAP=1.2)
 # /usr/local/bin/ekit and /usr/local/sbin/rxfifo (tools/rxfifo) must be there. It copies the monitor, the page and
 # the units, and starts nothing; an existing /etc/ekit/PORT.conf stays. USER: runs the monitor (default: SUDO_USER).
 set -e
