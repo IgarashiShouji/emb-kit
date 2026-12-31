@@ -600,6 +600,7 @@ SerialMonitor::ReciveInfo SerialMonitor::read(BinaryControl & bin)
         }
         else
         {
+            std::free(info.buff);   /* an event without data has a buffer too (a timer: nullptr) */
             bin.resize(0);
         }
     }
@@ -635,6 +636,7 @@ SerialMonitor::State SerialMonitor::read_wait(BinaryControl & bin)
         if(nullptr != data) { std::free(data); }
         bin.attach(rcv_info.buff, rcv_info.cnt);
     }
+    else { std::free(rcv_info.buff); }  /* an event without data has a buffer too (a timer: nullptr) */
     return rcv_info.state;
 }
 void SerialMonitor::reciver(size_t idx)

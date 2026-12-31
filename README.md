@@ -1332,6 +1332,9 @@ WorkerThread.ms_sleep(10)                   # sleep 10 ms
 | `th.join`, `th.stop` | wait for the end / stop |
 | `th.fifo_push(v)`, `th.fifo_pop`, `th.fifo_len`, `th.fifo_wait` | FIFO between threads |
 
+A `BinEdit` is kept until ekit ends, also when the script does not use it any more. In a script that runs for hours, use
+one again and again (`bin.resize(n)`, `bin.write(0, hex)`) in place of a `BinEdit.new` for each frame.
+
 ### Smon
 
 ~~~ruby

@@ -97,6 +97,15 @@ YEL = CSI + '33m'
 OFF = CSI + '0m'
 KINDS = [[:ir, 'Input Register'], [:hr, 'Holding Register']]
 
+# the bytes of a hex text, in one BinEdit used again and again: ekit keeps every BinEdit until it ends, so one for
+# each frame would take more and more memory
+WORK = BinEdit.new(1)
+def bin_of(hex)
+  WORK.resize(hex.length / 2)
+  WORK.write(0, hex)
+  WORK
+end
+
 # one block of registers of a definition: its values in one format
 class RegItem
   attr_reader :kind, :slave, :start, :n, :fmt, :names, :swap, :seq
@@ -132,7 +141,7 @@ class RegItem
       end
     end
     hex  = hex.join
-    vals = BinEdit.new(hex).get(0, @fmt)
+    vals = bin_of(hex).get(0, @fmt)
     vals = [vals] unless vals.is_a?(Array)
     letters = @fmt.scan(/[aAhH]\d+|[a-zA-Z]/)
     at = 0
@@ -335,7 +344,7 @@ class ModbusMonitor
   def decode(hex)
     b = bytes_of(hex)
     return 'short' if b.size < 4
-    return 'CRC error' unless BinEdit.new(hex[0...-4]).crc16 == hex[-4..-1].upcase
+    return 'CRC error' unless bin_of(hex[0...-4]).crc16 == hex[-4..-1].upcase
     slave = b[0]
     fc    = b[1]
     return sprintf('exception FC%02X code %02X', fc & 0x7F, b[2]) if 0 != (fc & 0x80)
