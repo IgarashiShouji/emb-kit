@@ -94,6 +94,21 @@ if Dir.exist?('/proc/self')
   json = File.open("#{dir}/#{file}") { |f| f.read }
   test('-p: a range (kind, slave, start, count, time, written, values, changed)', /^\["ir",2,0,3,"[0-9:.]+",0,"0001FFFE0102",""\],$/) { json }
   test('-p: the last frame', /^\[10,"[^"]+","response FC10","011000680002[0-9A-F]{4}",\d+\.\d{6}\]\n\]\}$/) { json }
+  # issue #32: --rec: all the frames in files of a minute
+  2.times { mb_run("-r #{log} -p #{dir} --rec 5") }
+  rec  = "#{dir}/rec"
+  list = File.open("#{rec}/#{file}") { |f| f.read }
+  test('--rec: the list of the files', /\A\{"version":1,"minutes":5,"files":\[\d+(,\d+)?\]\}\n\z/) { list }
+  secs = list[/\[.*\]/].delete('[]').split(',')
+  text = secs.map { |s| File.open("#{rec}/#{file[0...-5]}.#{s}.jsonl") { |f| f.read } }.join
+  test('--rec: two runs: both kept, each with its start', [2, 2, 2]) { [/^\{"pid":\d+,"start":\d+\}$/, /^\[1,/, /^\[10,"[^"]+","response FC10","[0-9A-F]+",\d+\.\d{6}\]$/].map { |r| text.split("\n").select { |l| l =~ r }.size } }
+  old  = "#{rec}/#{file[0...-5]}.#{secs[0].to_i - 600}.jsonl"
+  File.open(old, 'w') { |f| f.write("x\n") }
+  mb_run("-r #{log} -p #{dir} --rec 5")
+  test('--rec: a file past the time is deleted', false) { File.exist?(old) }
+  test('--rec: not a number: usage', ->(r) { r[1] == 1 && r[0].start_with?('usage') }) { mb_run("-r #{log} -p #{dir} --rec x") }
+  Dir.entries(rec).each { |n| File.delete("#{rec}/#{n}") unless n =~ /\A\.\.?\z/ }
+  Dir.delete(rec)
   view = mb_run("--view -c 1 #{log} -d #{defs} -p #{dir}")
   test('--view: the writer has ended', ->(r) { r[1] == 0 && r[0].start_with?('VIEW (stopped)') }) { view }
   json = json.sub(/"pid":\d+/, "\"pid\":#{Process.pid}").sub(/"epoch":\d+/, "\"epoch\":#{Time.now.to_i}")

@@ -11,7 +11,8 @@
 body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; height:100dvh; display:flex; flex-direction:column; gap:10px; padding:12px; }
 header { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; } h1 { font-size:18px; margin:0; } a { color:inherit; }
 button { font:inherit; color:inherit; background:none; border:1px solid var(--line); border-radius:4px; padding:1px 10px; cursor:pointer; }
-#info { color:var(--dim); } .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+input, select { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:1px 6px; }
+#info, #rec-info { color:var(--dim); } .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
 #box { flex:1; min-height:0; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:6px; }
 table { border-collapse:collapse; width:100%; font:14px/1.5 ui-monospace, monospace; }
 th { position:sticky; top:0; background:var(--panel); text-align:left; font-weight:600; border-bottom:1px solid var(--line); } th span { font-weight:normal; margin-left:10px; }
@@ -22,6 +23,7 @@ td:first-child, td:nth-child(2) { white-space:nowrap; } td:nth-child(2), .hex { 
 </head>
 <body>
 <header><h1 id="title"></h1><a href="./" id="back"></a><span id="ports"></span><label><input type="checkbox" id="only"> <span id="t-only"></span></label><label><input type="checkbox" id="hex"> <span id="t-hex"></span></label><button id="pause"></button><button id="clear"></button><span id="info" role="status"></span></header>
+<header id="rec"><b id="t-rec"></b><input type="datetime-local" step="1" id="from"><select id="len"></select><button id="show"></button><button id="prev">◀</button><button id="next">▶</button><button id="live" hidden></button><button id="csv"></button><span id="rec-info" role="status"></span></header>
 <div id="box" tabindex="0"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
 <script src="regdefs.js"></script>
 <script src="timeline.js"></script>
@@ -30,18 +32,20 @@ td:first-child, td:nth-child(2) { white-space:nowrap; } td:nth-child(2), .hex { 
 // the frames of all the ports of the monitor (data/NAME.json) in one order of time; it never writes anything
 const JA = { title:'時系列', back:'レジスタの画面', only:'変化とエラーだけ', hex:'16進も表示', pause:'一時停止', resume:'再開', clear:'消去', paused:'一時停止中（受信は続いています）', time:'時刻', delta:'前から',
   run:'モニタ中', stopped:'停止中', busy:'使用中', wait:'開けません', offline:'サーバーに接続できません', none:'モニタの情報がありません', request:'読み出し', response:'応答', write:'書き込み', exception:'例外', code:'コード', ok:'書き込み完了',
-  crc:'CRC エラー', other:'その他', lost:n => `${n} フレームは取り込めませんでした`, more:(n, c) => `… 全 ${n} 個${c ? `、変化 ${c} 個` : ''}`, rows:n => `${n} 行` };
+  crc:'CRC エラー', other:'その他', lost:n => `${n} フレームは取り込めませんでした`, more:(n, c) => `… 全 ${n} 個${c ? `、変化 ${c} 個` : ''}`, rows:n => `${n} 行`,
+  rec:'記録', show:'表示', prev:'前の時間へ', next:'次の時間へ', live:'現在に戻る', csv:'CSV で保存', from:'開始', len:'長さ', sec:n => `${n} 秒間`, min:n => `${n} 分間`, kept:(a, b) => `記録の範囲 ${a} - ${b}`, norec:'記録はありません', loading:'読み込み中', viewing:'記録を表示中（受信は続いています）', cut:n => `最初の ${n} 行だけ表示（CSV には全部入ります）` };
 const EN = { title:'Time line', back:'Registers', only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
   run:'monitoring', stopped:'stopped', busy:'in use', wait:'cannot open', offline:'cannot reach the server', none:'no monitor data', request:'read', response:'response', write:'write', exception:'exception', code:'code', ok:'written',
-  crc:'CRC error', other:'other', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows` };
-const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12;
+  crc:'CRC error', other:'other', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows`,
+  rec:'Recording', show:'Show', prev:'earlier', next:'later', live:'Back to now', csv:'Save as CSV', from:'from', len:'length', sec:n => `${n} s`, min:n => `${n} min`, kept:(a, b) => `kept: ${a} - ${b}`, norec:'nothing is recorded', loading:'loading', viewing:'showing the recording (still receiving)', cut:n => `only the first ${n} rows are shown (all are in the CSV)` };
+const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12, MOST = 5000;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const line = new Timeline(), off = new Set(), states = {};
-let names = [], paused = false, view = [];
+let names = [], paused = false, view = [], rec = null, kept = 0;      // rec: { from, len, rows } of the recording on the screen
 document.documentElement.lang = ja ? 'ja' : 'en'; document.title = `${T.title} - MODBUS RTU monitor`;
 $('title').textContent = T.title; $('back').textContent = T.back; $('t-only').textContent = T.only; $('t-hex').textContent = T.hex; $('pause').textContent = T.pause; $('clear').textContent = T.clear;
-$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; take(); draw(true); };
-$('clear').onclick = () => { line.rows = []; take(); draw(true); };
+$('pause').onclick = () => { if (rec) return; paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; take(); draw(true); };
+$('clear').onclick = () => { if (rec) return; line.rows = []; take(); draw(true); };
 $('only').onchange = $('hex').onchange = () => draw(true);
 const shown = () => names.filter(n => !off.has(n));
 // paused: all the rows kept up to then; else the last ones
@@ -71,9 +75,10 @@ function head() {
   $('head').replaceChildren(el('th', T.time), el('th', T.delta), ...ps.map(n => { const h = el('th', n), s = states[n] || ['', '']; h.append(el('span', s[0], s[1])); return h; }));
 }
 function draw(all) {
-  if (paused && !all) return;
-  const ps = shown(), box = $('box'), end = all || box.scrollHeight - box.scrollTop - box.clientHeight < 40, keep = line.rows;
-  line.rows = view; const rows = line.view(ps, $('only').checked, paused ? Infinity : LIVE); line.rows = keep;
+  if ((paused || rec) && !all) return;
+  const ps = shown(), box = $('box'), end = (all && !rec) || box.scrollHeight - box.scrollTop - box.clientHeight < 40, keep = line.rows;
+  line.rows = rec ? rec.rows : view; let rows = line.view(ps, $('only').checked, paused || rec ? Infinity : LIVE); line.rows = keep;
+  const cut = rec && rows.length > MOST; onScreen = rows; if (cut) rows = rows.slice(0, MOST);
   let last = null;
   const list = rows.map(r => {
     const e = el('tr');
@@ -83,8 +88,8 @@ function draw(all) {
     return e;
   });
   $('rows').replaceChildren(...list);
-  if (end) box.scrollTop = box.scrollHeight;
-  $('info').textContent = (paused ? T.paused + '  ' : '') + T.rows(rows.length); $('info').className = '';
+  if (rec) box.scrollTop = 0; else if (end) box.scrollTop = box.scrollHeight;
+  $('info').textContent = (rec ? T.viewing + '  ' : paused ? T.paused + '  ' : '') + T.rows(onScreen.length) + (cut ? '  ' + T.cut(MOST) : ''); $('info').className = '';
 }
 async function get(path, type) {
   const r = await fetch(path, { cache:'no-store', signal:AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
@@ -97,6 +102,47 @@ async function defs(n) {
   line.setDefs(n, own);
 }
 window.onstorage = e => { if (e.key && e.key.startsWith('ekit-defs-')) defs(e.key.slice(10)); };
+// the recording (rec/NAME.json: its files, one a minute). The times are those of the Raspberry Pi, not of this computer.
+let onScreen = [], asked = 0, zone = -new Date().getTimezoneOffset() * 60;
+const stamp = t => new Date((t + zone) * 1000).toISOString().slice(0, 19), sec = v => Date.parse(v.length < 19 ? v + ':00Z' : v + 'Z') / 1000 - zone;
+const files = async n => { const r = await get(`rec/${encodeURIComponent(n)}.json`, 'json'); return r ? r.d.files : []; };
+async function range() {
+  kept = Date.now();
+  const l = line.rows[line.rows.length - 1];
+  if (l) zone = Math.round((Date.parse(l.date.slice(0, 19).replace(/\//g, '-').replace(' ', 'T') + 'Z') / 1000 - l.t) / 900) * 900;
+  const all = (await Promise.all(names.map(files))).flat();
+  $('rec-info').textContent = all.length ? T.kept(stamp(Math.min(...all)).slice(11), stamp(l ? l.t : Math.max(...all) + 60).slice(11)) : T.norec;
+  if (!$('from').value && l) $('from').value = stamp(l.t - 60);
+}
+async function show(from) {
+  if (!Number.isFinite(from)) return;
+  const len = Number($('len').value), tl = new Timeline(Infinity), me = ++asked;     // only the last request counts
+  $('from').value = stamp(from); $('info').textContent = T.loading;
+  try {
+    await Promise.all(names.map(async n => {
+      tl.port(n).defs = line.port(n).defs;
+      // a minute more in front, for the requests and the values before; the file of a minute can have frames of the one before
+      const want = (await files(n)).filter(s => s + 60 > from - 60 && s - 2 < from + len);
+      const text = await Promise.all(want.map(s => get(`rec/${encodeURIComponent(n)}.${s}.jsonl`, 'text')));
+      text.forEach(t => { if (t) tl.addRecord(n, t.d); });
+    }));
+    if (me !== asked) return;
+    rec = { from, len, rows: tl.rows.filter(r => r.t >= from && r.t < from + len) };
+    $('live').hidden = false; $('pause').disabled = $('clear').disabled = true;
+    draw(true);
+  } catch { if (me === asked) { $('info').textContent = T.offline; $('info').className = 'err'; } }
+}
+const step = d => { const l = line.rows[line.rows.length - 1], len = Number($('len').value); if (rec) show(rec.from + d * len); else if (l && d < 0) show(Math.floor(l.t) - len); };
+$('t-rec').textContent = T.rec; for (const i of ['show', 'live', 'csv']) $(i).textContent = T[i];
+$('prev').title = $('prev').ariaLabel = T.prev; $('next').title = $('next').ariaLabel = T.next; $('from').title = $('from').ariaLabel = T.from; $('len').ariaLabel = T.len;
+for (const s of [10, 60, 300]) { const o = el('option', s < 60 ? T.sec(s) : T.min(s / 60)); o.value = s; o.selected = s === 60; $('len').append(o); }
+$('show').onclick = () => show(sec($('from').value)); $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+$('live').onclick = () => { asked++; rec = null; $('live').hidden = true; $('pause').disabled = $('clear').disabled = false; if (!paused) take(); draw(true); };
+$('csv').onclick = () => {
+  const a = el('a'), first = onScreen[0]; if (!first) return;
+  a.href = URL.createObjectURL(new Blob([Timeline.csv(onScreen)], { type:'text/csv' })); a.download = `ekit-${first.date.slice(0, 19).replace(/[/:]/g, '').replace(' ', '-')}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
 async function poll() {
   try {
     const idx = await get('data/index.json', 'json'), now = idx ? idx.d : [];
@@ -112,6 +158,7 @@ async function poll() {
     });
     if (!paused) take();
     head(); draw(false);
+    if (Date.now() - kept > 60000) await range();
     if (!names.length) { $('info').textContent = T.none; $('info').className = 'warn'; }
   } catch (e) { $('info').textContent = T.offline; $('info').className = 'err'; }
   setTimeout(poll, 1000);

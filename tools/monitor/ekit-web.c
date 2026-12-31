@@ -6,6 +6,7 @@
  * The same addresses as ekit.apache.conf; GET and HEAD of these files, nothing else, and it never writes:
  *   /ekit/  /ekit/regdefs.js  /ekit/timeline.html  /ekit/timeline.js     /usr/local/share/ekit/web
  *   /ekit/data/NAME.json         /run/ekit
+ *   /ekit/rec/NAME.json  /ekit/rec/NAME.SECONDS.jsonl     /run/ekit/rec
  *   /ekit/defs/NAME.regs         /etc/ekit
  * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
  */
@@ -58,6 +59,8 @@ static const char * route(const char * path, char * file, size_t size)
     static const struct { const char * prefix, * dir, * suffix, * type; } dirs[] =
     {
         { "/ekit/data/", EKIT_DATA, ".json", "application/json" },
+        { "/ekit/rec/",  EKIT_DATA "rec/", ".json",  "application/json" },
+        { "/ekit/rec/",  EKIT_DATA "rec/", ".jsonl", "text/plain; charset=utf-8" },
         { "/ekit/defs/", EKIT_DEFS, ".regs", "text/plain; charset=utf-8" },
     };
     static const struct { const char * path, * file, * type; } pages[] =
@@ -80,7 +83,7 @@ static const char * route(const char * path, char * file, size_t size)
         if(strncmp(path, dirs[i].prefix, p)) { continue; }
         const char * name = path + p;
         size_t n = strlen(name);
-        if(n <= s || 100 < n || '.' == name[0] || strcmp(name + n - s, dirs[i].suffix)) { return NULL; }
+        if(n <= s || 100 < n || '.' == name[0] || strcmp(name + n - s, dirs[i].suffix)) { continue; }
         for(const char * c = name; *c; c ++)
         {
             if(!isalnum((unsigned char)*c) && !strchr("_-.", *c)) { return NULL; }

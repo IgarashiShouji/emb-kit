@@ -8,8 +8,10 @@ After=ekit-rxfifo@%i.service systemd-tmpfiles-setup.service
 Type=exec
 User=@USER@
 SupplementaryGroups=dialout
+# the frames kept in RAM: minutes,megabytes for each port; REC=0 in the settings: none
+Environment=REC=60,32
 EnvironmentFile=/etc/ekit/%I.conf
-ExecStart=/usr/local/bin/ekit run /usr/local/share/ekit/modbus_monitor.rb /dev/%I,${SETTING} --service
+ExecStart=/usr/local/bin/ekit run /usr/local/share/ekit/modbus_monitor.rb /dev/%I,${SETTING} --service --rec ${REC}
 ExecStopPost=-/bin/rm -f /run/ekit/%I.json
 LimitRTPRIO=95
 NoNewPrivileges=yes

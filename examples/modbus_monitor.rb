@@ -1,7 +1,7 @@
 # MODBUS RTU monitor: listen to a bus and show the input registers and holding registers in use
 #
 #   ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG]
-#            [--view | --service] [-p DIR]
+#            [--view | --service] [-p DIR] [--rec MIN[,MB]]
 #   ekit run modbus_monitor.rb -r LOG [-d DEFS]... [-f LINE]... [-c COUNT]
 #
 # PORT: as for "ekit mon", e.g. /dev/ttyUSB0,9600,none,one,GAP=5 or COM3,19200,even,one,GAP=5.
@@ -16,6 +16,8 @@
 # --view: only show what another monitor of the PORT publishes (see below), never open the port
 # --service: no screen; publish, and wait for the port when it is not free (a systemd service)
 # -p DIR: the directory of the published data (default /run/ekit)
+# --rec MIN[,MB]: with the published data, also keep all the frames of the last MIN minutes, MB megabytes at most
+#   (default 32), in DIR/rec: NAME.SECONDS.jsonl for each minute (SECONDS since 1970), NAME.json: the list of them. 0: off
 #
 # Publishing (a Raspberry Pi as a monitor, tools/monitor): when the directory /run/ekit exists, the monitor
 # that has the port open writes the ranges and the last frames to /run/ekit/NAME.json (NAME: ttyAMA5) up
@@ -64,6 +66,7 @@ play = nil
 defs = []
 view = false
 serv = false
+keep = nil
 pdir = '/run/ekit'
 args = Core.args.dup
 while (a = args.shift)
@@ -74,13 +77,15 @@ while (a = args.shift)
   when '-d' then defs.push([:file, args.shift])
   when '-f' then defs.push([:line, args.shift])
   when '-p' then pdir = args.shift
+  when '--rec' then keep = args.shift.to_s
   when '--view' then view = true
   when '--service' then serv = true
   else port = a
   end
 end
-if (nil == port && nil == play) || nil == pdir || (nil == port && (view || serv)) || defs.any? { |d| nil == d[1] }
-  print "usage: ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG] [--view | --service] [-p DIR]\n"
+if (nil == port && nil == play) || nil == pdir || (nil == port && (view || serv)) || defs.any? { |d| nil == d[1] } ||
+   (keep && keep !~ /\A\d+(,\d+)?\z/)
+  print "usage: ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG] [--view | --service] [-p DIR] [--rec MIN[,MB]]\n"
   print "       ekit run modbus_monitor.rb -r LOG [-d DEFS]... [-f LINE]... [-c COUNT]\n"
   exit(1)
 end
@@ -582,19 +587,76 @@ def json_str(s)
   '"' + s.gsub('\\') { '\\\\' }.gsub('"') { '\\"' }.gsub(/[\x00-\x1f]/, ' ') + '"'
 end
 
+# --rec: all the frames in files of a minute, the oldest deleted (DIR/rec is in RAM on a Raspberry Pi: tools/monitor).
+# A line of a file: [number, "date", "kind", "hex", seconds], or {"pid":..,"start":..} where a monitor starts to write.
+# A frame can be in the file of the minute after its own (written once a second).
+class Recorder
+  def initialize(dir, name, id, min, mb)
+    @dir, @name, @id, @min, @max = "#{dir}/rec", name, id, min, mb * 1000000
+    @lines = []
+    @time  = 0
+    @size  = {}                        # seconds of the file => bytes
+    Dir.mkdir(@dir) unless Dir.exist?(@dir)
+    Dir.entries(@dir).each do |n|      # those of the monitor before this one stay
+      next unless n.start_with?(@name + '.') && n[@name.length..-1] =~ /\A\.(\d+)\.jsonl\z/
+      @size[$1.to_i] = File.open("#{@dir}/#{n}", 'r') { |f| f.seek(0, IO::SEEK_END); f.pos }
+    end
+  end
+
+  def path(sec)
+    "#{@dir}/#{@name}.#{sec}.jsonl"
+  end
+
+  def add(line)
+    @lines.push(line)
+  end
+
+  def tick(now, force = false)
+    return if nil == @dir || (!force && (now - @time).abs < 1)
+    @time = now
+    sec   = now.to_i / 60 * 60
+    fresh = sec != @sec
+    return if @lines.empty? && !fresh
+    text  = (fresh ? "{#{@id}}\n" : '') + @lines.map { |l| l + "\n" }.join
+    File.open(path(sec), 'a') { |f| f.write(text) }
+    @lines = []
+    @sec   = sec
+    @size[sec] = (@size[sec] || 0) + text.bytesize
+    list if fresh
+  rescue SystemCallError => e          # no space: the monitor goes on without it
+    print "rec: #{e.message}: stopped\n"
+    @dir = nil
+  end
+
+  def list
+    all = @size.keys.sort
+    sum = @size.values.inject(0) { |a, b| a + b }
+    while 1 < all.size && (all[0] + 60 <= @sec - @min * 60 || @max < sum)
+      sec  = all.shift
+      sum -= @size.delete(sec)
+      File.delete(path(sec)) if File.exist?(path(sec))
+    end
+    tmp = "#{@dir}/.#{@name}.#{Process.pid}"
+    File.open(tmp, 'w') { |f| f.write("{\"version\":1,\"minutes\":#{@min},\"files\":[#{all.join(',')}]}\n") }
+    File.rename(tmp, "#{@dir}/#{@name}.json")
+  end
+end
+
 # write the data of a monitor for the others: one JSON file, replaced as a whole. The items of "ranges" and
 # "frames" have a line each, so that Snapshot reads them without a JSON class.
 class Publisher
   FRAMES = 200                         # the last frames in the file
   HEART  = 1.0                         # s: written again without a new frame (a sign of life)
 
-  def initialize(dir, dev, setting, mode)
+  def initialize(dir, dev, setting, mode, keep = nil)
     @dir     = dir
     @name    = port_name(dev)
     @path    = "#{dir}/#{@name}.json"
     @tmp     = "#{dir}/.#{@name}.#{Process.pid}"
     @head    = "\"port\":#{json_str(dev)},\"setting\":#{json_str(setting)},\"mode\":\"#{mode}\",\"pid\":#{Process.pid}," +
                "\"start\":#{Time.now.to_i}"
+    min, mb  = (keep || '0').split(',').map { |n| n.to_i }
+    @rec     = 0 < min ? Recorder.new(dir, @name, @head[/"pid".*/], min, mb || 32) : nil
     @lines   = []
     @written = -1
     @time    = 0
@@ -626,6 +688,7 @@ class Publisher
   def frame(mon)
     f = mon.frames[-1]
     @lines.push("[#{mon.total},\"#{f[4]}\",\"#{f[1]}\",\"#{f[2]}\",#{sprintf('%.6f', f[5])}]")
+    @rec.add(@lines[-1]) if @rec
     @lines.shift while FRAMES < @lines.size
   end
 
@@ -638,6 +701,7 @@ class Publisher
   def tick(mon, force = false)
     now = Time.now.to_f
     index(now)
+    @rec.tick(now, force) if @rec
     return if !force && @written == mon.total && (now - @time).abs < HEART
     count  = [:frames, :request, :response, :write, :exception, :crc, :other].map { |k| "\"#{k}\":#{mon.count[k]}" }
     ranges = mon.ranges.values.sort_by { |r| [:ir == r.kind ? 0 : 1, r.slave, r.start, r.count] }.map { |r| range(r) }
@@ -648,6 +712,7 @@ class Publisher
   end
 
   def close
+    @rec.tick(Time.now.to_f, true) if @rec
     File.delete(@path) if File.exist?(@path)
   end
 end
@@ -847,7 +912,7 @@ begin
   dev, setting = split_port(port || play)
   if (serv || play.nil? || pdir != '/run/ekit') && !view && Dir.exist?(pdir)
     begin
-      pub = Publisher.new(pdir, dev, setting, serv ? 'service' : 'cli')
+      pub = Publisher.new(pdir, dev, setting, serv ? 'service' : 'cli', keep)
       pub.index
     rescue SystemCallError => e        # not a member of the group of the directory
       raise e if serv

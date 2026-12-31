@@ -1494,7 +1494,11 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
   (#32). It can be paused, and show only the frames with a changed value or an error. The page keeps the last 2000 frames
   of each port while it is open (reload: only the last 200); frames it could not take in, such as in a background tab,
   are told in a row. The order is that of the start of the frames (`smon.time`).
-- Nothing is kept: the data is in RAM and gone after a reboot. Everyone who reaches the web server can read it.
+- The service also records all the frames of the last 60 minutes, 32 MB at most for each port, in RAM (`/run/ekit/rec`, a
+  file a minute; `--rec`). The time line page shows any 10 s, 1 or 5 minutes of it, the times being those of the Raspberry
+  Pi, and saves the rows as CSV. A line `REC=120,64` (minutes, MB) in `/etc/ekit/ttyAMA5.conf` changes it, `REC=0` turns it
+  off. The recording outlives a restart of the service, not a reboot. At 48 frames/s of 32 bytes on average: 20 MB an hour.
+- Nothing is written to the SD card: the data and the recording are in RAM and gone after a reboot. Everyone who reaches the web server can read it.
 - Only with the directory `/run/ekit` (made by `install.sh`) does the monitor publish; without it, and so on Windows
   and on a PC, it works as before.
 

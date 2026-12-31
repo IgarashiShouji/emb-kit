@@ -14,14 +14,33 @@ class Timeline {
     const list = d.frames.filter(f => f[0] > p.seq);
     if (!list.length) return 0;
     // the file has the last 200 frames only: frames that were gone before they were read are told
-    const lost = list[0][0] - p.seq - 1;
-    if (lost > 0 && !fresh) { this.rows.push({ port: name, t: this.time(list[0]), seq: list[0][0] - 1, date: list[0][1], lost }); p.req = {}; }
-    for (const f of list) this.rows.push(this.row(name, p, f));
-    p.seq = list[list.length - 1][0];
+    for (const f of list) {
+      const lost = f[0] - p.seq - 1;
+      if (lost > 0 && (p.seq > 0 || !fresh)) { this.rows.push({ port: name, t: this.time(f), seq: f[0] - 1, date: f[1], lost }); p.req = {}; }
+      this.rows.push(this.row(name, p, f));
+      p.seq = f[0];
+    }
     this.rows.sort((a, b) => a.t - b.t || (a.port === b.port ? a.seq - b.seq : a.port < b.port ? -1 : 1));
     let over = this.rows.reduce((n, r) => n + (r.port === name), 0) - this.keep;
     if (over > 0) this.rows = this.rows.filter(r => r.port !== name || over-- <= 0);
     return list.length;
+  }
+  // the text of a file of --rec (NAME.SECONDS.jsonl); the last line can be cut off: it is being written
+  addRecord(name, text) {
+    let id = this.port(name).run || { pid: 0, start: 0 }, frames = [], n = 0;
+    const flush = () => { if (frames.length) n += this.add(name, { ...id, frames }); frames = []; };
+    for (const l of text.split('\n')) {
+      let x; try { x = JSON.parse(l); } catch { continue; }
+      if (Array.isArray(x)) frames.push(x); else { flush(); id = this.port(name).run = x; }
+    }
+    flush();
+    return n;
+  }
+  // rows as CSV (with a mark for UTF-8): time in us, port, kind, hex, values; * before a changed value
+  static csv(rows) {
+    const q = s => `"${String(s).replace(/"/g, '""')}"`;
+    return '\uFEFF' + [['time', 'port', 'kind', 'hex', 'values'], ...rows.map(r => [r.date.slice(0, 19) + '.' + String(Math.floor(r.t * 1e6 + 0.5) % 1e6).padStart(6, '0'), r.port,
+      r.lost ? `lost ${r.lost}` : r.kind, r.hex || '', (r.vals || []).map(v => `${v.chg ? '*' : ''}${v.name}: ${v.text}`).join('  ')])].map(l => l.map(q).join(',')).join('\r\n') + '\r\n';
   }
   time(f) { return f[4] ?? Date.parse(f[1].replace(/\//g, '-').replace(' ', 'T')) / 1000; }   // [4]: from 1.00.24
 
