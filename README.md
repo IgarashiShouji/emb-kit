@@ -1669,6 +1669,43 @@ UART4 of a Pi 4 (`ttyAMA4`, GPIO8 / 9, pins 24 / 21) has the pins of SPI0. With 
 **Never wire an SPI device and the bus to be monitored to these pins at the same time.** `dtoverlay uart4` by hand while SPI0 is on leaves
 GPIO8 taken in the kernel until the next reboot.
 
+#### Pictures of a camera around a problem
+
+With a USB camera (UVC, MJPEG) the time line page shows what the device looked like when a problem came (#37). `ekit-cam` keeps the
+pictures of the last seconds in RAM, follows the recordings of all the monitored ports, and saves the pictures from 5 s before to 5 s
+after a CRC error or an exception. A "CRC error" that is only two or more whole frames joined is left out.
+
+```sh
+gcc -O2 -o ekit-cam tools/monitor/ekit-cam.c && sudo install -m 755 ekit-cam /usr/local/sbin/ekit-cam
+sudo tools/monitor/install.sh ttyAMA0 38400,none,one,GAP=1.7,cpu=3 gentoo      # the line of one port again: page and service (settings stay)
+sudo systemctl enable --now ekit-cam
+```
+
+With `ekit-web`: build and install it again, then restart it. With Apache: copy `ekit.apache.conf` again, then reload it.
+
+On the page: the button "Camera pictures" opens the last problem with the recording of the same time beside it; in a recording, the
+button "picture" in the line of an error opens the picture of that moment. Step, play and slider move through the pictures, the line of
+the same time is marked. The pictures of a problem are there about 7 s after it.
+
+Options in `/etc/ekit/camera`, then `sudo systemctl restart ekit-cam`; for example `CAM=-s 1920x1080 -f 10 -t crc`:
+
+| Option | Default | |
+|---|---|---|
+| `-d` | `/dev/video0` | camera |
+| `-s` | `1280x720` | size of the pictures |
+| `-f` | `15` | pictures kept in a second |
+| `-b`, `-a` | `5`, `5` | seconds before and after the problem |
+| `-i` | `30` | seconds from the end of an event to the next one at least; further problems within an event are counted |
+| `-m` | `300` | MB of pictures kept, the oldest are deleted first |
+| `-t` | `crc,exception` | what is a problem |
+
+- **Everyone who can open the page can see the pictures** (it has no password): aim the camera at the device only.
+- The pictures are in `/run/ekit-cam` (RAM, nothing on the SD card) and are lost at a reboot. An event at 1280x720 with 150 pictures
+  was about 24 MB, at 1920x1080 about 33 MB: set `-m` to what the Raspberry Pi has free.
+- The time of a picture is that of the camera driver. The delay of the camera itself is not measured: a picture can be a little later
+  than the frames beside it.
+- Tried on a Pi 5 with one camera. Not for Windows.
+
 #### USB serial converters as a port
 
 A USB serial converter can be a port too: `install.sh ttyUSB0 9600,none,one,GAP=3,cpu=3 gentoo`. It gives the data every
@@ -1713,7 +1750,7 @@ UART of the Pi is right to about 1 ms.
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
 | `tools/gapeval/` | the measurement of the GAP timer (#7): `gapsend.c` (packets with exact gaps), `gaprecv.rb` (ekit cuts them), `gapana.py`, `chunk.c` (how a UART gives the bytes) |
-| `tools/monitor/` | a Raspberry Pi as a MODBUS RTU monitor (#31): systemd units, web page, Apache configuration or `ekit-web.c` (a small web server), `install.sh` |
+| `tools/monitor/` | a Raspberry Pi as a MODBUS RTU monitor (#31): systemd units, web page, Apache configuration or `ekit-web.c` (a small web server), `ekit-cam.c` (camera pictures around a problem, #37), `install.sh` |
 | `tools/rxfifo/` | the receive FIFO level of a Raspberry Pi UART, for frames longer than 8 / 16 bytes (#30; root, Raspberry Pi only) |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack, `NAME=PATH`: a file under another name) |
 | `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |

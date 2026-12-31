@@ -22,16 +22,22 @@ td:first-child, td:nth-child(2) { white-space:nowrap; } td:nth-child(2), .hex { 
 [hidden] { display:none !important; } #seq-head { position:sticky; top:0; background:var(--panel); border-bottom:1px solid var(--line); width:max-content; min-width:100%; } #seq svg { display:block; }
 #seq text { font:13px ui-monospace, monospace; fill:var(--text); } #seq .q-dim { fill:var(--dim); } #seq .q-err { fill:var(--err); } #seq .q-warn { fill:var(--warn); } #seq .q-chg { fill:var(--mark); font-weight:700; }
 .q-line { stroke:var(--dim); opacity:.5; } .q-port { stroke:var(--line); } .q-arrow { stroke:var(--text); stroke-width:1.4; } .q-arrow.q-err { stroke:var(--err); } .q-arrow.q-warn { stroke:var(--warn); } .q-tip { fill:var(--text); }
-#seq .q-box { fill:var(--bg); stroke:var(--line); } #seq .q-box.q-err { stroke:var(--err); } .q-lost { stroke:var(--warn); stroke-dasharray:5 4; } #seq g:hover .q-arrow { stroke-width:3; }
+#seq .q-box { fill:var(--bg); stroke:var(--line); } #seq .q-box.q-err { stroke:var(--err); } #main { flex:1; min-height:0; display:flex; gap:10px; } #main #box { min-width:0; } #cam { flex:0 0 min(46%, 860px); display:flex; flex-direction:column; gap:6px; min-height:0; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px; }
+#cam img { flex:1; min-height:0; width:100%; object-fit:contain; background:#000; } #cam div { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; } #cam input { flex:1; min-width:120px; padding:0; } #cam-ev { flex:1; min-width:0; } #cam-at { font:14px ui-monospace, monospace; }
+tr.now td { background:var(--chg); } td button { padding:0 6px; margin-left:8px; font:12px system-ui, sans-serif; }
+@media (max-width: 800px) { #main { flex-direction:column; } #cam { flex:0 0 46%; } }
+.q-lost { stroke:var(--warn); stroke-dasharray:5 4; } #seq g:hover .q-arrow { stroke-width:3; }
 </style>
 </head>
 <body>
 <header><h1 id="title"></h1><a href="./" id="back"></a><select id="mode"><option value="table"></option><option value="seq"></option></select><span id="ports"></span><label><input type="checkbox" id="only"> <span id="t-only"></span></label><label><input type="checkbox" id="hex"> <span id="t-hex"></span></label><button id="pause"></button><button id="clear"></button><span id="info" role="status"></span></header>
-<header id="rec"><b id="t-rec"></b><input type="datetime-local" step="1" id="from"><select id="len"></select><button id="show"></button><button id="prev">◀</button><button id="next">▶</button><button id="live" hidden></button><button id="csv"></button><button id="svg" hidden></button><span id="rec-info" role="status"></span></header>
-<div id="box" tabindex="0"><div id="seq" hidden><div id="seq-head"></div><div id="seq-body"></div></div><table id="table"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+<header id="rec"><b id="t-rec"></b><input type="datetime-local" step="1" id="from"><select id="len"></select><button id="show"></button><button id="prev">◀</button><button id="next">▶</button><button id="live" hidden></button><button id="csv"></button><button id="svg" hidden></button><button id="cam-open" hidden></button><span id="rec-info" role="status"></span></header>
+<div id="main"><div id="box" tabindex="0"><div id="seq" hidden><div id="seq-head"></div><div id="seq-body"></div></div><table id="table"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+<aside id="cam" hidden><div><select id="cam-ev"></select><button id="cam-shut">×</button></div><img id="cam-img" alt=""><div><button id="cam-prev">◀</button><button id="cam-play"></button><button id="cam-next">▶</button><input type="range" id="cam-pos" min="0" value="0"></div><div><span id="cam-at" role="status"></span></div></aside></div>
 <script src="regdefs.js"></script>
 <script src="timeline.js"></script>
 <script src="sequence.js"></script>
+<script src="camera.js"></script>
 <script>
 'use strict';
 // the frames of all the ports of the monitor (data/NAME.json) in one order of time; it never writes anything
@@ -39,12 +45,12 @@ const JA = { title:'時系列', back:'レジスタの画面', only:'変化とエ
   run:'モニタ中', stopped:'停止中', busy:'使用中', wait:'開けません', offline:'サーバーに接続できません', none:'モニタの情報がありません', request:'読み出し', response:'応答', write:'書き込み', exception:'例外', code:'コード', ok:'書き込み完了',
   crc:'CRC エラー', other:'その他', lost:n => `${n} フレームは取り込めませんでした`, more:(n, c) => `… 全 ${n} 個${c ? `、変化 ${c} 個` : ''}`, rows:n => `${n} 行`,
   table:'表', seq:'シーケンス図', mode:'表示の形', master:'マスター', slave:'スレーブ', svg:'SVG で保存',
-  rec:'記録', show:'表示', prev:'前の時間へ', next:'次の時間へ', live:'現在に戻る', csv:'CSV で保存', from:'開始', len:'長さ', sec:n => `${n} 秒間`, min:n => `${n} 分間`, kept:(a, b) => `記録の範囲 ${a} - ${b}`, norec:'記録はありません', loading:'読み込み中', viewing:'記録を表示中（受信は続いています）', cut:n => `最初の ${n} 行だけ表示（CSV には全部入ります）` };
+  rec:'記録', show:'表示', prev:'前の時間へ', next:'次の時間へ', live:'現在に戻る', csv:'CSV で保存', from:'開始', len:'長さ', sec:n => `${n} 秒間`, min:n => `${n} 分間`, kept:(a, b) => `記録の範囲 ${a} - ${b}`, norec:'記録はありません', loading:'読み込み中', viewing:'記録を表示中（受信は続いています）', cam:n => `カメラの画像（${n} 件）`, camEv:'問題の一覧', camPos:'画像の位置', camPlay:'再生', camStop:'停止', camPrev:'前の画像', camNext:'次の画像', camShut:'画像を閉じる', camRow:'画像', camMore:n => `ほか ${n} 件`, camGone:'この画像は消されました', camAt:'問題から', cut:n => `最初の ${n} 行だけ表示（CSV には全部入ります）` };
 const EN = { title:'Time line', back:'Registers', only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
   run:'monitoring', stopped:'stopped', busy:'in use', wait:'cannot open', offline:'cannot reach the server', none:'no monitor data', request:'read', response:'response', write:'write', exception:'exception', code:'code', ok:'written',
   crc:'CRC error', other:'other', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows`,
   table:'Table', seq:'Sequence chart', mode:'view', master:'master', slave:'slave', svg:'Save as SVG',
-  rec:'Recording', show:'Show', prev:'earlier', next:'later', live:'Back to now', csv:'Save as CSV', from:'from', len:'length', sec:n => `${n} s`, min:n => `${n} min`, kept:(a, b) => `kept: ${a} - ${b}`, norec:'nothing is recorded', loading:'loading', viewing:'showing the recording (still receiving)', cut:n => `only the first ${n} rows are shown (all are in the CSV)` };
+  rec:'Recording', show:'Show', prev:'earlier', next:'later', live:'Back to now', csv:'Save as CSV', from:'from', len:'length', sec:n => `${n} s`, min:n => `${n} min`, kept:(a, b) => `kept: ${a} - ${b}`, norec:'nothing is recorded', loading:'loading', viewing:'showing the recording (still receiving)', cam:n => `Camera pictures (${n})`, camEv:'problems', camPos:'position', camPlay:'Play', camStop:'Stop', camPrev:'picture before', camNext:'next picture', camShut:'close the pictures', camRow:'picture', camMore:n => `${n} more`, camGone:'these pictures were deleted', camAt:'from the problem', cut:n => `only the first ${n} rows are shown (all are in the CSV)` };
 const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12, MOST = 5000;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const line = new Timeline(), off = new Set(), states = {};
@@ -99,10 +105,11 @@ function draw(all) {
     const e = el('tr');
     e.append(el('td', r.date.slice(11)), el('td', last === null ? '' : delta(Math.max(0, r.t - last))));
     for (const n of ps) e.append(n === r.port ? cell(r) : el('td'));
-    last = r.t;
+    if (r.err && cam.at(r.t)) { const b = el('button', T.camRow); b.onclick = () => cam.open(cam.at(r.t), r.t); e.children[ps.indexOf(r.port) + 2].firstChild.append(b); }
+    e.t = r.t; last = r.t;
     return e;
   });
-  $('rows').replaceChildren(...list);
+  $('rows').replaceChildren(...list); cam.mark();
   if (rec) box.scrollTop = 0; else if (end) box.scrollTop = box.scrollHeight;
   $('info').textContent = (rec ? T.viewing + '  ' : paused ? T.paused + '  ' : '') + T.rows(onScreen.length) + (cut ? '  ' + T.cut(most) : ''); $('info').className = '';
 }
@@ -164,6 +171,7 @@ $('mode').ariaLabel = T.mode; [...$('mode').options].forEach(o => { o.textConten
 $('mode').onchange = () => { try { localStorage.setItem('ekit-view', $('mode').value); } catch { /* this page only */ } draw(true); };
 try { if (localStorage.getItem('ekit-view') === 'seq') $('mode').value = 'seq'; } catch { /* the table */ }
 window.onresize = () => { if ($('mode').value === 'seq') draw(true); };
+const cam = new Camera();
 async function poll() {
   try {
     const idx = await get('data/index.json', 'json'), now = idx ? idx.d : [];
@@ -181,6 +189,7 @@ async function poll() {
     const ready = line.settled(on); if (!paused) view = ready;
     head(); draw(false);
     if (Date.now() - kept > 60000) await range();
+    await cam.poll();
     if (!names.length) { $('info').textContent = T.none; $('info').className = 'warn'; }
   } catch (e) { $('info').textContent = T.offline; $('info').className = 'err'; }
   setTimeout(poll, 1000);

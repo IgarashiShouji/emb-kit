@@ -8,6 +8,7 @@
  *   /ekit/data/NAME.json         /run/ekit
  *   /ekit/rec/NAME.json  /ekit/rec/NAME.SECONDS.jsonl     /run/ekit/rec
  *   /ekit/defs/NAME.regs         /etc/ekit
+ *   /ekit/cam/events.json  /ekit/cam/SECONDS.mmm/event.json  .../NNNN.jpg     /run/ekit-cam (#37)
  * POST /ekit/setting "NAME BAUD PARITY STOP" (or "NAME on", "NAME off", "list": ekit-setting.sh) with the header "X-Ekit: 1" (so no page of another site can send it):
  *   handed to ekit-setting.socket (#33), its answer comes back. Under Apache this program does only that, as a CGI program.
  * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
@@ -38,6 +39,7 @@
 #define EKIT_DATA "/run/ekit/"
 #define EKIT_DEFS "/etc/ekit/"
 #define EKIT_SET  "/run/ekit-setting.sock"
+#define EKIT_CAM  "/run/ekit-cam/"
 #endif
 
 struct conn
@@ -76,12 +78,23 @@ static const char * route(const char * path, char * file, size_t size)
         { "/ekit/regdefs.js",    EKIT_WEB "regdefs.js",    "text/javascript; charset=utf-8" },
         { "/ekit/timeline.js",   EKIT_WEB "timeline.js",   "text/javascript; charset=utf-8" },
         { "/ekit/sequence.js",   EKIT_WEB "sequence.js",   "text/javascript; charset=utf-8" },
+        { "/ekit/camera.js",     EKIT_WEB "camera.js",     "text/javascript; charset=utf-8" },
     };
     for(size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i ++)
     {
         if(strcmp(path, pages[i].path)) { continue; }
         snprintf(file, size, "%s", pages[i].file);
         return pages[i].type;
+    }
+    if(!strncmp(path, "/ekit/cam/", 10))
+    {
+        const char * f = path + 10, * digits = "0123456789"; size_t n = strlen(f);
+        if(14 < n && '/' == f[14] && 10 == strspn(f, digits) && '.' == f[10] && 3 == strspn(f + 11, digits)) { f += 15; n -= 15; }
+        else if(strcmp(f, "events.json")) { return NULL; }
+        int jpg = 8 == n && 4 == strspn(f, digits) && !strcmp(f + 4, ".jpg");
+        if(!jpg && strcmp(f, "event.json") && strcmp(path + 10, "events.json")) { return NULL; }
+        snprintf(file, size, "%s%s", EKIT_CAM, path + 10);
+        return jpg ? "image/jpeg" : "application/json";
     }
     for(size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i ++)
     {
