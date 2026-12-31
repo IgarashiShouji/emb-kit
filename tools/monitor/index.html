@@ -23,37 +23,77 @@ table { border-collapse:collapse; width:100%; font:14px/1.5 ui-monospace, monosp
 th, td { padding:2px 12px; text-align:right; vertical-align:top; } h2 b { white-space:nowrap; } #frames th, #frames td { text-align:left; white-space:nowrap; } #frames td:last-child { white-space:normal; word-break:break-all; width:99%; }
 tr.chg td { background:var(--chg); } tr.err td { color:var(--err); } tr.write td { color:var(--warn); }
 @media (max-width:700px) { body { height:auto; } main { display:flex; flex-direction:column; } section > div { max-height:60vh; } #frames thead { display:none; } #frames tr { display:flex; flex-wrap:wrap; border-bottom:1px solid var(--line); } #frames td:last-child { width:100%; } }
+td.text { text-align:left; white-space:pre-wrap; } #regs-table th:last-child { text-align:left; } #frames .v { color:var(--dim); white-space:pre-wrap; }
+dialog { width:min(760px,94vw); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:14px; } dialog::backdrop { background:#0006; }
+dialog h2 { border:0; padding:0 0 6px; } dialog p { margin:4px 0; color:var(--dim); font-size:13px; } dialog p.err { color:var(--err); white-space:pre-wrap; max-height:7em; overflow:auto; }
+textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; background:var(--bg); color:inherit; border:1px solid var(--line); border-radius:4px; padding:8px; white-space:pre; } .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; } .bar :nth-child(2) { margin-right:auto; }
 </style>
 </head>
 <body>
 <header><h1>MODBUS RTU monitor</h1><nav id="ports"></nav><span id="port"></span><span id="state" role="status"></span><span id="counts"></span></header>
 <main>
 <section><h2 id="t-list"></h2><div id="list"></div></section>
-<section><h2><b id="t-reg"></b><span id="reg-info"></span></h2><div><table><thead><tr id="reg-head"></tr></thead><tbody id="regs"></tbody></table></div></section>
+<section><h2><b id="t-reg"></b><span id="reg-info"></span><button id="defs"></button></h2><div><table id="regs-table"><thead><tr id="reg-head"></tr></thead><tbody id="regs"></tbody></table></div></section>
 <section id="frames"><h2><b id="t-frames"></b><span id="frames-info"></span><button id="pause"></button></h2><div id="frames-box"><table><thead><tr id="frames-head"></tr></thead><tbody id="rows"></tbody></table></div></section>
 </main>
+<dialog id="dlg"><h2><b id="t-defs"></b></h2><p id="defs-src"></p><textarea id="defs-text" spellcheck="false"></textarea><p>HR:S1:100&nbsp; F&nbsp; temperature&nbsp; swap</p><p id="defs-err" class="err" role="alert"></p>
+<div class="bar"><button id="defs-open"></button><button id="defs-server"></button><button id="defs-cancel"></button><button id="defs-save"></button></div><input type="file" id="defs-file" hidden></dialog>
+<script src="regdefs.js"></script>
 <script>
 'use strict';
 // shows /run/ekit/NAME.json of examples/modbus_monitor.rb (Apache: data/); it never writes anything
 const JA = { ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
   busy:'使用中', wait:'ポートを開けません', none:'モニタの情報がありません', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
-  addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他' };
+  addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他',
+  defs:'レジスタ定義', value:'定義の値', open:'ファイルを開く', server:'サーバーの定義に戻す', cancel:'キャンセル', save:'保存', line:'行', srcServer:'サーバーの定義を使っています。', srcOwn:'このブラウザに保存した定義を使っています。', srcNone:'定義はありません。', hint:'保存した定義は、このブラウザだけで使われます。' };
 const EN = { ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
   busy:'in use', wait:'cannot open the port', none:'no monitor data', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
-  addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other' };
+  addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other',
+  defs:'Register definitions', value:'defined value', open:'Open a file', server:'Back to those of the server', cancel:'Cancel', save:'Save', line:'line', srcServer:'The definitions of the server are in use.', srcOwn:'The definitions saved in this browser are in use.', srcNone:'There are no definitions.', hint:'Saved definitions are for this browser only.' };
 const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id);
 const KIND = { ir:'Input Register', hr:'Holding Register' };
 document.documentElement.lang = ja ? 'ja' : 'en';
-let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '';
+let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '', defs = new RegDefs(''), own = null, server = '', defsOf = null, data = null;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const row = (cells, cls) => { const r = el('tr', undefined, cls); cells.forEach(c => r.append(el('td', c))); return r; };
 $('t-list').textContent = T.ranges; $('t-reg').textContent = T.regs; $('t-frames').textContent = T.frames; $('pause').textContent = T.pause;
-[T.addr, T.hex, T.uns, T.sig].forEach(t => $('reg-head').append(el('th', t)));
+[T.addr, T.hex, T.uns, T.sig, ''].forEach(t => $('reg-head').append(el('th', t)));
 [T.time, T.kind, T.data].forEach(t => $('frames-head').append(el('th', t)));
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; $('frames-info').textContent = paused ? T.paused : ''; };
 const state = (text, cls) => { if ($('state').textContent !== text) $('state').textContent = text; $('state').className = cls; };
 
-function draw(d) {
+// the definitions: those saved in this browser for the port, else those of the server (/etc/ekit/NAME.regs)
+const KEY = () => 'ekit-defs-' + port;
+const use = () => {
+  defs = new RegDefs(own ?? server); shown = shownFrames = '';
+  $('reg-head').lastChild.textContent = defs.items.length ? T.value : '';
+  if (data) draw(data, true);
+};
+async function loadDefs() {
+  defsOf = port;
+  try { own = localStorage.getItem(KEY()); } catch { own = null; }
+  const r = await fetch('defs/' + encodeURIComponent(port) + '.regs', { cache:'no-store' });
+  server = r.ok ? await r.text() : '';
+  use();
+}
+const check = () => { $('defs-err').textContent = new RegDefs($('defs-text').value).errors.map(e => `${T.line} ${e.line}: ${e.message}: ${e.text}`).join('\n'); };
+$('t-defs').textContent = $('defs').textContent = T.defs;
+for (const [id, t] of [['open', T.open], ['server', T.server], ['cancel', T.cancel], ['save', T.save]]) $('defs-' + id).textContent = t;
+$('defs').onclick = () => {
+  $('defs-text').value = own ?? server; check();
+  $('defs-src').textContent = (own !== null ? T.srcOwn : server ? T.srcServer : T.srcNone) + ' ' + T.hint;
+  $('dlg').showModal();
+};
+$('defs-text').oninput = check;
+$('defs-cancel').onclick = () => $('dlg').close();
+$('defs-open').onclick = () => $('defs-file').click();
+$('defs-file').onchange = async e => { const f = e.target.files[0]; if (f) { $('defs-text').value = await f.text(); check(); } e.target.value = ''; };
+const keep = text => { own = text; try { text === null ? localStorage.removeItem(KEY()) : localStorage.setItem(KEY(), text); } catch { /* this page only */ } use(); $('dlg').close(); };
+$('defs-server').onclick = () => keep(null);
+$('defs-save').onclick = () => keep($('defs-text').value);
+
+function draw(d, all) {
+  data = d;
   const key = r => r.slice(0, 4).join();
   if (!d.ranges.some(r => key(r) === sel)) sel = d.ranges.length ? key(d.ranges[0]) : null;
   const sig = JSON.stringify([d.ranges, sel]);
@@ -74,13 +114,24 @@ function draw(d) {
     const r = d.ranges.find(r => key(r) === sel);
     $('reg-info').textContent = r ? `${KIND[r[0]]} ${r[2]} .. ${r[2] + r[3] - 1}  ${T.slave} ${r[1]}  ` + (r[4] ? `${T.last} ${r[4]}${r[5] ? ' ' + T.written : ''}` : T.nodata) : '';
     const chg = new Set(r ? r[7].split(' ') : []);
-    $('regs').replaceChildren(...(r ? r[6].match(/.{4}/g) || [] : []).map((h, i) => { const v = parseInt(h, 16); return row([r[2] + i, h, v, v > 32767 ? v - 65536 : v], chg.has(String(i)) ? 'chg' : ''); }));
+    const rows = r ? defs.split(r[0], r[1], r[2], r[6].match(/.{4}/g) || []) : [];
+    $('regs').replaceChildren(...rows.map(([a, it, w]) => {
+      const v = parseInt(w[0], 16), one = w.length === 1 && !(it && it.n > 1);
+      const e = row([it ? it.addr : a, w.join(' '), one ? v : '', one ? (v > 32767 ? v - 65536 : v) : '', it ? `${it.text(w)}  (${it.tag})` : ''], w.some((_, k) => chg.has(String(a - r[2] + k))) ? 'chg' : '');
+      e.lastChild.className = 'text';
+      return e;
+    }));
   }
   const last = d.start + ':' + (d.frames.length ? d.frames[d.frames.length - 1][0] : 0);
-  if (!paused && last !== shownFrames) {
+  if ((!paused || all) && last !== shownFrames) {
     shownFrames = last;
     const box = $('frames-box'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    $('rows').replaceChildren(...d.frames.map(f => row([f[1].slice(11), f[2], f[3]], /^(CRC|exception)/.test(f[2]) ? 'err' : /^write/.test(f[2]) ? 'write' : '')));
+    const vals = defs.items.length ? defs.frames(d.frames) : [];
+    $('rows').replaceChildren(...d.frames.map((f, i) => {
+      const e = row([f[1].slice(11), f[2], f[3]], /^(CRC|exception)/.test(f[2]) ? 'err' : /^write/.test(f[2]) ? 'write' : '');
+      if (vals[i]) e.lastChild.append(el('div', vals[i], 'v'));
+      return e;
+    }));
     if (end) box.scrollTop = box.scrollHeight;
   }
   const c = d.count;
@@ -98,6 +149,7 @@ async function poll() {
       $('ports').dataset.names = names.join();
       $('ports').replaceChildren(...(names.length > 1 ? names.map(n => { const a = el('a', n, n === port ? 'sel' : ''); a.href = '?port=' + encodeURIComponent(n); return a; }) : []));
     }
+    if (port && defsOf !== port) await loadDefs();
     const a = port ? await get(port) : null;
     if (!a) state(idx ? T.stopped : T.none, 'warn');
     else {

@@ -13,13 +13,17 @@ for f in /usr/local/bin/ekit /usr/local/sbin/rxfifo; do [ -x $f ] || { echo "$f:
 top=$(cd "$(dirname "$0")/../.." && pwd); here=$top/tools/monitor
 install -d /usr/local/share/ekit/web /etc/ekit
 install -m 644 "$top/examples/modbus_monitor.rb" /usr/local/share/ekit/
-install -m 644 "$here/index.html" /usr/local/share/ekit/web/
-install -m 644 "$here/ekit-rxfifo@.service" /etc/systemd/system/
+install -m 644 "$here/index.html" "$here/regdefs.js" /usr/local/share/ekit/web/
+install -m 644 "$here/ekit-rxfifo@.service" "$here/ekit-web.service" /etc/systemd/system/
 sed "s/@USER@/$user/" "$here/ekit-monitor@.service" > /etc/systemd/system/ekit-monitor@.service
 install -m 644 "$here/ekit.tmpfiles" /etc/tmpfiles.d/ekit.conf
 [ -e "/etc/ekit/$port.conf" ] || echo "SETTING=$setting" > "/etc/ekit/$port.conf"
+# cpu=N: the kernel hands the received data over in a workqueue: keep it on that CPU too, else a loaded system delays it
+cpu=$(sed -n 's/.*[=,]cpu=\([0-9][0-9]*\).*/\1/p' "/etc/ekit/$port.conf")
+[ -z "$cpu" ] || printf 'w /sys/devices/virtual/workqueue/cpumask - - - - %x\n' $((1 << cpu)) >> /etc/tmpfiles.d/ekit.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/ekit.conf
 systemctl daemon-reload
 echo "installed: /etc/ekit/$port.conf: $(cat "/etc/ekit/$port.conf")"
 echo "start:  systemctl enable --now ekit-monitor@$port"
-echo "web:    copy $here/ekit.apache.conf into the configuration of Apache"
+echo "web:    copy $here/ekit.apache.conf into the configuration of Apache, or without Apache"
+echo "        (/usr/local/sbin/ekit-web, see the README): systemctl enable --now ekit-web"

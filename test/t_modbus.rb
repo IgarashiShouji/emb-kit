@@ -67,6 +67,12 @@ test('-l: write FC06 and FC16', ->(r) { r =~ /write    FC06: 0106006E1234/ && r 
 out2 = mb_run("-r #{t_work('mb-out.log')} -d #{defs}")
 test('-r a log of -l: the same ranges', true) { out2[0] == out[0] }
 
+# a text that is not UTF-8 (an error ended the monitor), a uint64 from 2 ** 63 on (it was not exact)
+raw = t_write('mb-raw.log', [mb_frame('010300000006'), mb_frame('01030C' + 'C1A84100' + 'FFFFFFFFFFFFFFFE')].join("\n") + "\n")
+out = mb_run("-r #{raw} -f \"HR:0 a4 text\" -f \"HR:2 Q big\"")
+test('a4: not UTF-8', /^    0-1 text: "\.\.A" \(a4\)$/) { out[0] }
+test('Q: 2 ** 64 - 2', /^    2-5 big: 18446744073709551614 \(Q\)$/) { out[0] }
+
 # errors: the file and the line
 bad = t_write('mb-bad.txt', "HR:0 F\nHR:x F\n")
 test('bad address: file:line, status 1', ->(r) { r[1] == 1 && r[0].include?("#{bad}:2: the register") }) { mb_run("-r #{log} -d #{bad}") }

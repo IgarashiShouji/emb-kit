@@ -1478,7 +1478,8 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
   `sudo systemctl stop ekit-monitor@ttyAMA5`.
 - A viewer shows the settings of the monitor that has the port; settings on its own command line that are not in
   use are named in the first line. The register definitions (`-d`, `-f`) are those of the viewer. The web page
-  shows hex, unsigned and signed 16 bit values; it does not read definitions yet.
+  shows hex, unsigned and signed 16 bit values and the values of the definitions: those of `/etc/ekit/ttyAMA5.regs`
+  (a file as for `-d`, for everyone), or others that a user writes or opens on the page (kept in that browser only).
 - Nothing is kept: the data is in RAM and gone after a reboot. Everyone who reaches the web server can read it.
 - Only with the directory `/run/ekit` (made by `install.sh`) does the monitor publish; without it, and so on Windows
   and on a PC, it works as before.
@@ -1492,6 +1493,24 @@ sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.2,cpu=3 gentoo    # p
 sudo cp tools/monitor/ekit.apache.conf /etc/apache2/modules.d/99_ekit.conf   # Gentoo; Debian: conf-available, a2enconf
 sudo systemctl enable --now ekit-monitor@ttyAMA5
 sudo systemctl restart apache2
+~~~
+
+With `cpu=N`, `install.sh` also keeps the unbound workqueues of the kernel on that CPU (`/etc/tmpfiles.d/ekit.conf`): they
+hand the received bytes to the programs, and on a loaded CPU this is late now and then. Measured on a Pi 4B with a
+NUCLEO board as the bus, 38400, `GAP=1.2`, gaps of 1.8 ms (the limit of MODBUS is 1.75 ms), frames lost (merged with the next):
+
+| | all CPUs loaded | no load |
+| --- | --- | --- |
+| workqueues on all CPUs but N | 13 of 6455 | 0 of 13270 |
+| workqueues on CPU N (`install.sh`) | 0 of 28936 | 1 of 20499 |
+
+With gaps of 5 ms no frame was lost in either case (2339 frames).
+
+Without Apache (a Pi 2 / 3), a small server of the same page at the same address, in place of the two Apache lines:
+
+~~~sh
+gcc -O2 -o ekit-web tools/monitor/ekit-web.c && sudo install -m 755 ekit-web /usr/local/sbin/ekit-web
+sudo systemctl enable --now ekit-web        # port 80; reads the files of the monitor only, never writes
 ~~~
 
 The settings are in `/etc/ekit/ttyAMA5.conf` (then `systemctl restart ekit-monitor@ttyAMA5`). The page reads the data
@@ -1527,7 +1546,7 @@ every second: add `env=!ekit_data` to the `CustomLog` line of Apache to keep the
 | `cmake/` | cmake toolchain files for the cross builds |
 | `Source/pack.cpp` | script pack (`pack`, `run PACK.lz4`, the self test in the binary) |
 | `tools/gapeval/` | the measurement of the GAP timer (#7): `gapsend.c` (packets with exact gaps), `gaprecv.rb` (ekit cuts them), `gapana.py`, `chunk.c` (how a UART gives the bytes) |
-| `tools/monitor/` | a Raspberry Pi as a MODBUS RTU monitor (#31): systemd units, web page, Apache configuration, `install.sh` |
+| `tools/monitor/` | a Raspberry Pi as a MODBUS RTU monitor (#31): systemd units, web page, Apache configuration or `ekit-web.c` (a small web server), `install.sh` |
 | `tools/rxfifo/` | the receive FIFO level of a Raspberry Pi UART, for frames longer than 8 / 16 bytes (#30; root, Raspberry Pi only) |
 | `tools/lz4pack.c` | build tool for the `--help-misc` text, the self test and the license text (LZ4; `-a`: a script pack, `NAME=PATH`: a file under another name) |
 | `doc/test-setup.svg` | wiring of the test environment (Raspberry Pi 5) |

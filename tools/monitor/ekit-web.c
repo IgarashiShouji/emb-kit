@@ -1,0 +1,212 @@
+/*
+ * ekit-web: a small web server for the page of the MODBUS RTU monitor, for a Raspberry Pi without Apache (#31)
+ *
+ *   ekit-web [PORT]      (default 80; run by ekit-web.service)
+ *
+ * The same addresses as ekit.apache.conf; GET and HEAD of these files, nothing else, and it never writes:
+ *   /ekit/  /ekit/regdefs.js     /usr/local/share/ekit/web
+ *   /ekit/data/NAME.json         /run/ekit
+ *   /ekit/defs/NAME.regs         /etc/ekit
+ * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
+ */
+#define _GNU_SOURCE
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CONNS    32             /* at the same time; more wait in the backlog */
+#define SECONDS  10             /* for a whole request and its answer */
+#define FILE_MAX (4 << 20)
+
+#ifndef EKIT_WEB
+#define EKIT_WEB  "/usr/local/share/ekit/web/"
+#define EKIT_DATA "/run/ekit/"
+#define EKIT_DEFS "/etc/ekit/"
+#endif
+
+struct conn
+{
+    int fd;                     /* -1: free */
+    time_t end;
+    size_t in;                  /* bytes of the request */
+    char req[2048];
+    char * out;                 /* the answer, NULL: the request is not complete */
+    size_t len, sent;
+    int closing;                /* all sent: wait for the end of the other side */
+};
+
+static time_t now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec;
+}
+
+/* the file for a path, NULL: none */
+static const char * route(const char * path, char * file, size_t size)
+{
+    static const struct { const char * prefix, * dir, * suffix, * type; } dirs[] =
+    {
+        { "/ekit/data/", EKIT_DATA, ".json", "application/json" },
+        { "/ekit/defs/", EKIT_DEFS, ".regs", "text/plain; charset=utf-8" },
+    };
+    if(!strcmp(path, "/ekit/") || !strcmp(path, "/ekit/index.html"))
+    {
+        snprintf(file, size, "%s", EKIT_WEB "index.html");
+        return "text/html; charset=utf-8";
+    }
+    if(!strcmp(path, "/ekit/regdefs.js"))
+    {
+        snprintf(file, size, "%s", EKIT_WEB "regdefs.js");
+        return "text/javascript; charset=utf-8";
+    }
+    for(size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i ++)
+    {
+        size_t p = strlen(dirs[i].prefix), s = strlen(dirs[i].suffix);
+        if(strncmp(path, dirs[i].prefix, p)) { continue; }
+        const char * name = path + p;
+        size_t n = strlen(name);
+        if(n <= s || 100 < n || '.' == name[0] || strcmp(name + n - s, dirs[i].suffix)) { return NULL; }
+        for(const char * c = name; *c; c ++)
+        {
+            if(!isalnum((unsigned char)*c) && !strchr("_-.", *c)) { return NULL; }
+        }
+        snprintf(file, size, "%s%s", dirs[i].dir, name);
+        return dirs[i].type;
+    }
+    return NULL;
+}
+
+static void answer(struct conn * c, const char * status, const char * type, const char * more, const char * body, size_t len, int head)
+{
+    char date[64], top[512];
+    time_t t = time(NULL);
+    struct tm tm;
+    strftime(date, sizeof(date), "%a, %d %b %Y %H:%M:%S GMT", gmtime_r(&t, &tm));
+    int n = snprintf(top, sizeof(top), "HTTP/1.1 %s\r\nDate: %s\r\nServer: ekit-web\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n%s\r\n", status, date, type, len, more);
+    if(head) { len = 0; }
+    c->out = malloc(n + len + 1);
+    if(!c->out) { c->end = 0; return; }
+    memcpy(c->out, top, n);
+    if(len) { memcpy(c->out + n, body, len); }
+    c->len = n + len;
+}
+
+/* read a whole regular file; NULL: none */
+static char * load(const char * file, size_t * len)
+{
+    struct stat st;
+    char * buf = NULL;
+    int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if(fd < 0) { return NULL; }
+    if(0 == fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size <= FILE_MAX && NULL != (buf = malloc(st.st_size + 1)))
+    {
+        *len = 0;
+        ssize_t r;
+        while(*len < (size_t)st.st_size && 0 < (r = read(fd, buf + *len, st.st_size - *len))) { *len += r; }
+    }
+    close(fd);
+    return buf;
+}
+
+static void request(struct conn * c)
+{
+    char file[256], * save, * method = strtok_r(c->req, " ", &save), * path = strtok_r(NULL, " \r\n", &save);
+    int head = method && !strcmp(method, "HEAD");
+    if(!method || !path || (!head && strcmp(method, "GET"))) { answer(c, "405 Method Not Allowed", "text/plain", "Allow: GET, HEAD\r\n", "", 0, 0); return; }
+    path[strcspn(path, "?")] = 0;
+    if(!strcmp(path, "/") || !strcmp(path, "/ekit")) { answer(c, "302 Found", "text/plain", "Location: /ekit/\r\n", "", 0, head); return; }
+    const char * type = route(path, file, sizeof(file));
+    size_t len = 0;
+    char * body = type ? load(file, &len) : NULL;
+    if(body) { answer(c, "200 OK", type, "", body, len, head); }
+    else     { answer(c, "404 Not Found", "text/plain", "", "not found\n", 10, head); }
+    free(body);
+}
+
+static void drop(struct conn * c)
+{
+    close(c->fd);
+    free(c->out);
+    c->out = NULL;
+    c->fd  = -1;
+}
+
+static void serve(struct conn * c)
+{
+    if(!c->out)
+    {
+        ssize_t r = recv(c->fd, c->req + c->in, sizeof(c->req) - 1 - c->in, 0);
+        if(r < 0 && (EAGAIN == errno || EINTR == errno)) { return; }
+        if(r <= 0) { drop(c); return; }
+        c->in += r;
+        c->req[c->in] = 0;
+        if(strlen(c->req) != c->in) { answer(c, "400 Bad Request", "text/plain", "", "", 0, 0); }
+        else if(strstr(c->req, "\r\n\r\n")) { request(c); }
+        else if(c->in == sizeof(c->req) - 1) { answer(c, "431 Request Header Fields Too Large", "text/plain", "", "", 0, 0); }
+        if(!c->out) { return; }
+    }
+    if(c->closing)
+    {   /* read the rest first: a close with unread data would cut the answer off (RST) */
+        char rest[1024];
+        ssize_t r = recv(c->fd, rest, sizeof(rest), 0);
+        if(0 == r || (r < 0 && EAGAIN != errno && EINTR != errno)) { drop(c); }
+        return;
+    }
+    ssize_t w = send(c->fd, c->out + c->sent, c->len - c->sent, MSG_NOSIGNAL);
+    if(w < 0 && (EAGAIN == errno || EINTR == errno)) { return; }
+    if(w < 0) { drop(c); return; }
+    c->sent += w;
+    if(c->sent == c->len) { shutdown(c->fd, SHUT_WR); c->closing = 1; }
+}
+
+int main(int argc, char * argv[])
+{
+    static struct conn conns[CONNS];
+    struct pollfd p[CONNS + 1];
+    int port = 1 < argc ? atoi(argv[1]) : 80, on = 1, off = 0;
+    struct sockaddr_in6 a = { .sin6_family = AF_INET6, .sin6_port = htons(port) };      /* and IPv4 */
+    int s = socket(AF_INET6, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if(port <= 0 || 65535 < port) { fprintf(stderr, "usage: ekit-web [PORT]\n"); return 2; }
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+    setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
+    if(s < 0 || bind(s, (struct sockaddr *)&a, sizeof(a)) || listen(s, 64)) { perror("ekit-web"); return 1; }
+    for(int i = 0; i < CONNS; i ++) { conns[i].fd = -1; }
+    for(;;)
+    {
+        int used = 0;
+        for(int i = 0; i < CONNS; i ++)
+        {
+            struct conn * c = &conns[i];
+            p[i] = (struct pollfd){ c->fd, (c->out && !c->closing) ? POLLOUT : POLLIN, 0 };
+            used += 0 <= c->fd;
+        }
+        p[CONNS] = (struct pollfd){ used < CONNS ? s : -1, POLLIN, 0 };
+        if(poll(p, CONNS + 1, used ? 1000 : -1) < 0 && EINTR != errno) { perror("poll"); return 1; }
+        time_t t = now();
+        for(int i = 0; i < CONNS; i ++)
+        {
+            struct conn * c = &conns[i];
+            if(0 <= c->fd && p[i].fd == c->fd && p[i].revents) { serve(c); }
+            if(0 <= c->fd && c->end <= t) { drop(c); }
+        }
+        for(int i = 0; i < CONNS && (p[CONNS].revents & POLLIN); i ++)
+        {
+            if(0 <= conns[i].fd) { continue; }
+            int fd = accept4(s, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if(fd < 0) { break; }
+            conns[i] = (struct conn){ .fd = fd, .end = t + SECONDS };
+        }
+    }
+}

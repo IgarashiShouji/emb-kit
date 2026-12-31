@@ -111,6 +111,13 @@ class RegItem
     @swap ? "#{@fmt} #{@swap}" : @fmt
   end
 
+  # a text of a device: without the zeros, "." for a control character; not UTF-8: "." for each byte over 7F
+  def printable(v)
+    v.delete("\0").gsub(/[\x00-\x1f\x7f]/, '.')
+  rescue ArgumentError                 # invalid byte sequence
+    v.bytes.reject { |c| 0 == c }.map { |c| c < 0x20 || 0x7F <= c ? '.' : c.chr }.join
+  end
+
   # the values of the registers (Integers) as text: "name: value", or "a=1, b=2" for more than one
   def text(words)
     hex = words.map { |w| sprintf('%04X', w) }
@@ -119,14 +126,20 @@ class RegItem
       elsif :swap2 == @swap then hex = hex.each_slice(2).map { |p| p.reverse }.flatten
       end
     end
-    vals = BinEdit.new(hex.join).get(0, @fmt)
+    hex  = hex.join
+    vals = BinEdit.new(hex).get(0, @fmt)
     vals = [vals] unless vals.is_a?(Array)
-    letters = @fmt.scan(/[a-zA-Z]/)
+    letters = @fmt.scan(/[aAhH]\d+|[a-zA-Z]/)
+    at = 0
     vals = vals.each_with_index.map do |v, k|
-      case letters[k]
+      part = hex[at * 2, 16]
+      at  += (1 == letters[k].length ? RegDefs::SIZES[letters[k]] : letters[k][1..-1].to_i)
+      case letters[k][0]
+      when 'q', 'Q'                    # get gives a Float from 2 ** 63 on: not exact
+        v.is_a?(Float) ? ('q' == letters[k] ? part.scan(/../).reverse.join : part).to_i(16).to_s : v.to_s
       when 'f', 'F' then sprintf('%.7g', v)
       when 'v', 'V' then sprintf('%.15g', v)
-      when 'a', 'A' then '"' + v.delete("\0").gsub(/[\x00-\x1f\x7f]/, '.') + '"'
+      when 'a', 'A' then '"' + printable(v) + '"'
       else v.to_s
       end
     end
