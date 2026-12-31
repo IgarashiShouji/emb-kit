@@ -72,6 +72,8 @@ struct Options
     size_t                      font_size = 12;
     size_t                      start     = 1;      /* the first line shown (1-) */
     size_t                      count     = 100000; /* lines shown */
+    bool                        hex       = false;  /* dump text files too */
+    size_t                      hex_width = 16;     /* bytes on a line of a dump */
     bool                        disp_no   = false;  /* line numbers of the display */
     bool                        line_no   = true;   /* line numbers of the files */
     bool                        list      = false;  /* only list the files */

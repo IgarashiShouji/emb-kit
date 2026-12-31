@@ -644,6 +644,8 @@ int sub_gitdiff(const std::string & cmd, const SubCommand & sub, int argc, char 
         .add("font-size,s",    CmdOptions::UInt,   "font size (default 12)")
         .add("start-line,S",   CmdOptions::UInt,   "first line shown (default 1)")
         .add("line-count,c",   CmdOptions::UInt,   "lines shown (default 100000)")
+        .add("hex",            CmdOptions::NoArg,  "show text files as hex too (automatic for files with a NUL)")
+        .add("hex-width",      CmdOptions::UInt,   "bytes on a line of a hex dump (1 to 256, default 16)")
         .add("display-lineno", CmdOptions::NoArg,  "line numbers of the display at the left")
         .add("enable-diplay-lineno", CmdOptions::NoArg, "the same as --display-lineno (gitlogdiff)")
         .add("disable-lineno", CmdOptions::NoArg,  "no line numbers of the files")
@@ -679,6 +681,8 @@ int sub_gitdiff(const std::string & cmd, const SubCommand & sub, int argc, char 
         if(opts.count("font-size"))  { go.font_size = opts["font-size"].as<unsigned int>();  }
         if(opts.count("start-line")) { go.start     = opts["start-line"].as<unsigned int>(); }
         if(opts.count("line-count")) { go.count     = opts["line-count"].as<unsigned int>(); }
+        if(opts.count("hex-width"))  { go.hex_width = opts["hex-width"].as<unsigned int>();  }
+        go.hex = (0 < opts.count("hex"));
         if(0 == go.tab) { go.tab = 1; }
         go.disp_no = (0 < opts.count("display-lineno")) || (0 < opts.count("enable-diplay-lineno"));
         go.line_no = (0 == opts.count("disable-lineno"));

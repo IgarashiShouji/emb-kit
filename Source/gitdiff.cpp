@@ -177,6 +177,7 @@ struct FileDiff
     bool                        b_has = false;
     std::string                 a_enc, b_enc;   /* "" if the file is binary or missing */
     std::string                 def_enc;        /* the first of -e */
+    bool                        hex = false;    /* compare rows at the same byte offset */
     std::vector<Hunk>           hunk;
     std::vector<std::string>    a, b;           /* lines in UTF-8 */
 };
@@ -185,7 +186,6 @@ struct FileDiff
 std::string decode(const std::string & data, const std::vector<std::string> & encodings, std::vector<std::string> & lines)
 {
     lines.clear();
-    if(std::string::npos != data.find('\0')) { return ""; }     /* binary */
     std::string text;
     for(auto & enc : encodings)
     {
@@ -196,6 +196,34 @@ std::string decode(const std::string & data, const std::vector<std::string> & en
         }
     }
     return "";
+}
+
+/* Only format the requested lines. A short last line has its ASCII in the same column. */
+std::vector<std::string> hex_dump(const std::string & data, const Options & opts)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    std::vector<std::string> lines;
+    size_t width = opts.hex_width;
+    size_t first = (0 < opts.start) ? opts.start - 1 : 0;
+    if(data.empty() || (first > (data.size() - 1) / width)) { return lines; }
+    for(size_t pos = first * width; (pos < data.size()) && (lines.size() < opts.count); pos += width)
+    {
+        char offset[32];
+        std::snprintf(offset, sizeof(offset), "%08zX  ", pos);
+        std::string line(offset), ascii;
+        size_t len = std::min(width, data.size() - pos);
+        for(size_t i = 0; i < len; i ++)
+        {
+            unsigned char c = data[pos + i];
+            line += digits[c >> 4];
+            line += digits[c & 15];
+            line += ' ';
+            ascii += ((0x20 <= c) && (c <= 0x7E)) ? static_cast<char>(c) : '.';
+        }
+        line.append(3 * (width - len), ' ');
+        lines.push_back(line + " |" + ascii + "|");
+    }
+    return lines;
 }
 
 /* ---------------------------------------------------------------- SVG */
@@ -219,6 +247,9 @@ public:
         line_start((0 < o.start) ? (o.start - 1) : 0), line_max(o.count), line_height(o.font_size + 2)
     {
     }
+
+    /* Half an em per character clips the ASCII column of a dump in monospace fonts. */
+    size_t hex_cell(size_t size) const { return (2 * size + 2) / 3; }
 
     std::string to_s(size_t no, const std::vector<std::string> & list)
     {
@@ -248,6 +279,11 @@ public:
         ss << '>' << escape_svg(s) << "</text>";
         return ss.str();
     }
+    void mark(size_t y, size_t height, bool in_a, bool in_b)
+    {
+        a_tx.push_back(rect(y, a_width, height, !in_a ? "lightgray" : (in_b ? "yellow" : "greenyellow")));
+        b_tx.push_back(rect(y, b_width, height, in_a ? "lightgray" : "lightpink"));
+    }
     size_t convert_tx(FileDiff & info);
     void convert(FileDiff & info);
 };
@@ -260,6 +296,9 @@ size_t ToSVG::convert_tx(FileDiff & info)
         size_t a_lines, b_lines;
     };
     std::vector<Line> disp;
+    /* hex_dump already skipped the rows before line_start. */
+    size_t first = info.hex ? 0 : line_start;
+    size_t skipped = info.hex ? line_start : 0;
     /* the lines of a hunk: A and B side by side */
     auto put_hunk = [&](size_t h_idx, size_t & a_idx, size_t & b_idx)
     {
@@ -291,8 +330,8 @@ size_t ToSVG::convert_tx(FileDiff & info)
             continue;
         }
         Line line = { "", "", "", "", "", 0, 0 };
-        if(a_idx < info.a.size()) { line.a = info.a[a_idx]; line.a_no = to_s(a_idx + 1, info.a); a_idx ++; }
-        if(b_idx < info.b.size()) { line.b = info.b[b_idx]; line.b_no = to_s(b_idx + 1, info.b); b_idx ++; }
+        if(a_idx < info.a.size()) { line.a = info.a[a_idx]; line.a_no = to_s(skipped + a_idx + 1, info.a); a_idx ++; }
+        if(b_idx < info.b.size()) { line.b = info.b[b_idx]; line.b_no = to_s(skipped + b_idx + 1, info.b); b_idx ++; }
         disp.push_back(line);
 
         if((h_idx < info.hunk.size()) && (no_a == static_cast<size_t>(info.hunk[h_idx].a_start)))
@@ -304,7 +343,7 @@ size_t ToSVG::convert_tx(FileDiff & info)
     /* the widths of the columns */
     a_width  = 0; b_width  = 0;
     an_width = 0; bn_width = 0;
-    for(size_t line = 0, lidx = line_start; (line < line_max) && (lidx < disp.size()); line ++, lidx ++)
+    for(size_t line = 0, lidx = first; (line < line_max) && (lidx < disp.size()); line ++, lidx ++)
     {
         if(disp[lidx].hunk.empty())
         {
@@ -322,8 +361,9 @@ size_t ToSVG::convert_tx(FileDiff & info)
             }
         }
     }
-    a_width *= (fs / 2); b_width *= (fs / 2);
-    if(opts.line_no) { an_width *= (fs / 2); bn_width *= (fs / 2); }
+    size_t cell = info.hex ? hex_cell(fs) : fs / 2;
+    a_width *= cell; b_width *= cell;
+    if(opts.line_no) { an_width *= cell; bn_width *= cell; }
     else             { an_width = 0;         bn_width = 0;         }
     if(!(width < (an_width + bn_width + (fs + 10))))
     {
@@ -331,7 +371,7 @@ size_t ToSVG::convert_tx(FileDiff & info)
         b_width = (width - (an_width + bn_width)) * (100 - ratio) / 100;
     }
     size_t line = 0;
-    for(size_t lidx = line_start; (line < line_max) && (lidx < disp.size()); line ++, lidx ++)
+    for(size_t lidx = first; (line < line_max) && (lidx < disp.size()); line ++, lidx ++)
     {
         size_t y = ((1 + line) * line_height) - 1;
         if(!disp[lidx].hunk.empty())
@@ -347,28 +387,14 @@ size_t ToSVG::convert_tx(FileDiff & info)
                 line --;
             }
             size_t hi = std::max(disp[lidx].a_lines, disp[lidx].b_lines) * line_height;
-            y += 1;
-            if(0 < disp[lidx].b_lines)
-            {
-                if(0 < disp[lidx].a_lines)
-                {
-                    a_tx.push_back(rect(y, a_width, hi, "yellow"));
-                    b_tx.push_back(rect(y, b_width, hi, "lightgray"));
-                }
-                else
-                {
-                    a_tx.push_back(rect(y, a_width, hi, "lightgray"));
-                    b_tx.push_back(rect(y, b_width, hi, "lightpink"));
-                }
-            }
-            else
-            {
-                a_tx.push_back(rect(y, a_width, hi, "greenyellow"));
-                b_tx.push_back(rect(y, b_width, hi, "lightgray"));
-            }
+            mark(y + 1, hi, 0 < disp[lidx].a_lines, 0 < disp[lidx].b_lines);
         }
         else
         {
+            if(info.hex && (disp[lidx].a != disp[lidx].b))
+            {
+                mark(line * line_height + 1, line_height, !disp[lidx].a.empty(), !disp[lidx].b.empty());
+            }
             if(!disp[lidx].a_no.empty())
             {
                 a_tx.push_back(text(0, y, disp[lidx].a));
@@ -387,8 +413,8 @@ size_t ToSVG::convert_tx(FileDiff & info)
     b_no.push_back("    </g>");
 
     size_t height = line * line_height;
-    a_no.push_front(rect(0, to_s(0, info.a).size() * fs / 2, height, "white"));
-    b_no.push_front(rect(0, to_s(0, info.b).size() * fs / 2, height, "white"));
+    a_no.push_front(rect(0, info.hex ? an_width : to_s(0, info.a).size() * fs / 2, height, "white"));
+    b_no.push_front(rect(0, info.hex ? bn_width : to_s(0, info.b).size() * fs / 2, height, "white"));
     a_tx.push_front(rect(0, a_width, height, "white"));
     b_tx.push_front(rect(0, b_width, height, "white"));
     a_tx.push_front(g_head("a_tx"));
@@ -426,6 +452,7 @@ void ToSVG::convert(FileDiff & info)
     }
     output.push_back("  </defs>");
     output.push_back("   <g class=\"layer\">");
+    size_t title_width = 0;
     if(opts.has_title)
     {
         size_t tfs = fs * 15 / 10;
@@ -439,8 +466,9 @@ void ToSVG::convert(FileDiff & info)
         size_t col = 0;
         auto put = [&](const std::string & s, const char * fill)
         {
-            output.push_back(" " + text(col * tfs / 2, y, s, fill));
+            output.push_back(" " + text(info.hex ? title_width : col * tfs / 2, y, s, fill));
             col += display_width(s);
+            if(info.hex) { title_width = col * hex_cell(tfs); }
         };
         put(tab_to_space(strip_ansi(opts.title + info.path + ": " + info.a_rev + "("), opts.tab), nullptr);
         auto label = [](bool has, const std::string & enc) { return !has ? "none" : (enc.empty() ? "binary" : enc); };
@@ -457,7 +485,7 @@ void ToSVG::convert(FileDiff & info)
         std::stringstream ss;
         ss << R"(     <use href="#disp_no" x="0" y=")" << y << R"(" />)";
         output.push_back(ss.str());
-        dno_width = 8 * fs / 2;
+        dno_width = info.hex ? 8 * hex_cell(fs) : 8 * fs / 2;
     }
     auto use = [&](const char * id, size_t x)
     {
@@ -474,7 +502,7 @@ void ToSVG::convert(FileDiff & info)
     }
     output.push_back("   </g>");
     output.push_back("</svg>");
-    width = dno_width + an_width + a_width + bn_width + b_width;
+    width = std::max(title_width, dno_width + an_width + a_width + bn_width + b_width);
     std::stringstream ss;
     ss << R"(<svg width=")" << width << R"(" height=")" << height << R"(" xmlns="http://www.w3.org/2000/svg">)";
     output.push_front(ss.str());
@@ -490,6 +518,7 @@ std::string base_name(const std::string & path)
 
 int run(const Options & opts)
 {
+    if((0 == opts.hex_width) || (256 < opts.hex_width)) { throw std::runtime_error("hex-width must be 1 to 256"); }
     for(auto & enc : opts.encodings)
     {
         if(!known_encoding(enc)) { throw std::runtime_error("unknown encoding: " + enc); }
@@ -517,12 +546,23 @@ int run(const Options & opts)
         info.a_rev   = opts.a;
         info.b_rev   = opts.b;
         info.def_enc = opts.encodings.front();
-        info.hunk    = repo->hunks(path);
-        std::string data;
-        info.a_has = repo->content(true,  path, data);
-        if(info.a_has) { info.a_enc = decode(data, opts.encodings, info.a); }
-        info.b_has = repo->content(false, path, data);
-        if(info.b_has) { info.b_enc = decode(data, opts.encodings, info.b); }
+        std::string a, b;
+        info.a_has = repo->content(true,  path, a);
+        info.b_has = repo->content(false, path, b);
+        info.hex = opts.hex || (std::string::npos != a.find('\0')) || (std::string::npos != b.find('\0'));
+        if(info.hex)
+        {
+            /* The back ends do not give text hunks for a binary file. Dump both sides,
+               even if only one of them has a NUL, to keep the byte offsets aligned. */
+            if(info.a_has) { info.a = hex_dump(a, opts); }
+            if(info.b_has) { info.b = hex_dump(b, opts); }
+        }
+        else
+        {
+            info.hunk = repo->hunks(path);
+            if(info.a_has) { info.a_enc = decode(a, opts.encodings, info.a); }
+            if(info.b_has) { info.b_enc = decode(b, opts.encodings, info.b); }
+        }
         ToSVG svg(opts);
         svg.convert(info);
         char name[32];
