@@ -1497,6 +1497,10 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
   (#32). It can be paused, and show only the frames with a changed value or an error. The page keeps the last 2000 frames
   of each port while it is open (reload: only the last 200); frames it could not take in, such as in a background tab,
   are told in a row. The order is that of the start of the frames (`smon.time`).
+- The same page has a sequence chart in place of the table: a life line of the master and of each slave for each port, an
+  arrow for each frame, the changed values first (all of them when the mouse is on the arrow), errors in red; a frame
+  without a direction (not MODBUS, CRC error) is a box over the lines of its port. The last 300 rows, or up to 1000 of the
+  recording; it can be saved as SVG.
 - The service also records all the frames of the last 60 minutes, 32 MB at most for each port, in RAM (`/run/ekit/rec`, a
   file a minute; `--rec`). The time line page shows any 10 s, 1 or 5 minutes of it, the times being those of the Raspberry
   Pi, and saves the rows as CSV. A line `REC=120,64` (minutes, MB) in `/etc/ekit/ttyAMA5.conf` changes it, `REC=0` turns it

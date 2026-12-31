@@ -4,7 +4,7 @@
  *   ekit-web [PORT]      (default 80; run by ekit-web.service)
  *
  * The same addresses as ekit.apache.conf; GET and HEAD of these files, nothing else, and it never writes:
- *   /ekit/  /ekit/regdefs.js  /ekit/timeline.html  /ekit/timeline.js     /usr/local/share/ekit/web
+ *   /ekit/  /ekit/regdefs.js  /ekit/timeline.html  /ekit/timeline.js  /ekit/sequence.js     /usr/local/share/ekit/web
  *   /ekit/data/NAME.json         /run/ekit
  *   /ekit/rec/NAME.json  /ekit/rec/NAME.SECONDS.jsonl     /run/ekit/rec
  *   /ekit/defs/NAME.regs         /etc/ekit
@@ -70,6 +70,7 @@ static const char * route(const char * path, char * file, size_t size)
         { "/ekit/timeline.html", EKIT_WEB "timeline.html", "text/html; charset=utf-8" },
         { "/ekit/regdefs.js",    EKIT_WEB "regdefs.js",    "text/javascript; charset=utf-8" },
         { "/ekit/timeline.js",   EKIT_WEB "timeline.js",   "text/javascript; charset=utf-8" },
+        { "/ekit/sequence.js",   EKIT_WEB "sequence.js",   "text/javascript; charset=utf-8" },
     };
     for(size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i ++)
     {
