@@ -3,11 +3,13 @@
  *
  *   ekit-web [PORT]      (default 80; run by ekit-web.service)
  *
- * The same addresses as ekit.apache.conf; GET and HEAD of these files, nothing else, and it never writes:
+ * The same addresses as ekit.apache.conf; GET and HEAD of these files, and it never writes a file:
  *   /ekit/  /ekit/regdefs.js  /ekit/timeline.html  /ekit/timeline.js  /ekit/sequence.js     /usr/local/share/ekit/web
  *   /ekit/data/NAME.json         /run/ekit
  *   /ekit/rec/NAME.json  /ekit/rec/NAME.SECONDS.jsonl     /run/ekit/rec
  *   /ekit/defs/NAME.regs         /etc/ekit
+ * POST /ekit/setting "NAME BAUD PARITY STOP" with the header "X-Ekit: 1" (so no page of another site can send it):
+ *   handed to ekit-setting.socket (#33), its answer comes back. Under Apache this program does only that, as a CGI program.
  * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
  */
 #define _GNU_SOURCE
@@ -22,6 +24,8 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -33,6 +37,7 @@
 #define EKIT_WEB  "/usr/local/share/ekit/web/"
 #define EKIT_DATA "/run/ekit/"
 #define EKIT_DEFS "/etc/ekit/"
+#define EKIT_SET  "/run/ekit-setting.sock"
 #endif
 
 struct conn
@@ -128,11 +133,89 @@ static char * load(const char * file, size_t * len)
     return buf;
 }
 
+/* hand "NAME BAUD PARITY STOP" to ekit-setting.socket; the status of the answer, its text in reply */
+static const char * setting(const char * body, size_t len, char * reply, size_t size)
+{
+    struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = EKIT_SET };
+    struct timeval limit = { 4, 0 };
+    size_t n = 0;
+    ssize_t r;
+    int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+    if(s < 0 || connect(s, (struct sockaddr *)&a, sizeof(a)))
+    {
+        if(0 <= s) { close(s); }
+        snprintf(reply, size, "error: ekit-setting.socket is not running\n");
+        return "503 Service Unavailable";
+    }
+    if(send(s, body, len, MSG_NOSIGNAL) == (ssize_t)len && 0 == shutdown(s, SHUT_WR))
+    {
+        while(n < size - 1 && 0 < (r = recv(s, reply + n, size - 1 - n, 0))) { n += r; }
+    }
+    reply[n] = 0;
+    close(s);
+    if(!n) { snprintf(reply, size, "error: no answer\n"); return "503 Service Unavailable"; }
+    return strncmp(reply, "ok", 2) ? "400 Bad Request" : "200 OK";
+}
+
+#define BODY_MAX 100
+/* the length of the body of a POST; -1: none or too long */
+static long body_len(const char * n)
+{
+    char * end;
+    long v = n ? strtol(n, &end, 10) : 0;
+    return 0 < v && v <= BODY_MAX ? v : -1;
+}
+
+/* a header of the request (before the empty line), NULL: none */
+static const char * header(const char * req, const char * name)
+{
+    const char * h = strcasestr(req, name), * end = strstr(req, "\r\n\r\n");
+    return h && end && h < end ? h + strlen(name) : NULL;
+}
+
+/* all of the request is there */
+static int complete(const struct conn * c)
+{
+    const char * end = strstr(c->req, "\r\n\r\n");
+    if(!end || strncmp(c->req, "POST ", 5)) { return NULL != end; }
+    long n = body_len(header(c->req, "\r\nContent-Length:"));
+    return n < 0 || (size_t)(end + 4 - c->req) + n <= c->in;
+}
+
+static void post(struct conn * c)
+{
+    char reply[256];
+    long n = body_len(header(c->req, "\r\nContent-Length:"));
+    const char * own = header(c->req, "\r\nX-Ekit:");
+    if(strncmp(c->req, "POST /ekit/setting ", 19)) { answer(c, "404 Not Found", "text/plain", "", "", 0, 0); return; }
+    if(!own || 1 != atoi(own)) { answer(c, "403 Forbidden", "text/plain", "", "", 0, 0); return; }
+    if(n < 0) { answer(c, "400 Bad Request", "text/plain", "", "", 0, 0); return; }
+    const char * status = setting(strstr(c->req, "\r\n\r\n") + 4, n, reply, sizeof(reply));
+    answer(c, status, "text/plain", "", reply, strlen(reply), 0);
+}
+
+/* under Apache: ScriptAlias /ekit/setting */
+static int cgi(void)
+{
+    char body[BODY_MAX], reply[256] = "";
+    const char * method = getenv("REQUEST_METHOD"), * own = getenv("HTTP_X_EKIT"), * status;
+    long n = body_len(getenv("CONTENT_LENGTH"));
+    if(!method || strcmp(method, "POST")) { status = "405 Method Not Allowed"; }
+    else if(!own || strcmp(own, "1"))     { status = "403 Forbidden"; }
+    else if(n < 0 || fread(body, 1, n, stdin) != (size_t)n) { status = "400 Bad Request"; }
+    else { status = setting(body, n, reply, sizeof(reply)); }
+    printf("Status: %s\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\r\n%s", status, reply);
+    return 0;
+}
+
 static void request(struct conn * c)
 {
+    if(!strncmp(c->req, "POST ", 5)) { post(c); return; }
     char file[256], * save, * method = strtok_r(c->req, " ", &save), * path = strtok_r(NULL, " \r\n", &save);
     int head = method && !strcmp(method, "HEAD");
-    if(!method || !path || (!head && strcmp(method, "GET"))) { answer(c, "405 Method Not Allowed", "text/plain", "Allow: GET, HEAD\r\n", "", 0, 0); return; }
+    if(!method || !path || (!head && strcmp(method, "GET"))) { answer(c, "405 Method Not Allowed", "text/plain", "Allow: GET, HEAD, POST\r\n", "", 0, 0); return; }
     path[strcspn(path, "?")] = 0;
     if(!strcmp(path, "/") || !strcmp(path, "/ekit")) { answer(c, "302 Found", "text/plain", "Location: /ekit/\r\n", "", 0, head); return; }
     const char * type = route(path, file, sizeof(file));
@@ -161,7 +244,7 @@ static void serve(struct conn * c)
         c->in += r;
         c->req[c->in] = 0;
         if(strlen(c->req) != c->in) { answer(c, "400 Bad Request", "text/plain", "", "", 0, 0); }
-        else if(strstr(c->req, "\r\n\r\n")) { request(c); }
+        else if(complete(c)) { request(c); }
         else if(c->in == sizeof(c->req) - 1) { answer(c, "431 Request Header Fields Too Large", "text/plain", "", "", 0, 0); }
         if(!c->out) { return; }
     }
@@ -181,6 +264,7 @@ static void serve(struct conn * c)
 
 int main(int argc, char * argv[])
 {
+    if(getenv("GATEWAY_INTERFACE")) { return cgi(); }
     static struct conn conns[CONNS];
     struct pollfd p[CONNS + 1];
     int port = 1 < argc ? atoi(argv[1]) : 80, on = 1, off = 0;

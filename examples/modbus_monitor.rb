@@ -583,13 +583,35 @@ def split_port(port)
   i ? [port[0...i], port[(i + 1)..-1]] : [port, '']
 end
 
-# the name of the published file: ttyAMA5 (a link such as /dev/serial0: the port it stands for)
+def file_name(dev)
+  dev.sub(/\A\/dev\//, '').gsub(/[^A-Za-z0-9_.-]/, '_')
+end
+
+# the port itself: ttyAMA5 (a link such as /dev/serial0: the port it stands for)
 def port_name(dev)
   begin
     dev = File.realpath(dev)
   rescue StandardError
   end
-  dev.sub(/\A\/dev\//, '').gsub(/[^A-Za-z0-9_.-]/, '_')
+  file_name(dev)
+end
+
+# the published file of a port: with its own name, else that of a monitor on the same port with another name (a link)
+def published(dir, dev)
+  path = [file_name(dev), port_name(dev)].map { |n| "#{dir}/#{n}.json" }.find { |f| File.exist?(f) }
+  return path if path
+  Dir.entries(dir).sort.each do |n|
+    next unless n =~ /\A[^.].*\.json\z/ && 'index.json' != n
+    begin
+      line = File.open("#{dir}/#{n}", 'r') { |f| f.gets.to_s }
+    rescue SystemCallError             # deleted just now
+      next
+    end
+    return "#{dir}/#{n}" if line =~ /"port":"([^"]*)"/ && port_name($1) == port_name(dev)
+  end
+  nil
+rescue SystemCallError                 # no such directory
+  nil
 end
 
 def json_str(s)
@@ -659,7 +681,7 @@ class Publisher
 
   def initialize(dir, dev, setting, mode, keep = nil)
     @dir     = dir
-    @name    = port_name(dev)
+    @name    = 'service' == mode ? file_name(dev) : port_name(dev)    # a service: a fixed name (a link) stays (#33)
     @path    = "#{dir}/#{@name}.json"
     @tmp     = "#{dir}/.#{@name}.#{Process.pid}"
     @head    = "\"port\":#{json_str(dev)},\"setting\":#{json_str(setting)},\"mode\":\"#{mode}\",\"pid\":#{Process.pid}," +
@@ -733,8 +755,8 @@ class Snapshot
 
   # nil when there is no file
   def self.read(dir, dev)
-    path = "#{dir}/#{port_name(dev)}.json"
-    return nil unless File.exist?(path)
+    path = published(dir, dev)
+    return nil unless path
     begin
       new(File.open(path, 'r') { |f| f.read })
     rescue SystemCallError             # removed just now

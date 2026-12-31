@@ -1,6 +1,6 @@
 #!/bin/sh
 # install.sh PORT SETTING [USER]: a Raspberry Pi as a MODBUS RTU monitor (#31), run as root, e.g.
-#   sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.2,cpu=3 gentoo
+#   sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.8,cpu=3 gentoo      (Pi 2 / 3: GAP=1.2)
 # /usr/local/bin/ekit and /usr/local/sbin/rxfifo (tools/rxfifo) must be there. It copies the monitor, the page and
 # the units, and starts nothing; an existing /etc/ekit/PORT.conf stays. USER: runs the monitor (default: SUDO_USER).
 set -e
@@ -14,7 +14,8 @@ top=$(cd "$(dirname "$0")/../.." && pwd); here=$top/tools/monitor
 install -d /usr/local/share/ekit/web /etc/ekit
 install -m 644 "$top/examples/modbus_monitor.rb" /usr/local/share/ekit/
 install -m 644 "$here/index.html" "$here/timeline.html" "$here/regdefs.js" "$here/timeline.js" "$here/sequence.js" /usr/local/share/ekit/web/
-install -m 644 "$here/ekit-rxfifo@.service" "$here/ekit-web.service" /etc/systemd/system/
+install -m 644 "$here/ekit-rxfifo@.service" "$here/ekit-web.service" "$here/ekit-setting.socket" "$here/ekit-setting@.service" /etc/systemd/system/
+install -m 755 "$here/ekit-setting.sh" /usr/local/sbin/ekit-setting
 sed "s/@USER@/$user/" "$here/ekit-monitor@.service" > /etc/systemd/system/ekit-monitor@.service
 install -m 644 "$here/ekit.tmpfiles" /etc/tmpfiles.d/ekit.conf
 [ -e "/etc/ekit/$port.conf" ] || echo "SETTING=$setting" > "/etc/ekit/$port.conf"
@@ -27,3 +28,4 @@ echo "installed: /etc/ekit/$port.conf: $(cat "/etc/ekit/$port.conf")"
 echo "start:  systemctl enable --now ekit-monitor@$port"
 echo "web:    copy $here/ekit.apache.conf into the configuration of Apache, or without Apache"
 echo "        (/usr/local/sbin/ekit-web, see the README): systemctl enable --now ekit-web"
+echo "        baud rate, parity, stop bits from the page, for everyone who reaches it: systemctl enable --now ekit-setting.socket"

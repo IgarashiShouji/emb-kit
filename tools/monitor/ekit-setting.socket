@@ -1,0 +1,12 @@
+# the web page may change the line settings of the monitors (#33): only with this socket enabled
+[Unit]
+Description=Line settings of the MODBUS RTU monitors from the web page (ekit)
+
+[Socket]
+ListenStream=/run/ekit-setting.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,18 @@
+# one request of the web page: see ekit-setting.sh (#33)
+[Unit]
+Description=Change the line settings of a MODBUS RTU monitor (ekit)
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/sbin/ekit-setting
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/ekit /run
+ProtectHome=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

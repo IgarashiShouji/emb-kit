@@ -506,7 +506,9 @@ below, TX - RX, frames of 8, 64 + 8, 64 + 5 and 256 + 8 bytes in turn, with and 
 | 1/2 (the driver) | 3 / 23019 (Pi 2 / 3 under load) | always |
 | 1/8 (`rxfifo`) | 0 / 11472 (2 / 2285 in an earlier run, Pi 3B+ under load) | never |
 
-- Use `GAP=1.2`: with 1/8, `GAP=1.5` merged frames after a 5 byte frame on the Pi 3B+ (44 / 2291).
+- On the Pi 4 / 5 use `GAP=1.8` (#33): a rest of 3 bytes comes 1.6 ms after the last piece, so `GAP=1.2` cuts frames of 7,
+  11, 15 .. bytes (the response with 1, 3, 5 .. registers), a length that is not in this table.
+- On the Pi 2 / 3 use `GAP=1.2`: with 1/8, `GAP=1.5` merged frames after a 5 byte frame on the Pi 3B+ (44 / 2291).
 - On the Pi 4 / 5 with 1/8, 14 .. 21 of 400 frames were cut inside with 64 + 5 bytes, all of them beside a gap
   under t1.5 (0.75 ms): a device that stops for a moment inside a frame may be cut there.
 - Without `rxfifo`, join the pieces of a frame longer than 8 (Pi 2 / 3) or 16 bytes (Pi 4 / 5) in the script,
@@ -1514,7 +1516,7 @@ Set up (UART on, CPU 3 kept free as in [Frame gaps and real time](#frame-gaps-an
 ~~~sh
 sudo install -m 755 ekit /usr/local/bin/ekit
 gcc -O2 -o rxfifo tools/rxfifo/rxfifo.c && sudo install -m 755 rxfifo /usr/local/sbin/rxfifo
-sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.2,cpu=3 gentoo    # port, settings, user of the service
+sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.8,cpu=3 gentoo    # port (Pi 2 / 3: GAP=1.2), settings, user of the service
 sudo cp tools/monitor/ekit.apache.conf /etc/apache2/modules.d/99_ekit.conf   # Gentoo; Debian: conf-available, a2enconf
 sudo systemctl enable --now ekit-monitor@ttyAMA5
 sudo systemctl restart apache2
@@ -1535,12 +1537,36 @@ Without Apache (a Pi 2 / 3), a small server of the same page at the same address
 
 ~~~sh
 gcc -O2 -o ekit-web tools/monitor/ekit-web.c && sudo install -m 755 ekit-web /usr/local/sbin/ekit-web
-sudo systemctl enable --now ekit-web        # port 80; reads the files of the monitor only, never writes
+sudo systemctl enable --now ekit-web        # port 80; never writes a file
 ~~~
 
-The settings are in `/etc/ekit/ttyAMA5.conf` (then `systemctl restart ekit-monitor@ttyAMA5`). The page reads the data
+The settings are in `/etc/ekit/ttyAMA5.conf` (then `systemctl restart ekit-monitor@ttyAMA5`).
+
+They can be changed on the page too (#33): 1200, 9600, 19200 or 38400, parity none, even or odd, 1 or 2 stop bits. This is
+off until its socket is enabled, because everyone who reaches the page can then change them, for all viewers:
+
+~~~sh
+sudo systemctl enable --now ekit-setting.socket     # with Apache: also ekit-web (above) as /usr/local/sbin/ekit-web, mod_cgid
+~~~
+
+The web server only hands the request over; `ekit-setting` takes the values above and nothing else, writes them to
+`/etc/ekit/PORT.conf` and restarts the monitor (its counters start again, the recording stays). `GAP` follows the baud rate and the length of a
+character (10 bits; 11 or 12 with parity or 2 stop bits); a `GAP` set by hand stays as long as the baud rate is the same:
+
+| `GAP` in ms | 1200 | 9600 | 19200 | 38400 |
+| --- | --- | --- | --- | --- |
+| `ttyAMAn` of a Pi 4 / 5 | 55.3 .. 60.7 | 7.0 .. 7.6 | 3.5 .. 3.8 | 1.8 .. 1.9 |
+| `ttyAMAn` of a Pi 2 / 3 | 37.5 .. 39.3 | 4.7 .. 5.0 | 2.4 .. 2.5 | 1.2 .. 1.3 |
+| others (USB converters) | 25.1 .. 30.1 | 3.2 .. 3.8 | 2.0 | 2.0 |
+
+The PL011 gives pieces of 4 (Pi 2 / 3: 2) bytes, and what is left at the end of a frame 32 bits late. So at 1200 .. 19200
+a frame needs a gap of about 6 characters behind it (9600: 6 ms); with the 3.5 characters of MODBUS alone two frames can become one. The page reads the data
 every second: add `env=!ekit_data` to the `CustomLog` line of Apache to keep these requests out of the log.
 `ekit-monitor@` starts `ekit-rxfifo@` for the FIFO level; it is for the PL011 UARTs (`ttyAMAn`) and does nothing for others.
+
+A port can have a fixed name, a link made by udev, in place of `ttyUSB0`, which changes with the order of plugging in:
+`SUBSYSTEM=="tty", ENV{ID_SERIAL_SHORT}=="FT00XXXX", SYMLINK+="usb_a"` in `/etc/udev/rules.d/61-ekit-usb.rules` (after
+`60-serial.rules`), then `install.sh usb_a ...` and `ekit-monitor@usb_a`. Only letters, digits and `_` in the name.
 
 A USB serial converter can be a port too: `install.sh ttyUSB0 9600,none,one,GAP=3,cpu=3 gentoo`. It gives the data every
 1 ms at best (`lowlat`), so the gaps between the frames must be a few ms. Pi 4B, FT232B, TX - RX, frames received right:
