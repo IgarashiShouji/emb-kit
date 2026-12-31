@@ -39,7 +39,7 @@ extern const char    scripts_comp[];
 extern unsigned int  scripts_comp_size;
 }
 
-static const char *  SoftwareRevision = "1.00.23";
+static const char *  SoftwareRevision = "1.00.24";
 /* The C++ objects of BinEdit, CppRegexp, WorkerThread, Smon and OpenXLSX are owned by the
    Application (push()) and deleted when it ends, not by the mruby GC: a WorkerThread or a Smon
    may still run in its own thread when no Ruby value refers to it any more. */
@@ -485,6 +485,12 @@ mrb_value mrb_core_date(mrb_state* mrb, mrb_value self)
         return mrb_str_new_cstr(mrb, (date.str()).c_str());
     }
 #endif
+    if((1 == argc) && (mrb_float_p(argv[0]) || mrb_integer_p(argv[0])))
+    {   /* #32: Core.date(sec): this time (Smon#time, Time.now.to_f) in place of now */
+        const double sec = mrb_float_p(argv[0]) ? mrb_float(argv[0]) : static_cast<double>(mrb_integer(argv[0]));
+        now = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                  std::chrono::microseconds(static_cast<long long>(sec * 1000000.0 + 0.5))));
+    }
     std::time_t time = std::chrono::system_clock::to_time_t(now);
     std::tm * lt = std::localtime(&time);
     uint64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();

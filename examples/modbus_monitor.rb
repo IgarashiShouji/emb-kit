@@ -275,12 +275,12 @@ class RegRange
     @written = false
   end
 
-  def update(values, raw, written)
+  def update(values, raw, written, date)
     @changed = {}
     values.each_with_index { |v, i| @changed[i] = true if @values[i] != v && !@values.empty? }
     @values  = values
     @raw     = raw
-    @time    = Core.date[11..-1]
+    @time    = date[11..-1]
     @written = written
     @json    = nil
   end
@@ -317,7 +317,7 @@ class ModbusMonitor
 
   # store the values of a range (a response or a write) and keep the text of the definitions
   def store(kind, slave, start, values, raw, written)
-    range(kind, slave, start, values.size).update(values, raw, written)
+    range(kind, slave, start, values.size).update(values, raw, written, @date || Core.date)
     @values = @defs.text(kind, slave, start, values)
   end
 
@@ -364,9 +364,9 @@ class ModbusMonitor
     end
   end
 
-  def add_frame(date, kind, hex)
+  def add_frame(date, kind, hex, sec = nil)
     @total += 1
-    @frames.push([date[11..-1], kind, hex, @values, date])
+    @frames.push([date[11..-1], kind, hex, @values, date, sec])
     @frames.shift while 500 < @frames.size
   end
 
@@ -393,11 +393,14 @@ class ModbusMonitor
     end
   end
 
-  def frame(hex)
+  # sec: the time of its first byte on the line (Smon#time), nil: now
+  def frame(hex, sec = nil)
+    sec  ||= Time.now.to_f
+    @date  = Core.date(sec)
     @values = nil
     kind = decode(hex)
     @last = hex
-    add_frame(Core.date, kind, hex)
+    add_frame(@date, kind, hex, sec)
     key = case kind
           when /^request/   then :request
           when /^response/  then :response
@@ -622,7 +625,7 @@ class Publisher
 
   def frame(mon)
     f = mon.frames[-1]
-    @lines.push("[#{mon.total},\"#{f[4]}\",\"#{f[1]}\",\"#{f[2]}\"]")
+    @lines.push("[#{mon.total},\"#{f[4]}\",\"#{f[1]}\",\"#{f[2]}\",#{sprintf('%.6f', f[5])}]")
     @lines.shift while FRAMES < @lines.size
   end
 
@@ -853,8 +856,9 @@ begin
   end
   raise RuntimeError, "#{pdir}: no such directory (--service publishes there)" if serv && nil == pub
   got = lambda do |bin|
-    hex = bin.dump
-    log_frame(logf, mon, mon.frame(hex), hex)
+    hex  = bin.dump
+    kind = mon.frame(hex, (smon.time || [])[0])
+    log_frame(logf, mon, kind, hex, mon.frames[-1][4])
     pub.frame(mon) if pub
   end
   if play

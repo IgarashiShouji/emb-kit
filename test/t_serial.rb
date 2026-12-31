@@ -145,6 +145,21 @@ else
     a.send('0102', 150)
     a.send('0304')
     test('GAP=40.5: two sends 150 ms apart: two frames', %w[0102 0304]) { frames.call }
+    # issue #32: Smon#time: the start of a frame on the line and its last read
+    a.send('1112', 150)
+    a.send('1314')
+    test('time of two frames 150 ms apart', :truthy) do
+      bin   = BinEdit.new
+      times = []
+      30.times do
+        state = b.read_wait(bin)
+        times << b.time if state == Smon::GAP && 0 < bin.length
+        break if state == Smon::TO1 || state == Smon::CLOSE
+      end
+      now = Time.now.to_f
+      2 == times.length && times.all? { |t| t[0] < t[1] && t[1] <= now && now - t[0] < 5 } &&
+        (0.1..0.4).include?(times[1][0] - times[0][0]) && times[0][1] < times[1][0]
+    end
     a.send('0506')
     a.send('0708')
     test('GAP=40.5: two sends without a wait: one frame', %w[05060708]) { frames.call }

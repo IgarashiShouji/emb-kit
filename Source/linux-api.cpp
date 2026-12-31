@@ -75,6 +75,7 @@ public:
     virtual int read_for(unsigned char * data, std::size_t size, long long timeout_us, std::size_t & len);
     virtual void wake(void);
     virtual bool has_read_for(void) const { return true; }
+    virtual double byte_time(void) const { return bit_num * 1000000.0 / profile.baud; }
 
 protected:
     static speed_t toSpeed(unsigned int baud);

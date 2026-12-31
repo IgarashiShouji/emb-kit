@@ -93,7 +93,7 @@ if Dir.exist?('/proc/self')
   test('-p: NAME.json and index.json, no temporary file', ->(r) { r.size == 2 && r.include?('index.json') }) { Dir.entries(dir).reject { |n| n =~ /\A\.\.?\z/ } }
   json = File.open("#{dir}/#{file}") { |f| f.read }
   test('-p: a range (kind, slave, start, count, time, written, values, changed)', /^\["ir",2,0,3,"[0-9:.]+",0,"0001FFFE0102",""\],$/) { json }
-  test('-p: the last frame', /^\[10,"[^"]+","response FC10","011000680002[0-9A-F]{4}"\]\n\]\}$/) { json }
+  test('-p: the last frame', /^\[10,"[^"]+","response FC10","011000680002[0-9A-F]{4}",\d+\.\d{6}\]\n\]\}$/) { json }
   view = mb_run("--view -c 1 #{log} -d #{defs} -p #{dir}")
   test('--view: the writer has ended', ->(r) { r[1] == 0 && r[0].start_with?('VIEW (stopped)') }) { view }
   json = json.sub(/"pid":\d+/, "\"pid\":#{Process.pid}").sub(/"epoch":\d+/, "\"epoch\":#{Time.now.to_i}")

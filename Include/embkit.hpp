@@ -425,6 +425,8 @@ public:
         enum State      state;
         unsigned int    cnt;
         unsigned char * buff;
+        long long       start;      /* #32: the first byte on the line, the last data read: [us] since 1970, 0: none */
+        long long       last;
     };
     struct Sync
     {
@@ -445,6 +447,8 @@ protected:
     std::list<ReciveInfo>           rcv_cache;
     std::vector<size_t>             timer;          /* GAP, TO1 .. TO3 [us] of the port being opened */
     int                             cpu;            /* cpu=N of the port being opened (-1: none) */
+    long long                       rcv_start;      /* #32: start and last of the data given last by read(), read_wait() */
+    long long                       rcv_last;
     std::vector<unsigned int>       restart;        /* send(): the time outs again from now (read_for ports) */
 public:
     SerialMonitor(mrb_value & self, std::list<std::string> & ports, std::vector<size_t> & timer_def);
@@ -453,6 +457,9 @@ public:
     void send(size_t idx, BinaryControl & bin, uint32_t timer);
     SerialMonitor::ReciveInfo read(BinaryControl & bin);
     SerialMonitor::State read_wait(BinaryControl & bin);
+    void stamp(size_t idx, long long now);
+    inline long long time_start(void) const { return rcv_start; }
+    inline long long time_last(void) const { return rcv_last; }
     void reciver(size_t id);
     void reciver_for(size_t idx, const std::vector<size_t> & timer, std::function<void(size_t)> fire);
     void user_timer(int mode, unsigned int tick);

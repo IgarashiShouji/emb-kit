@@ -47,6 +47,7 @@ public:
     virtual std::size_t read(unsigned char * data, std::size_t size);
     virtual std::size_t send(unsigned char * data, std::size_t size);
     virtual bool rts_status(void) const;
+    virtual double byte_time(void) const { return bit_num * 1000000.0 / profile.baud; }
     virtual void setRTS(bool rts);
     virtual void close(void);
 

@@ -37,6 +37,7 @@ static mrb_value mrb_smon_pipelist(mrb_state* mrb, mrb_value self);
 static mrb_value mrb_smon_initialize(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_smon_send(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_smon_read_wait(mrb_state * mrb, mrb_value self);
+static mrb_value mrb_smon_time(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_smon_close(mrb_state * mrb, mrb_value self);
 static mrb_value mrb_smon_timer(mrb_state * mrb, mrb_value self);
 
@@ -312,6 +313,16 @@ mrb_value mrb_smon_read_wait(mrb_state * mrb, mrb_value self)
     return mrb_nil_value();
 }
 
+/* #32: smon.time: [the first byte on the line, the last data read] of the data given last by read_wait or Core.gets,
+   seconds since 1970 as Time.now.to_f; nil: no data (a timer, a gap without data) */
+mrb_value mrb_smon_time(mrb_state * mrb, mrb_value self)
+{
+    SerialMonitor * smon = static_cast<SerialMonitor *>(DATA_PTR(self));
+    if((nullptr == smon) || (0 == smon->time_start())) { return mrb_nil_value(); }
+    mrb_value times[] = { mrb_float_value(mrb, smon->time_start() / 1000000.0), mrb_float_value(mrb, smon->time_last() / 1000000.0) };
+    return mrb_ary_new_from_values(mrb, 2, times);
+}
+
 mrb_value mrb_smon_close(mrb_state * mrb, mrb_value self)
 {
     SerialMonitor * smon = static_cast<SerialMonitor *>(DATA_PTR(self));
@@ -358,7 +369,7 @@ SerialMonitor * get_smon_ptr(mrb_value & argv)
 /* -------- << class SerialMonitor >>-------- */
 SerialMonitor::SerialMonitor(mrb_value & self, std::list<std::string> & ports, std::vector<size_t> & timer_default)
   : com(ports.size()), oneshot(ports.size()), cache(ports.size()), sync(nullptr), cache_size(1024), rcv_enable(true),
-    cpu(-1), restart(ports.size(), 0)
+    cpu(-1), rcv_start(0), rcv_last(0), restart(ports.size(), 0)
 {
     for(size_t idx=0; idx < cache.size(); idx++)
     {
@@ -554,6 +565,23 @@ void SerialMonitor::send(size_t idx, BinaryControl & bin, uint32_t timer)
         }
     }
 }
+static long long system_us(void)
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+/* #32: the time of the data in the cache, called with the lock after bytes were added (now: when they were read).
+   A UART gives the bytes in pieces and late, never early: the first byte was on the line at least all the bytes
+   so far before now. The earliest of these over the first bytes is used, so that one late piece does not
+   matter; only the first 32 bytes, for a device with a baud rate that is a little different. */
+void SerialMonitor::stamp(size_t idx, long long now)
+{
+    auto & item  = cache[idx];
+    long long at = now - static_cast<long long>(item.cnt * com[idx]->byte_time());
+    if((0 == item.start) || ((item.cnt <= 32) && (at < item.start))) { item.start = at; }
+    item.last = now;
+}
+
 SerialMonitor::ReciveInfo SerialMonitor::read(BinaryControl & bin)
 {
     ReciveInfo info = { 0, NONE, 0, nullptr };
@@ -562,6 +590,8 @@ SerialMonitor::ReciveInfo SerialMonitor::read(BinaryControl & bin)
     {
         info = *(rcv_cache.begin());
         rcv_cache.pop_front();
+        rcv_start = info.start;
+        rcv_last  = info.last;
         if(0 < info.cnt)
         {
             auto data = bin.ptr();
@@ -597,6 +627,8 @@ SerialMonitor::State SerialMonitor::read_wait(BinaryControl & bin)
     cond.wait(lock, lamda);
     rcv_info = *(rcv_cache.begin());
     rcv_cache.pop_front();
+    rcv_start = rcv_info.start;
+    rcv_last  = rcv_info.last;
     if(0 < rcv_info.cnt)
     {
         auto data = bin.ptr();
@@ -636,6 +668,7 @@ void SerialMonitor::reciver(size_t idx)
                     cache[idx].state = evt_state[t_idx];
                     rcv_cache.push_back(cache[idx]);
                     cache[idx].cnt  = 0;
+                    cache[idx].start = cache[idx].last = 0;
                     cache[idx].buff = static_cast<unsigned char *>(std::malloc(cache_size));
                 };
                 if(nullptr != sync)
@@ -671,12 +704,14 @@ void SerialMonitor::reciver(size_t idx)
         {
             len = com[idx]->read(&(data), 1);
             if(0 == len) { break; }
+            const long long now = system_us();
             if(rcv_enable.load())
             {
                 timeout_evter.restart();
                 std::lock_guard<std::mutex> lock(mtx);
                 cache[idx].buff[cache[idx].cnt] = data;
                 cache[idx].cnt += len;
+                stamp(idx, now);
                 if(cache_size <= cache[idx].cnt)
                 {
                     if(nullptr != sync)
@@ -693,6 +728,7 @@ void SerialMonitor::reciver(size_t idx)
                     }
                     cache[idx].buff  = static_cast<unsigned char *>(std::malloc(cache_size));
                     cache[idx].cnt   = 0;
+                    cache[idx].start = cache[idx].last = 0;
                     cond.notify_all();
                 }
             }
@@ -740,6 +776,7 @@ void SerialMonitor::reciver_for(size_t idx, const std::vector<size_t> & timer, s
         try { result = com[idx]->read_for(buf, sizeof(buf), wait, len); } catch(...) { break; }
         if(result < 0) { break; }
         auto now = clock::now();
+        const long long now_us = system_us();
         bool again = false;
         {
             std::lock_guard<std::mutex> lock(mtx);
@@ -753,6 +790,7 @@ void SerialMonitor::reciver_for(size_t idx, const std::vector<size_t> & timer, s
                 cache[idx].buff[cache[idx].cnt ++] = buf[pos];
                 if(cache_size <= cache[idx].cnt)
                 {
+                    stamp(idx, now_us);
                     cache[idx].state = CACHE_FULL;
                     if(nullptr != sync)
                     {
@@ -766,9 +804,11 @@ void SerialMonitor::reciver_for(size_t idx, const std::vector<size_t> & timer, s
                     }
                     cache[idx].buff = static_cast<unsigned char *>(std::malloc(cache_size));
                     cache[idx].cnt  = 0;
+                    cache[idx].start = cache[idx].last = 0;
                     cond.notify_all();
                 }
             }
+            if(0 < cache[idx].cnt) { stamp(idx, now_us); }
             last = now;
             next = 0;
             continue;
@@ -861,6 +901,7 @@ void embkit_init_smon(mrb_state * mrb)
     mrb_define_method( mrb, smon_class, "initialize",       mrb_guard<mrb_smon_initialize>,    MRB_ARGS_ANY()              );
     mrb_define_method( mrb, smon_class, "send",             mrb_guard<mrb_smon_send>,          MRB_ARGS_ANY()              );
     mrb_define_method( mrb, smon_class, "read_wait",        mrb_guard<mrb_smon_read_wait>,     MRB_ARGS_ANY()              );
+    mrb_define_method( mrb, smon_class, "time",             mrb_guard<mrb_smon_time>,          MRB_ARGS_NONE()             );
     mrb_define_method( mrb, smon_class, "close",            mrb_guard<mrb_smon_close>,         MRB_ARGS_NONE()             );
     mrb_define_method( mrb, smon_class, "timer",            mrb_guard<mrb_smon_timer>,         MRB_ARGS_ANY()              );
 }

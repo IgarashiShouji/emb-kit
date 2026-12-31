@@ -1124,7 +1124,7 @@ The built-in scripts are good examples:
 | `Core.args` | arguments of the command line (ports and `ARG`s) as an array |
 | `Core.opts` | options as a hash with the names of the smon options, e.g. `{"gap"=>50, "mruby-script"=>"test.rb"}` (a time with a decimal is a Float: `-g 1.2` gives `1.2`) |
 | `Core.prog` | path of the program |
-| `Core.date` | date and time, e.g. `"2026/12/17 14:50:03.975"` |
+| `Core.date`, `Core.date(sec)` | date and time, e.g. `"2026/12/17 14:50:03.975"`; of now, or of `sec` (seconds since 1970, as `Time.now.to_f` and `smon.time` give) |
 | `Core.tick` | ms since the last call |
 | `Core.exists(path)` | `true` if the file exists |
 | `Core.timestamp(path)` | last write time of the file (`ctime()` format) |
@@ -1354,10 +1354,19 @@ end
 | `Smon.comlist`, `Smon.pipelist` | serial ports / named pipes; `Smon.comlist(:all)`: serial ports, I2C buses and SPI devices, `Smon.comlist(:i2c)`, `Smon.comlist(:spi)`: those only (Linux); `:open`: `*` or a space in front, as `ekit ports --open-list` (e.g. `Smon.comlist(:all, :open)`); strings after the symbols: regular expressions, as without them |
 | `smon.send(idx, data)` | send hex or `tx:text` to the port |
 | `smon.read_wait(bin)` | wait for an event and read the data into `bin` |
+| `smon.time` | when the data read last (`read_wait`, `Core.gets`) was on the line: `[start, last]`, seconds since 1970; `nil` without data (below) |
 | `smon.timer(Smon::CTIMER, ms)` | periodic timer event |
 | `smon.close` | close the ports |
 | `Smon::GAP`, `TO1`, `TO2`, `TO3` | events: gap and time outs |
 | `Smon::CTIMER`, `UTIMER`, `CACHE_FULL`, `CLOSE`, `NONE` | events: timer, buffer full, closed, none |
+
+`smon.time` is taken when the bytes are received, not when the script gets the frame, so frames of
+several ports can be put in one order (#32). `start` is the first byte on the line: the time of the
+read less the time of the bytes so far at the baud rate. `last` is the last read; the UART may give
+the last bytes up to about 4 bytes late, so use `start` to compare. Both use the clock of the system:
+a step of that clock (NTP) shows in them. Raspberry Pi 4B, one signal into UART3 and UART5
+(38400, FIFO level 1/8, `cpu=3`, with and without load, 3418 frames each): the two `start` differ
+0.06 ms at most (0.12 ms between two running monitors); the time in the script differs up to 10 ms under load.
 
 A port that does not open raises `RuntimeError` (the message has the port and the OS error),
 and the ports opened before it are closed again. A script can rescue it and go on:

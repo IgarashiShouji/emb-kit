@@ -58,6 +58,8 @@ public:
     /* read_for() returns 0 now (another thread changed the time outs) */
     virtual void wake(void) { }
     virtual bool has_read_for(void) const { return false; }
+    /* #32: the time of one byte on the line [us] (0: not known, such as I2C and SPI) */
+    virtual double byte_time(void) const { return 0; }
     /* the receiver thread: SCHED_FIFO (Linux) / time critical (Windows); cpu >= 0: on that CPU only.
        false if it could not be done (Linux: no root and no rtprio, or no such CPU) */
     static bool setHiPriorityThread(int cpu = -1);

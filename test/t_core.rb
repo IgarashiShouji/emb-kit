@@ -3,6 +3,8 @@
 t_group('core')
 
 test('Core.date', /\A\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d\.\d{3}\z/) { Core.date }
+# issue #32: the date of a given time (local time; the minutes and below do not depend on the common time zones)
+test('Core.date(sec)', ['15:04.123', '15:05.000']) { [Core.date(1798690504.1234), Core.date(1798690505)].map { |d| d[14..-1] } }
 test('Core.tick', ->(v) { v.is_a?(Integer) && v >= 0 }) { Core.tick }
 test('Core.exists (yes)', true) { Core.exists('run.rb') }
 test('Core.exists (no)', false) { Core.exists('no-such-file') }
