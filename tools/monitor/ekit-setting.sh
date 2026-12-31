@@ -16,14 +16,21 @@ ports() { for f in "$dir"/*.conf; do f=${f##*/}; echo "${f%.conf}"; done; }
 used() { systemctl is-enabled -q "ekit-monitor@$1" 2> /dev/null || systemctl is-active -q "ekit-monitor@$1"; }
 if [ $# = 1 ] && [ "$1" = list ]; then
     set +f; all=$(ports); set -f
-    case $(model) in *bcm2711*) pi4=y ;; *) pi4= ;; esac
+    case $(model) in *bcm2711*) pi=4 ;; *bcm2712*) pi=5 ;; *) pi= ;; esac
     sep=
     printf 'ok {"max":%d,"uarts":%d,"ports":[' "$MAX" "$UARTS"
     for p in $all; do
         on=0; used "$p" && on=1
         there=0; [ -c "/dev/$p" ] && there=1
         rx=; share=
-        [ -n "$pi4" ] && case $p in ttyAMA2) rx="GPIO1 28" ;; ttyAMA3) rx="GPIO5 29" ;; ttyAMA4) rx="GPIO9 21" share=SPI0 ;; ttyAMA5) rx="GPIO13 33" ;; esac
+        case $pi$p in
+        4ttyAMA2|5ttyAMA1) rx="GPIO1 28" ;;
+        4ttyAMA3|5ttyAMA2) rx="GPIO5 29" ;;
+        4ttyAMA4) rx="GPIO9 21" share=SPI0 ;;
+        5ttyAMA3) rx="GPIO9 21" ;;
+        4ttyAMA5|5ttyAMA4) rx="GPIO13 33" ;;
+        5ttyAMA0) rx="GPIO15 10" ;;
+        esac
         printf '%s{"name":"%s","on":%d,"there":%d,"rx":"%s","share":"%s"}' "$sep" "$p" $on $there "$rx" "$share"
         sep=,
     done

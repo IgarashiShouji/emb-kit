@@ -1529,7 +1529,8 @@ Keep the driver of an RS-485 converter off (DE low).
 | Pi 3B, 3B+ | `enable_uart=1`, `dtoverlay=miniuart-bt`, `core_freq=250` (Bluetooth moves to the mini UART) | `ttyAMA0`: 10 |
 | Pi 4B | `dtoverlay=uart3`, `dtoverlay=uart5` | `ttyAMA3`: 29, `ttyAMA5`: 33 |
 | Pi 4B, pins of SPI0 | nothing (not `dtoverlay=uart4`), see [below](#which-ports-are-monitored) | `ttyAMA4`: 21 |
-| Pi 5 | `dtparam=uart0=on` (its other UARTs: not tried) | `ttyAMA0`: 10 |
+| Pi 5 | `dtparam=uart0=on`, `dtoverlay=uart2-pi5`, `dtoverlay=uart4-pi5` | `ttyAMA0`: 10, `ttyAMA2`: 29, `ttyAMA4`: 33 |
+| Pi 5, not tried | `dtoverlay=uart3-pi5` (pins of SPI0), `dtoverlay=uart1-pi5` (pins of the HAT EEPROM) | `ttyAMA3`: 21, `ttyAMA1`: 28 |
 | all | a USB serial converter (3.3 V for a 3.3 V signal) | `ttyUSB0`, better a fixed name (step 5) |
 
 **2. Boot settings.** Make copies of both files first (`/boot/firmware/` in place of `/boot/` on newer Raspberry Pi OS).
