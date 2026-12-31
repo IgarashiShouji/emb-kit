@@ -703,8 +703,12 @@ class Publisher
   def index(now = Time.now.to_f)
     return if @indexed && (now - @indexed).abs < 2
     @indexed = now
+    write_index([@name])
+  end
+
+  def write_index(own)
     names = Dir.entries(@dir).select { |n| n =~ /\A[^.].*\.json\z/ && 'index.json' != n }.map { |n| n[0...-5] }
-    text  = '[' + (names | [@name]).sort.map { |n| json_str(n) }.join(',') + "]\n"
+    text  = '[' + (names | own).sort.map { |n| json_str(n) }.join(',') + "]\n"
     path  = "#{@dir}/index.json"
     put(path, text) unless File.exist?(path) && text == File.open(path, 'r') { |f| f.read }
   end
@@ -745,6 +749,7 @@ class Publisher
   def close
     @rec.tick(Time.now.to_f, true) if @rec
     File.delete(@path) if File.exist?(@path)
+    write_index([])                    # not in the list of the web page any more
   end
 end
 
