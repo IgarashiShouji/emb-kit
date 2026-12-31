@@ -4,6 +4,8 @@ Description=UART receive FIFO level 1/8 on /dev/%I
 
 [Service]
 Type=exec
+# a PL011 (ttyAMAn) only: on another port, such as ttyUSB0, there is nothing to do
+ExecCondition=/bin/sh -c 'case "%I" in ttyAMA*) ;; *) exit 1 ;; esac'
 ExecStart=/usr/local/sbin/rxfifo --hold /dev/%I
 Restart=on-failure
 RestartSec=5

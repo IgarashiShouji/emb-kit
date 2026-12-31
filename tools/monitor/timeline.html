@@ -172,12 +172,13 @@ async function poll() {
       $('ports').replaceChildren(...names.map(x => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = !off.has(x); c.onchange = () => { c.checked ? off.delete(x) : off.add(x); head(); draw(true); }; l.append(c, ` ${x} `); return l; }));
     }
     const got = await Promise.all(names.map(n => get(`data/${encodeURIComponent(n)}.json`, 'json')));
+    const on = [];
     names.forEach((n, i) => {
       const a = got[i], d = a && a.d;
       states[n] = !d || Math.abs(a.now - d.epoch) > 5 ? [T.stopped, 'warn'] : d.state === 'wait' ? [d.by || /busy/.test(d.message) ? T.busy : T.wait, 'warn'] : [T.run, 'ok'];
-      if (d && d.state === 'run') line.add(n, d);
+      if (d && d.state === 'run') { line.add(n, d); if (states[n][0] === T.run) on.push(n); }
     });
-    if (!paused) take();
+    const ready = line.settled(on); if (!paused) view = ready;
     head(); draw(false);
     if (Date.now() - kept > 60000) await range();
     if (!names.length) { $('info').textContent = T.none; $('info').className = 'warn'; }

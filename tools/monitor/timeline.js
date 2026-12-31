@@ -74,6 +74,14 @@ class Timeline {
       chg: w.some((_, k) => chg[a - start + k]) }));
   }
 
+  // the rows whose order does not change any more, called after the data of the ports was added: frames up to the time
+  // that every port has reached, and all that were there at the call before (a port can be quiet)
+  settled(ports) {
+    const last = ports.map(p => this.rows.reduce((t, r) => r.port === p && !r.old ? Math.max(t, r.t) : t, -Infinity));
+    const safe = ports.length > 1 ? Math.min(...last) : Infinity, out = this.rows.filter(r => r.old || r.t <= safe);
+    this.rows.forEach(r => { r.old = true; });
+    return out;
+  }
   // the last max rows of the ports shown; only: those with a changed value, an error or lost frames
   view(shown, only = false, max = Infinity) {
     const out = [];

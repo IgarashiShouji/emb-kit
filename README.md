@@ -1540,7 +1540,20 @@ sudo systemctl enable --now ekit-web        # port 80; reads the files of the mo
 
 The settings are in `/etc/ekit/ttyAMA5.conf` (then `systemctl restart ekit-monitor@ttyAMA5`). The page reads the data
 every second: add `env=!ekit_data` to the `CustomLog` line of Apache to keep these requests out of the log.
-`ekit-monitor@` starts `ekit-rxfifo@` for the FIFO level; it is for the PL011 UARTs (`ttyAMAn`).
+`ekit-monitor@` starts `ekit-rxfifo@` for the FIFO level; it is for the PL011 UARTs (`ttyAMAn`) and does nothing for others.
+
+A USB serial converter can be a port too: `install.sh ttyUSB0 9600,none,one,GAP=3,cpu=3 gentoo`. It gives the data every
+1 ms at best (`lowlat`), so the gaps between the frames must be a few ms. Pi 4B, FT232B, TX - RX, frames received right:
+
+| | gap of 1.8 ms | 3 ms | 5 ms | 8 ms |
+| --- | --- | --- | --- | --- |
+| 9600, `GAP=3` | - | - | 217 of 217 | - |
+| 9600, `GAP=4` | - | - | - | 203 of 203 |
+| 38400, `GAP=1.2` | 694 of 700 | 616 of 616 | - | - |
+| 38400, `GAP=2` | - | 616 of 616 | 511 of 511 | - |
+
+The start of a frame (`smon.time`) was 0.3 .. 1.2 ms after the call that sent it (9600, 546 frames), so the order against a
+UART of the Pi is right to about 1 ms.
 
 ## Repository layout
 
