@@ -67,9 +67,11 @@ All targets are built on a Linux PC. Windows and Raspberry Pi are cross builds.
 | `linux` | host `gcc` / `g++` | static glibc and libstdc++ (`libc.a`, `libstdc++.a`) |
 | `windows` | [MXE](https://mxe.cc/) `x86_64-w64-mingw32.static` (in `/opt/mxe`) | |
 | `winxp` | MXE `i686-w64-mingw32.static` | Windows XP (32 bit) and later |
-| `raspi` | `aarch64-unknown-linux-gnu-gcc` / `g++` (e.g. Gentoo `crossdev`) with static glibc | |
+| `raspi` | `aarch64-unknown-linux-gnu-gcc` / `g++` (e.g. Gentoo `crossdev`) with static glibc | the libraries must be built for the oldest CPU that runs the binary (see [Raspberry Pi models](#raspberry-pi-models)) |
+| `raspi32` | `armv7a-unknown-linux-gnueabihf-gcc` / `g++` with static glibc | 32 bit; not part of `make` / `make all`, not in `make dist` |
 
-On Gentoo, the Raspberry Pi toolchain can be made with `crossdev --target aarch64-unknown-linux-gnu`.
+On Gentoo, the Raspberry Pi toolchains can be made with `crossdev --target aarch64-unknown-linux-gnu`
+and `crossdev --target armv7a-unknown-linux-gnueabihf`.
 
 ### Make targets
 
@@ -86,6 +88,7 @@ make help           # all targets and options
 | `linux` | `build/linux/ekit` |
 | `windows` | `build/windows/ekit.exe` |
 | `raspi` | `build/raspi/ekit` |
+| `raspi32` | `build/raspi32/ekit` (only with `make raspi32`) |
 | `winxp` | `build/winxp/ekit.exe` (see [Windows XP](#windows-xp)) |
 | `deps` | download the third party sources only |
 | `doc` | Doxygen document (`doxygen Doxyfile`) |
@@ -103,10 +106,12 @@ are relative to the repository (`-ffile-prefix-map`), and the files of the self 
 | --- | --- | --- |
 | `LINUX_MARCH` | (none) | CPU specific optimization for `linux`, e.g. `LINUX_MARCH=-march=native` |
 | `RASPI_MARCH` | (none) | CPU specific optimization for `raspi`, e.g. `RASPI_MARCH=-mcpu=cortex-a76` (Raspberry Pi 5 only) |
+| `RASPI32_MARCH` | (none) | CPU specific optimization for `raspi32` |
 | `MXE_DIR` | `/opt/mxe` | MXE install directory |
 | `WINDOWS_PREFIX` | `x86_64-w64-mingw32.static-` | Windows toolchain prefix |
 | `WINXP_PREFIX` | `i686-w64-mingw32.static-` | Windows XP toolchain prefix |
 | `RASPI_PREFIX` | `aarch64-unknown-linux-gnu-` | Raspberry Pi toolchain prefix |
+| `RASPI32_PREFIX` | `armv7a-unknown-linux-gnueabihf-` | Raspberry Pi 32 bit toolchain prefix |
 
 Without the `*_MARCH` options, the binaries run on any CPU of the architecture.
 
@@ -432,6 +437,25 @@ The data bits are always 8, with no flow control.
 A setting that is not given takes the value of the port before it in the list
 (the first port takes the default).
 
+#### Raspberry Pi models
+
+Checked with `ekit test` and with a loop back on the UART (TX - RX), Rev1.00.19 (#26). OS: Gentoo;
+Pi 2 / 3 with a 32 bit system (`build/raspi32/ekit`), Pi 4 / 5 with a 64 bit system (`build/raspi/ekit`;
+`raspi32` runs on the Pi 4 as well).
+
+| Model | Binary | UART used | `/boot/config.txt` | Loop back pins (J8) | Kernel |
+| --- | --- | --- | --- | --- | --- |
+| Raspberry Pi 2 Model B | `raspi32` | `/dev/ttyAMA0` (PL011) | `enable_uart=1` | 8 - 10 | 6.18.65 |
+| Raspberry Pi 3 Model B | `raspi32` | `/dev/ttyAMA0` (PL011) | `enable_uart=1`, `dtoverlay=disable-bt` (no Bluetooth) | 8 - 10 | 6.18.65 |
+| Raspberry Pi 3 Model B+ | `raspi32` | `/dev/ttyAMA0` (PL011) | `enable_uart=1`, `dtoverlay=miniuart-bt`, `core_freq=250` | 8 - 10 | 6.18.65 |
+| Raspberry Pi 4 Model B | `raspi`, `raspi32` | `/dev/ttyAMA5` (PL011, UART5) | `dtoverlay=uart5` (or `sudo dtoverlay uart5` until the next boot) | 32 - 33 | 6.18.65 |
+| Raspberry Pi 5 | `raspi` | `/dev/ttyAMA0` (RP1 PL011) | `dtparam=uart0=on` | 8 - 10 | 6.18.50 |
+
+- The `raspi` binary is static: the CPU that it needs is the one of the libraries it is linked with.
+  Libraries built for the Pi 5 (e.g. a native Pi 5 Gentoo with `-march=native`) give a binary that stops
+  with `Illegal instruction` on a Pi 4.
+- The mini UART (`/dev/ttyS0`) was not checked. GPIO, I2C and SPI were checked on the Raspberry Pi 5 only.
+
 #### Frame gaps and real time (Linux, Raspberry Pi)
 
 A frame ends when no byte comes for `GAP` ms (#7). How well the frames are cut depends on the
@@ -444,14 +468,33 @@ platform; the Raspberry Pi is the one to use for a protocol with short gaps such
 | Windows 10 / 11 | a timer thread (`Sleep`, about 15.6 ms steps) | up to about 16 ms late |
 | Windows XP | the same; XP is left as it is | about +-15 ms: not for gaps under some 50 ms |
 
-The UART of the Raspberry Pi 5 (`/dev/ttyAMA0`, RP1) gives the received bytes to the program
-32 bit times after the last byte (its idle time out): 1200 bps +26.7 ms, 9600 +3.33 ms, 19200
-+1.67 ms, 38400 +0.83 ms, 115200 +0.28 ms; a whole frame comes in one piece (300 bytes at 38400 in
-one read). 32 bits are 2.9 characters of 11 bits, between t1.5 and t3.5 at every speed: the UART
-itself cuts MODBUS RTU frames, and the gap that ekit sees between two frames is the gap on the
-line and the time of the next frame. At 38400 `GAP=1` .. `GAP=2` all cut the frames right
-(`GAP=1.2` is a good value). The PL011 of the Raspberry Pi 4 and earlier, and USB serial
-converters are not the same; the Raspberry Pi 4 and earlier were not measured (#26).
+**How the UARTs give the data.** After the last byte a PL011 gives the rest 32 bit times later (38400:
++0.83 ms; 2.9 characters of 11 bits, between t1.5 and t3.5 at every speed). **While bytes keep coming, it
+gives them in pieces** (`tools/gapeval/chunk.c`, 64 bytes at 38400, kernel 6.18):
+
+| Model | Piece | Time between pieces |
+| --- | --- | --- |
+| Raspberry Pi 2, 3B, 3B+ | 8 bytes | 2.1 ms |
+| Raspberry Pi 4, 5 | 16 bytes | 4.2 ms |
+
+(On the Raspberry Pi 5 with kernel 6.6.21 a frame of 300 bytes came in one read, #7.) So with a `GAP`
+shorter than the time between pieces, **a frame longer than one piece is cut inside**.
+
+**MODBUS RTU at 38400 on the Raspberry Pi 2 .. 5** (#26; `cpu=3` with the real time set up below, TX - RX,
+`ondemand` and `performance` governor, with and without load):
+
+- `GAP=1.2`: **frames are not merged** (a gap >= t3.5 was taken as inside a frame 3 times in 23019,
+  on the Pi 2 and 3 under load) and 8 byte frames are never cut inside. Frames of 64 and 256 bytes are
+  always cut inside, on every model. On the Pi 2 / 3 a 5 byte frame after a 64 byte frame was cut inside
+  2 or 3 times in 200.
+- A larger `GAP` keeps long frames whole: 2.5 on the Pi 2 / 3 (64 byte frames: none cut, none merged;
+  mixed lengths, `ondemand`: merged 2 of 6911, a few cut inside). On the Pi 4 / 5 it needs 4.5, and then short
+  frames are merged (8 byte frames: 97 of 279): **there is no `GAP` for the Pi 4 / 5 that does both.**
+
+| Frames | Use |
+| --- | --- |
+| all up to 8 bytes | `GAP=1.2` |
+| longer frames, must not be merged | `GAP=1.2`; join the pieces in the script (by the length and the CRC) |
 
 **USB serial converters.** An FTDI chip (Linux `ftdi_sio`) keeps the received bytes for its latency
 timer, 16 ms by default: the program gets them in pieces about 16 ms apart, so no gap under some

@@ -16,12 +16,14 @@
 # CPU specific optimization (off by default), e.g. LINUX_MARCH=-march=native RASPI_MARCH=-mcpu=cortex-a76
 LINUX_MARCH   ?=
 RASPI_MARCH   ?=
+RASPI32_MARCH ?=
 # toolchains
 MXE_DIR        ?= /opt/mxe
 LINUX_PREFIX   ?=
 WINDOWS_PREFIX ?= x86_64-w64-mingw32.static-
 WINXP_PREFIX   ?= i686-w64-mingw32.static-
 RASPI_PREFIX   ?= aarch64-unknown-linux-gnu-
+RASPI32_PREFIX ?= armv7a-unknown-linux-gnueabihf-
 HOST_CC        ?= gcc
 
 export PATH := $(MXE_DIR)/usr/bin:$(PATH)
@@ -110,11 +112,24 @@ raspi_TOOLCHAIN  := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/raspi.cmake
 raspi_LIBS       := -lpthread
 raspi_ASFLAGS    := -Wa,--noexecstack
 
+raspi32_PREFIX   := $(RASPI32_PREFIX)
+raspi32_EXE      := ekit
+raspi32_ALIAS    := ln -sf ekit
+raspi32_OPT      := -O3 $(RASPI32_MARCH) -DMRB_INT64 -DMRB_NO_BOXING
+raspi32_PLATFORM := linux-api.o linux-termios2.o linux-device.o linux-git.o
+raspi32_HOST     := armv7a-unknown-linux-gnueabihf
+raspi32_GIT2     :=
+raspi32_MRUBY    := cross-armv7
+raspi32_TOOLCHAIN:= -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/raspi32.cmake
+raspi32_LIBS     := -lpthread
+raspi32_ASFLAGS  := -Wa,--noexecstack
+
 # mruby config file of each mruby build (host = Linux)
 MRUBY_CONFIG_host          := mruby-config/host.rb
 MRUBY_CONFIG_cross-mingw   := mruby-config/windows.rb
 MRUBY_CONFIG_cross-winxp   := mruby-config/winxp.rb
 MRUBY_CONFIG_cross-aarch64 := mruby-config/raspi.rb
+MRUBY_CONFIG_cross-armv7   := mruby-config/raspi32.rb
 
 # ------------------------------------------------------------------------------------------ common
 GEN     := build/gen
@@ -133,7 +148,7 @@ TEST_EXAMPLES := examples/modbus_monitor.rb
 SCRIPTS_SRC := $(sort $(wildcard scripts/*.rb))
 COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o monocypher.o
 
-.PHONY: all $(TARGETS) clean $(addprefix clean-,$(TARGETS)) deps doc help dist
+.PHONY: all $(TARGETS) raspi32 clean $(addprefix clean-,$(TARGETS)) clean-raspi32 deps doc help dist
 .DELETE_ON_ERROR:
 
 all: $(TARGETS)
@@ -146,6 +161,7 @@ help:
 	@echo '  linux           build/linux/ekit        Linux x86_64'
 	@echo '  windows         build/windows/ekit.exe  Windows x86_64 (MXE)'
 	@echo '  raspi           build/raspi/ekit        Raspberry Pi aarch64'
+	@echo '  raspi32         build/raspi32/ekit      Raspberry Pi armv7 (32 bit; Pi 2/3/3+/4 on a 32-bit OS)'
 	@echo '  winxp           build/winxp/ekit.exe    Windows XP i686 (MXE; also Windows 7 and later)'
 	@echo '                  (each also gets smon: the same binary; obj/ekit keeps the debug information)'
 	@echo '  deps            download third party sources'
@@ -239,7 +255,7 @@ mruby/build/$(1)/lib/libmruby.a: $(MRUBY_STAMP) mruby-config/host.rb $(MRUBY_CON
 	flock mruby/.make.lock sh -c 'cd mruby && MRUBY_CONFIG=$(CURDIR)/$(MRUBY_CONFIG_$(1)) ruby minirake -m'
 	touch $$@
 endef
-$(foreach m,host cross-mingw cross-winxp cross-aarch64,$(eval $(call MRUBY_RULES,$(m))))
+$(foreach m,host cross-mingw cross-winxp cross-aarch64 cross-armv7,$(eval $(call MRUBY_RULES,$(m))))
 
 $(MRBC): mruby/build/host/lib/libmruby.a
 	@test -x $@
@@ -365,3 +381,4 @@ $$($(1)_OBJDIR)/monocypher.o: $(MONO_SRC) $(MONO_STAMP) | $$($(1)_OBJDIR)
 	$$($(1)_CC) $$($(1)_CFLAGS) -c -o $$@ $$<
 endef
 $(foreach t,$(TARGETS),$(eval $(call TARGET_RULES,$(t))))
+$(eval $(call TARGET_RULES,raspi32))

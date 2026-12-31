@@ -5,10 +5,10 @@ README of ekit, "Frame gaps and real time"). They are not built by `make`.
 
 | File | What it does |
 | --- | --- |
-| `gapsend.c` | sends packets (4 bytes, or 4 .. 256 with the last argument) with exact gaps (a busy wait on the monotonic clock); `pty:FILE` makes a pty itself (its name in FILE); `wire`: a real UART, the gaps on the line (10 bits a byte); Windows too (com0com) |
+| `gapsend.c` | sends packets (4 bytes, or 4 .. 256: `wire LEN [LEN2]`, LEN2 for the odd packets, mixed lengths) with exact gaps (a busy wait on the monotonic clock); `pty:FILE` makes a pty itself (its name in FILE); `wire`: a real UART, the gaps on the line (10 bits a byte); Windows too (com0com) |
 | `gaprecv.rb` | `ekit run gaprecv.rb PORT BAUD GAP_MS PACKETS OUT.csv`: the frames that ekit cuts with `GAP=`, with their times; `GAPOPT=cpu=3`: more port settings |
 | `gapana.py` | `gapana.py inter\|intra GAP_MS SEND.csv RECV.csv [--latency] [--len=N]`: separated / merged packets, splits inside a packet, the delay of the GAP event |
-| `mbjudge.py` | 8 byte frames at 38400 judged by MODBUS RTU (t1.5 = 0.75 ms, t3.5 = 1.75 ms) |
+| `mbjudge.py` | frames at 38400 judged by MODBUS RTU (t1.5 = 0.75 ms, t3.5 = 1.75 ms); 8 bytes, or `LEN=64,8` for mixed lengths |
 | `summ.py` | one line a GAP of the outputs of `sweep*.sh` |
 | `chunk.c` | `chunk PORT N [BAUD]`: writes N bytes to a looped back UART and shows when `read()` gets them |
 | `run-pty.sh`, `sweep.sh` | GAP 30 10 5 3 2 1 ms on a pty; `load`: a busy loop on every CPU |

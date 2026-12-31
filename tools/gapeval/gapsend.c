@@ -1,12 +1,12 @@
 /*
  * gapsend: packets with exact gaps for the GAP timer evaluation of ekit (#7)
  *
- *   gapsend PORT BAUD GAP_MS MODE REPEAT SEED > send.csv
+ *   gapsend PORT BAUD GAP_MS MODE REPEAT SEED [wire [LEN [LEN2]]] > send.csv
  *     MODE inter: 4 byte packets written at once; the gap before each packet is GAP_MS x
  *                 {0.25 0.5 0.75 0.9 1.0 1.1 1.25 1.5 2 3} (REPEAT times each, shuffled)
  *     MODE intra: the 4 bytes of a packet one by one, I = GAP_MS x {0.25 0.5 0.75 0.9} between them,
  *                 3 x GAP_MS between packets (a GAP inside a packet is a wrong split)
- *   packet k: A5 k_hi k_lo 5A
+ *   packet k: A5 k_hi k_lo 5A (LEN bytes: A5 k_hi k_lo 33 .. 5A; LEN2: the odd packets, #26)
  *   csv: k,mult,intended_us,actual_us,t_end_us (t_end_us: CLOCK_REALTIME at the end of the write)
  * busy wait on the monotonic clock (QueryPerformanceCounter on Windows)
  */
@@ -110,6 +110,8 @@ int main(int argc, char * argv[])
     int64_t gap_us = (int64_t)(gap_ms * 1000);
     int plen = (argc > 8) ? atoi(argv[8]) : 4;          /* packet length (4 .. 256) */
     if(plen < 4 || 256 < plen) { plen = 4; }
+    int plen2 = (argc > 9) ? atoi(argv[9]) : plen;      /* length of the odd packets: long / short mixed */
+    if(plen2 < 4 || 256 < plen2) { plen2 = plen; }
     /* wire: a real UART; a byte is on the line from the write for 10 bits (8N1): the gaps are
        between the ends and the starts of the bytes on the line, not the returns of write() */
     int64_t char_us = (argc > 7 && 0 == strcmp(argv[7], "wire")) ? (int64_t)(10000000.0 / baud + 0.5) : 0;
@@ -119,15 +121,16 @@ int main(int argc, char * argv[])
     for(int k = 0; k < n; k ++)
     {
         unsigned char pk[256];
+        int len = (k & 1) ? plen2 : plen;
         memset(pk, 0x33, sizeof(pk));
-        pk[0] = 0xA5; pk[1] = (unsigned char)(k >> 8); pk[2] = (unsigned char)k; pk[plen - 1] = 0x5A;
+        pk[0] = 0xA5; pk[1] = (unsigned char)(k >> 8); pk[2] = (unsigned char)k; pk[len - 1] = 0x5A;
         int64_t before = intra ? 3 * gap_us : (int64_t)(plan[k] * gap_us);
         wait_until(t_end + before);
         int64_t start = now_us(), last_wire = 0;
         if(intra)
         {
             int64_t in = (int64_t)(plan[k] * gap_us), last = 0, maxgap = 0;
-            for(int b = 0; b < plen; b ++)
+            for(int b = 0; b < len; b ++)
             {
                 if(b) { wait_until(last + in); }
                 int64_t t0 = now_us();
@@ -138,9 +141,9 @@ int main(int argc, char * argv[])
             }
             start = t_end + maxgap;     /* actual_us: the longest gap between the bytes */
         }
-        else if(port_write(pk, plen) != plen) { fprintf(stderr, "write error\n"); return 1; }
+        else if(port_write(pk, len) != len) { fprintf(stderr, "write error\n"); return 1; }
         int64_t end = now_us(), real = real_us();
-        if(char_us) { int64_t wire_end = intra ? last_wire : start + plen * char_us; real += wire_end - end; end = wire_end; }
+        if(char_us) { int64_t wire_end = intra ? last_wire : start + len * char_us; real += wire_end - end; end = wire_end; }
         printf("%d,%.2f,%lld,%lld,%lld\n", k, plan[k], (long long)(intra ? (int64_t)(plan[k] * gap_us) : before),
                (long long)(start - t_end), (long long)real);
         t_end = end;
