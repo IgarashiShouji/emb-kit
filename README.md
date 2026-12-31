@@ -1702,8 +1702,10 @@ Options in `/etc/ekit/camera`, then `sudo systemctl restart ekit-cam`; for examp
 - **Everyone who can open the page can see the pictures** (it has no password): aim the camera at the device only.
 - The pictures are in `/run/ekit-cam` (RAM, nothing on the SD card) and are lost at a reboot. An event at 1280x720 with 150 pictures
   was about 24 MB, at 1920x1080 about 33 MB: set `-m` to what the Raspberry Pi has free.
-- The time of a picture is that of the camera driver. The delay of the camera itself is not measured: a picture can be a little later
-  than the frames beside it.
+- The time of a picture is that of the camera driver. Measured with one camera and an LED that changes at the start of a frame (640x480,
+  1280x720, 1920x1080): a picture already showed the LED going on up to about 19 ms after its time, and still showed it on when it went off
+  up to about 13 ms before. No correction is made.
+  Another camera or a darker place can differ. With 15 pictures a second there is one every 67 ms.
 - Tried on a Pi 5 with one camera. Not for Windows.
 
 #### USB serial converters as a port
