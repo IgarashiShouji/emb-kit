@@ -13,7 +13,7 @@ for f in /usr/local/bin/ekit /usr/local/sbin/rxfifo; do [ -x $f ] || { echo "$f:
 top=$(cd "$(dirname "$0")/../.." && pwd); here=$top/tools/monitor
 install -d /usr/local/share/ekit/web /etc/ekit
 install -m 644 "$top/examples/modbus_monitor.rb" /usr/local/share/ekit/
-install -m 644 "$here/index.html" "$here/regdefs.js" /usr/local/share/ekit/web/
+install -m 644 "$here/index.html" "$here/timeline.html" "$here/regdefs.js" "$here/timeline.js" /usr/local/share/ekit/web/
 install -m 644 "$here/ekit-rxfifo@.service" "$here/ekit-web.service" /etc/systemd/system/
 sed "s/@USER@/$user/" "$here/ekit-monitor@.service" > /etc/systemd/system/ekit-monitor@.service
 install -m 644 "$here/ekit.tmpfiles" /etc/tmpfiles.d/ekit.conf

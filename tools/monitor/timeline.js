@@ -1,0 +1,68 @@
+'use strict';
+// the frames of several ports of examples/modbus_monitor.rb in one order of time (#32), for timeline.html
+const RegDefsOf = typeof require !== 'undefined' ? require('./regdefs.js').RegDefs : RegDefs;
+
+class Timeline {
+  constructor(keep = 2000) { this.keep = keep; this.ports = {}; this.rows = []; }   // keep: rows of each port
+  port(name) { return this.ports[name] ||= { id: null, seq: 0, req: {}, known: new Map(), defs: new RegDefsOf('') }; }
+  setDefs(name, text) { this.port(name).defs = new RegDefsOf(text); }
+
+  // the data of a port (NAME.json): takes its new frames; returns how many
+  add(name, d) {
+    const p = this.port(name), id = d.pid + ':' + d.start, fresh = p.id === null;
+    if (p.id !== id) { p.id = id; p.seq = 0; p.req = {}; }
+    const list = d.frames.filter(f => f[0] > p.seq);
+    if (!list.length) return 0;
+    // the file has the last 200 frames only: frames that were gone before they were read are told
+    const lost = list[0][0] - p.seq - 1;
+    if (lost > 0 && !fresh) { this.rows.push({ port: name, t: this.time(list[0]), seq: list[0][0] - 1, date: list[0][1], lost }); p.req = {}; }
+    for (const f of list) this.rows.push(this.row(name, p, f));
+    p.seq = list[list.length - 1][0];
+    this.rows.sort((a, b) => a.t - b.t || (a.port === b.port ? a.seq - b.seq : a.port < b.port ? -1 : 1));
+    let over = this.rows.reduce((n, r) => n + (r.port === name), 0) - this.keep;
+    if (over > 0) this.rows = this.rows.filter(r => r.port !== name || over-- <= 0);
+    return list.length;
+  }
+  time(f) { return f[4] ?? Date.parse(f[1].replace(/\//g, '-').replace(' ', 'T')) / 1000; }   // [4]: from 1.00.24
+
+  // dir: '>' a request, '<' a response, '' not known; vals: [{ name, text, chg }]
+  row(name, p, f) {
+    const [seq, date, kind, hex] = f, n = (i, len) => parseInt(hex.substr(i * 2, len * 2), 16);
+    const words = (i, c) => hex.substr(i * 2, c * 4).match(/.{4}/g) || [];
+    const r = { port: name, t: this.time(f), seq, date, kind, hex, dir: '', op: '', vals: [], err: false, raw: false };
+    const m = /^(request|response|write|exception) +FC(\w\w)/.exec(kind);
+    if (!m) { r.raw = true; r.err = kind === 'CRC error'; return r; }
+    const fc = parseInt(m[2], 16), slave = n(0, 1);
+    r.slave = slave; r.fc = m[2]; r.op = m[1]; r.dir = m[1] === 'request' || m[1] === 'write' ? '>' : '<';
+    if (m[1] === 'exception') { r.err = true; r.code = n(2, 1); delete p.req[slave]; }
+    else if (m[1] === 'request') { p.req[slave] = [fc, n(2, 2), n(4, 2)]; this.range(r, fc, n(2, 2), n(4, 2)); }
+    else if (m[1] === 'write') {
+      const c = fc === 16 ? n(4, 2) : 1;
+      this.range(r, fc, n(2, 2), c); r.vals = this.values(p, 'hr', slave, n(2, 2), words(fc === 16 ? 7 : 4, c));
+    } else if (fc === 3 || fc === 4) {
+      const q = p.req[slave]; delete p.req[slave];
+      if (q && q[0] === fc && n(2, 1) === q[2] * 2) { this.range(r, fc, q[1], q[2]); r.vals = this.values(p, r.reg, slave, q[1], words(3, q[2])); }
+      else r.raw = true;                 // its request was not seen: the registers are not known
+    } else this.range(r, fc, n(2, 2), fc === 16 ? n(4, 2) : 1);
+    r.changed = r.vals.some(v => v.chg);
+    return r;
+  }
+  range(r, fc, start, count) { r.reg = fc === 4 ? 'ir' : 'hr'; r.start = start; r.count = count; }
+  // changed: the registers are not those that were seen last on this port (read or written)
+  values(p, reg, slave, start, words) {
+    const chg = words.map((w, i) => { const k = `${reg}${slave}:${start + i}`, old = p.known.get(k); p.known.set(k, w); return old !== undefined && old !== w; });
+    return p.defs.split(reg, slave, start, words).map(([a, it, w]) => ({ name: it ? it.addr : String(a), text: it ? it.text(w) : String(parseInt(w[0], 16)),
+      chg: w.some((_, k) => chg[a - start + k]) }));
+  }
+
+  // the last max rows of the ports shown; only: those with a changed value, an error or lost frames
+  view(shown, only = false, max = Infinity) {
+    const out = [];
+    for (let i = this.rows.length - 1; i >= 0 && out.length < max; i--) {
+      const r = this.rows[i];
+      if (shown.includes(r.port) && (!only || r.changed || r.err || r.lost)) out.push(r);
+    }
+    return out.reverse();
+  }
+}
+if (typeof module !== 'undefined') module.exports = { Timeline };

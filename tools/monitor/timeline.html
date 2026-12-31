@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time line - MODBUS RTU monitor</title>
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f8; --panel:#fff; --line:#d5d9dd; --text:#1c2126; --dim:#626b74; --chg:#ffe9a8; --ok:#1a7f45; --warn:#a15c00; --err:#c0292b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15181b; --panel:#1e2226; --line:#363c42; --text:#e4e7ea; --dim:#9aa4ad; --chg:#5a4a12; --ok:#5fd08d; --warn:#f0b35a; --err:#ff8482; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; height:100dvh; display:flex; flex-direction:column; gap:10px; padding:12px; }
+header { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; } h1 { font-size:18px; margin:0; } a { color:inherit; }
+button { font:inherit; color:inherit; background:none; border:1px solid var(--line); border-radius:4px; padding:1px 10px; cursor:pointer; }
+#info { color:var(--dim); } .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+#box { flex:1; min-height:0; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:6px; }
+table { border-collapse:collapse; width:100%; font:14px/1.5 ui-monospace, monospace; }
+th { position:sticky; top:0; background:var(--panel); text-align:left; font-weight:600; border-bottom:1px solid var(--line); } th span { font-weight:normal; margin-left:10px; }
+th, td { padding:2px 12px; vertical-align:top; } th:nth-child(n+3), td:nth-child(n+3) { border-left:1px solid var(--line); min-width:260px; }
+td:first-child, td:nth-child(2) { white-space:nowrap; } td:nth-child(2), .hex { color:var(--dim); } td:nth-child(2) { text-align:right; }
+.hex { word-break:break-all; } .v { margin-right:14px; white-space:pre-wrap; } .v.chg { background:var(--chg); } .more { color:var(--dim); }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><a href="./" id="back"></a><span id="ports"></span><label><input type="checkbox" id="only"> <span id="t-only"></span></label><label><input type="checkbox" id="hex"> <span id="t-hex"></span></label><button id="pause"></button><button id="clear"></button><span id="info" role="status"></span></header>
+<div id="box" tabindex="0"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+<script src="regdefs.js"></script>
+<script src="timeline.js"></script>
+<script>
+'use strict';
+// the frames of all the ports of the monitor (data/NAME.json) in one order of time; it never writes anything
+const JA = { title:'時系列', back:'レジスタの画面', only:'変化とエラーだけ', hex:'16進も表示', pause:'一時停止', resume:'再開', clear:'消去', paused:'一時停止中（受信は続いています）', time:'時刻', delta:'前から',
+  run:'モニタ中', stopped:'停止中', busy:'使用中', wait:'開けません', offline:'サーバーに接続できません', none:'モニタの情報がありません', request:'読み出し', response:'応答', write:'書き込み', exception:'例外', code:'コード', ok:'書き込み完了',
+  crc:'CRC エラー', other:'その他', lost:n => `${n} フレームは取り込めませんでした`, more:(n, c) => `… 全 ${n} 個${c ? `、変化 ${c} 個` : ''}`, rows:n => `${n} 行` };
+const EN = { title:'Time line', back:'Registers', only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
+  run:'monitoring', stopped:'stopped', busy:'in use', wait:'cannot open', offline:'cannot reach the server', none:'no monitor data', request:'read', response:'response', write:'write', exception:'exception', code:'code', ok:'written',
+  crc:'CRC error', other:'other', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows` };
+const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12;
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const line = new Timeline(), off = new Set(), states = {};
+let names = [], paused = false, view = [];
+document.documentElement.lang = ja ? 'ja' : 'en'; document.title = `${T.title} - MODBUS RTU monitor`;
+$('title').textContent = T.title; $('back').textContent = T.back; $('t-only').textContent = T.only; $('t-hex').textContent = T.hex; $('pause').textContent = T.pause; $('clear').textContent = T.clear;
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; take(); draw(true); };
+$('clear').onclick = () => { line.rows = []; take(); draw(true); };
+$('only').onchange = $('hex').onchange = () => draw(true);
+const shown = () => names.filter(n => !off.has(n));
+// paused: all the rows kept up to then; else the last ones
+const take = () => { view = line.rows.slice(); };
+const delta = s => s < 1 ? `+${(s * 1000).toFixed(1)} ms` : `+${s.toFixed(2)} s`;
+
+function cell(r) {
+  const c = el('td');
+  if (r.lost) { c.append(el('span', T.lost(r.lost), 'warn')); return c; }
+  if (r.op) {
+    let s = `${r.dir === '>' ? '→' : '←'} S${r.slave} `;
+    if (r.op === 'exception') s += `${T.exception} FC${r.fc} ${T.code} ${r.code}`;
+    else s += (r.op === 'response' && (r.fc === '06' || r.fc === '10') ? T.ok : T[r.op]) + (r.reg ? ` ${r.reg.toUpperCase()}${r.start}` + (r.count > 1 ? `-${r.start + r.count - 1}` : '') : ` FC${r.fc}`);
+    c.append(el('div', s, r.err ? 'err' : r.op === 'write' ? 'warn' : ''));
+  } else c.append(el('div', r.err ? T.crc : r.kind === 'unknown' || r.kind === 'short' ? T.other : r.kind, r.err ? 'err' : ''));
+  if (r.vals.length) {
+    const d = el('div'), chg = r.vals.filter(v => v.chg), many = r.vals.length > VALS, list = many ? (chg.length ? chg : r.vals).slice(0, VALS) : r.vals;
+    for (const v of list) d.append(el('span', `${v.name}: ${v.text}`, v.chg ? 'v chg' : 'v'), ' ');
+    if (many) d.append(el('span', T.more(r.vals.length, chg.length), 'more'));
+    c.append(d);
+  }
+  if (r.raw || r.err || $('hex').checked) c.append(el('div', r.hex.replace(/../g, '$& ').trim(), 'hex'));
+  return c;
+}
+function head() {
+  const ps = shown();
+  $('head').replaceChildren(el('th', T.time), el('th', T.delta), ...ps.map(n => { const h = el('th', n), s = states[n] || ['', '']; h.append(el('span', s[0], s[1])); return h; }));
+}
+function draw(all) {
+  if (paused && !all) return;
+  const ps = shown(), box = $('box'), end = all || box.scrollHeight - box.scrollTop - box.clientHeight < 40, keep = line.rows;
+  line.rows = view; const rows = line.view(ps, $('only').checked, paused ? Infinity : LIVE); line.rows = keep;
+  let last = null;
+  const list = rows.map(r => {
+    const e = el('tr');
+    e.append(el('td', r.date.slice(11)), el('td', last === null ? '' : delta(Math.max(0, r.t - last))));
+    for (const n of ps) e.append(n === r.port ? cell(r) : el('td'));
+    last = r.t;
+    return e;
+  });
+  $('rows').replaceChildren(...list);
+  if (end) box.scrollTop = box.scrollHeight;
+  $('info').textContent = (paused ? T.paused + '  ' : '') + T.rows(rows.length); $('info').className = '';
+}
+async function get(path, type) {
+  const r = await fetch(path, { cache:'no-store', signal:AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
+  return r.ok ? { d: await r[type](), now: Date.parse(r.headers.get('Date')) / 1000 } : null;
+}
+// the definitions: those saved in this browser on the other page, else those of the server
+async function defs(n) {
+  let own = null; try { own = localStorage.getItem('ekit-defs-' + n); } catch { /* none */ }
+  if (own === null) { const r = await get(`defs/${encodeURIComponent(n)}.regs`, 'text'); own = r ? r.d : ''; }
+  line.setDefs(n, own);
+}
+window.onstorage = e => { if (e.key && e.key.startsWith('ekit-defs-')) defs(e.key.slice(10)); };
+async function poll() {
+  try {
+    const idx = await get('data/index.json', 'json'), now = idx ? idx.d : [];
+    for (const n of now) if (!names.includes(n)) {
+      await defs(n); names = [...names, n].sort();
+      $('ports').replaceChildren(...names.map(x => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = !off.has(x); c.onchange = () => { c.checked ? off.delete(x) : off.add(x); head(); draw(true); }; l.append(c, ` ${x} `); return l; }));
+    }
+    const got = await Promise.all(names.map(n => get(`data/${encodeURIComponent(n)}.json`, 'json')));
+    names.forEach((n, i) => {
+      const a = got[i], d = a && a.d;
+      states[n] = !d || Math.abs(a.now - d.epoch) > 5 ? [T.stopped, 'warn'] : d.state === 'wait' ? [d.by || /busy/.test(d.message) ? T.busy : T.wait, 'warn'] : [T.run, 'ok'];
+      if (d && d.state === 'run') line.add(n, d);
+    });
+    if (!paused) take();
+    head(); draw(false);
+    if (!names.length) { $('info').textContent = T.none; $('info').className = 'warn'; }
+  } catch (e) { $('info').textContent = T.offline; $('info').className = 'err'; }
+  setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>

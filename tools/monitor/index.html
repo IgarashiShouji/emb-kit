@@ -13,7 +13,7 @@ header { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline; }
 h1 { font-size:18px; margin:0; } h2 { font-size:14px; margin:0; padding:8px 12px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; }
 h2 span { font-weight:normal; color:var(--dim); } h2 button { margin-left:auto; }
 #state { font-weight:600; } .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
-#counts { color:var(--dim); } nav a { margin-right:10px; color:inherit; } nav a.sel { font-weight:600; text-decoration:none; }
+#counts { color:var(--dim); } nav a { margin-right:10px; color:inherit; } #t-line { color:inherit; } nav a.sel { font-weight:600; text-decoration:none; }
 main { flex:1; min-height:0; display:grid; gap:10px; grid-template: minmax(0,1fr) minmax(0,1fr) / minmax(200px,280px) minmax(0,1fr); }
 section { background:var(--panel); border:1px solid var(--line); border-radius:6px; display:flex; flex-direction:column; min-height:0; min-width:0; }
 section > div { overflow:auto; flex:1; } #frames { grid-column:1 / -1; }
@@ -30,7 +30,7 @@ textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; backg
 </style>
 </head>
 <body>
-<header><h1>MODBUS RTU monitor</h1><nav id="ports"></nav><span id="port"></span><span id="state" role="status"></span><span id="counts"></span></header>
+<header><h1>MODBUS RTU monitor</h1><nav id="ports"></nav><a href="timeline.html" id="t-line"></a><span id="port"></span><span id="state" role="status"></span><span id="counts"></span></header>
 <main>
 <section><h2 id="t-list"></h2><div id="list"></div></section>
 <section><h2><b id="t-reg"></b><span id="reg-info"></span><button id="defs"></button></h2><div><table id="regs-table"><thead><tr id="reg-head"></tr></thead><tbody id="regs"></tbody></table></div></section>
@@ -42,11 +42,11 @@ textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; backg
 <script>
 'use strict';
 // shows /run/ekit/NAME.json of examples/modbus_monitor.rb (Apache: data/); it never writes anything
-const JA = { ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
+const JA = { timeline:'時系列', ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
   busy:'使用中', wait:'ポートを開けません', none:'モニタの情報がありません', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
   addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他',
   defs:'レジスタ定義', value:'定義の値', open:'ファイルを開く', server:'サーバーの定義に戻す', cancel:'キャンセル', save:'保存', line:'行', srcServer:'サーバーの定義を使っています。', srcOwn:'このブラウザに保存した定義を使っています。', srcNone:'定義はありません。', hint:'保存した定義は、このブラウザだけで使われます。' };
-const EN = { ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
+const EN = { timeline:'Time line', ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
   busy:'in use', wait:'cannot open the port', none:'no monitor data', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
   addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other',
   defs:'Register definitions', value:'defined value', open:'Open a file', server:'Back to those of the server', cancel:'Cancel', save:'Save', line:'line', srcServer:'The definitions of the server are in use.', srcOwn:'The definitions saved in this browser are in use.', srcNone:'There are no definitions.', hint:'Saved definitions are for this browser only.' };
@@ -56,7 +56,7 @@ document.documentElement.lang = ja ? 'ja' : 'en';
 let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '', defs = new RegDefs(''), own = null, server = '', defsOf = null, data = null;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const row = (cells, cls) => { const r = el('tr', undefined, cls); cells.forEach(c => r.append(el('td', c))); return r; };
-$('t-list').textContent = T.ranges; $('t-reg').textContent = T.regs; $('t-frames').textContent = T.frames; $('pause').textContent = T.pause;
+$('t-line').textContent = T.timeline; $('t-list').textContent = T.ranges; $('t-reg').textContent = T.regs; $('t-frames').textContent = T.frames; $('pause').textContent = T.pause;
 [T.addr, T.hex, T.uns, T.sig, ''].forEach(t => $('reg-head').append(el('th', t)));
 [T.time, T.kind, T.data].forEach(t => $('frames-head').append(el('th', t)));
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; $('frames-info').textContent = paused ? T.paused : ''; };

@@ -4,7 +4,7 @@
  *   ekit-web [PORT]      (default 80; run by ekit-web.service)
  *
  * The same addresses as ekit.apache.conf; GET and HEAD of these files, nothing else, and it never writes:
- *   /ekit/  /ekit/regdefs.js     /usr/local/share/ekit/web
+ *   /ekit/  /ekit/regdefs.js  /ekit/timeline.html  /ekit/timeline.js     /usr/local/share/ekit/web
  *   /ekit/data/NAME.json         /run/ekit
  *   /ekit/defs/NAME.regs         /etc/ekit
  * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
@@ -60,15 +60,19 @@ static const char * route(const char * path, char * file, size_t size)
         { "/ekit/data/", EKIT_DATA, ".json", "application/json" },
         { "/ekit/defs/", EKIT_DEFS, ".regs", "text/plain; charset=utf-8" },
     };
-    if(!strcmp(path, "/ekit/") || !strcmp(path, "/ekit/index.html"))
+    static const struct { const char * path, * file, * type; } pages[] =
     {
-        snprintf(file, size, "%s", EKIT_WEB "index.html");
-        return "text/html; charset=utf-8";
-    }
-    if(!strcmp(path, "/ekit/regdefs.js"))
+        { "/ekit/",              EKIT_WEB "index.html",    "text/html; charset=utf-8" },
+        { "/ekit/index.html",    EKIT_WEB "index.html",    "text/html; charset=utf-8" },
+        { "/ekit/timeline.html", EKIT_WEB "timeline.html", "text/html; charset=utf-8" },
+        { "/ekit/regdefs.js",    EKIT_WEB "regdefs.js",    "text/javascript; charset=utf-8" },
+        { "/ekit/timeline.js",   EKIT_WEB "timeline.js",   "text/javascript; charset=utf-8" },
+    };
+    for(size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i ++)
     {
-        snprintf(file, size, "%s", EKIT_WEB "regdefs.js");
-        return "text/javascript; charset=utf-8";
+        if(strcmp(path, pages[i].path)) { continue; }
+        snprintf(file, size, "%s", pages[i].file);
+        return pages[i].type;
     }
     for(size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i ++)
     {

@@ -1489,6 +1489,11 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
   use are named in the first line. The register definitions (`-d`, `-f`) are those of the viewer. The web page
   shows hex, unsigned and signed 16 bit values and the values of the definitions: those of `/etc/ekit/ttyAMA5.regs`
   (a file as for `-d`, for everyone), or others that a user writes or opens on the page (kept in that browser only).
+- `http://HOST/ekit/timeline.html` (time line) shows the frames of all the ports in one order of time, a column for each
+  port: the time since the row before, the registers and values, those that changed marked; hex for what is not MODBUS
+  (#32). It can be paused, and show only the frames with a changed value or an error. The page keeps the last 2000 frames
+  of each port while it is open (reload: only the last 200); frames it could not take in, such as in a background tab,
+  are told in a row. The order is that of the start of the frames (`smon.time`).
 - Nothing is kept: the data is in RAM and gone after a reboot. Everyone who reaches the web server can read it.
 - Only with the directory `/run/ekit` (made by `install.sh`) does the monitor publish; without it, and so on Windows
   and on a PC, it works as before.
