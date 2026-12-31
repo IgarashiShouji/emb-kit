@@ -2,6 +2,8 @@
 // the frames of several ports of examples/modbus_monitor.rb in one order of time (#32), for timeline.html
 const RegDefsOf = typeof require !== 'undefined' ? require('./regdefs.js').RegDefs : RegDefs;
 
+// s: an answer later than this is none; QUIET more when no frame comes at all (as in ekit-cam.c)
+const WAIT = 1, QUIET = 4;
 class Timeline {
   constructor(keep = 2000) { this.keep = keep; this.ports = {}; this.rows = []; }   // keep: rows of each port
   port(name) { return this.ports[name] ||= { id: null, seq: 0, req: {}, known: new Map(), defs: new RegDefsOf('') }; }
@@ -10,14 +12,14 @@ class Timeline {
   // the data of a port (NAME.json): takes its new frames; returns how many
   add(name, d) {
     const p = this.port(name), id = d.pid + ':' + d.start, fresh = p.id === null;
-    if (p.id !== id) { p.id = id; p.seq = 0; p.req = {}; }
+    if (p.id !== id) { p.id = id; p.seq = 0; p.req = {}; p.open = null; }
     const list = d.frames.filter(f => f[0] > p.seq);
-    if (!list.length) return 0;
+    if (!list.length) { this.quiet(name, d.epoch); return 0; }
     // the file has the last 200 frames only: frames that were gone before they were read are told
     for (const f of list) {
       const lost = f[0] - p.seq - 1;
-      if (lost > 0 && (p.seq > 0 || !fresh)) { this.rows.push({ port: name, t: this.time(f), seq: f[0] - 1, date: f[1], lost }); p.req = {}; }
-      this.rows.push(this.row(name, p, f));
+      if (lost > 0 && (p.seq > 0 || !fresh)) { this.rows.push({ port: name, t: this.time(f), seq: f[0] - 1, date: f[1], lost }); p.req = {}; p.open = null; }
+      const r = this.row(name, p, f); this.answer(p, r); this.rows.push(r);
       p.seq = f[0];
     }
     this.rows.sort((a, b) => a.t - b.t || (a.port === b.port ? a.seq - b.seq : a.port < b.port ? -1 : 1));
@@ -25,6 +27,14 @@ class Timeline {
     if (over > 0) this.rows = this.rows.filter(r => r.port !== name || over-- <= 0);
     return list.length;
   }
+  // is r the answer to the request before it (p.open)? A request without one: noans. Not known: a damaged frame in between; none is due: slave 0
+  answer(p, r) {
+    const o = p.open, ask = r.op === 'request' || r.op === 'write';
+    if (o && (ask || (r.op && r.slave === o.slave && r.t - o.t > WAIT))) o.noans = o.err = true;
+    p.open = ask && r.slave !== 0 ? r : null;
+  }
+  // no frame came up to now (s)
+  quiet(name, now) { const p = this.port(name), o = p.open; if (o && now > o.t + WAIT + QUIET) { o.noans = o.err = true; p.open = null; } }
   // the text of a file of --rec (NAME.SECONDS.jsonl); the last line can be cut off: it is being written
   addRecord(name, text) {
     let id = this.port(name).run || { pid: 0, start: 0 }, frames = [], n = 0;
@@ -40,7 +50,7 @@ class Timeline {
   static csv(rows) {
     const q = s => `"${String(s).replace(/"/g, '""')}"`;
     return '\uFEFF' + [['time', 'port', 'kind', 'hex', 'values'], ...rows.map(r => [r.date.slice(0, 19) + '.' + String(Math.floor(r.t * 1e6 + 0.5) % 1e6).padStart(6, '0'), r.port,
-      r.lost ? `lost ${r.lost}` : r.kind, r.hex || '', (r.vals || []).map(v => `${v.chg ? '*' : ''}${v.name}: ${v.text}`).join('  ')])].map(l => l.map(q).join(',')).join('\r\n') + '\r\n';
+      r.lost ? `lost ${r.lost}` : r.kind + (r.noans ? ' (no answer)' : ''), r.hex || '', (r.vals || []).map(v => `${v.chg ? '*' : ''}${v.name}: ${v.text}`).join('  ')])].map(l => l.map(q).join(',')).join('\r\n') + '\r\n';
   }
   time(f) { return f[4] ?? Date.parse(f[1].replace(/\//g, '-').replace(' ', 'T')) / 1000; }   // [4]: from 1.00.24
 

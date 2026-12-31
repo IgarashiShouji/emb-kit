@@ -1,8 +1,10 @@
 /* ekit-cam: keep the last seconds of a camera in RAM and save those around a problem that a monitor recorded (#37)
  *   gcc -O2 -Wall -Wextra -o ekit-cam ekit-cam.c
- *   ekit-cam [-d /dev/video0] [-s 1280x720] [-f FPS] [-b SEC] [-a SEC] [-i SEC] [-m MB] [-t crc,exception] [-r DIR] [-o DIR] [-n COUNT]
+ *   ekit-cam [-d /dev/video0] [-s 1280x720] [-f FPS] [-b SEC] [-a SEC] [-i SEC] [-m MB] [-t crc,exception,noanswer] [-w SEC] [-r DIR] [-o DIR] [-n COUNT]
  * -b, -a: seconds before and after the problem (5, 5)   -f: pictures kept a second (15)   -i: s from the end of one event to the next (30)
  * -m: MB of all events, the oldest are deleted (300)    -n: end after COUNT events       -r: the recording of the monitors (/run/ekit/rec)
+ * -t: what is a problem. noanswer: a request (its time is that of the problem) and then the next request, no frame, or its answer later than
+ *   -w seconds (1). Not: a broadcast (slave 0), a damaged or unknown frame in between, function codes that the monitor does not know.
  * The camera has to give MJPEG: a picture is written as it comes. Nothing is written without a problem.
  * -o DIR (/run/ekit-cam): SECONDS.mmm/NNNN.jpg and event.json: {"id","time","first","last","pictures","port","kind","hex","more","frames":
  *   [["0000.jpg",seconds],..]}, and events.json: all events without their frames. Everyone can read them (for the web page).
@@ -28,19 +30,19 @@
 #define SLOTS 1024
 #define PORTS 16
 struct pic  { double t; size_t n, cap; uint8_t * p; };
-struct port { char name[64]; long sec; off_t pos; };
+struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100]; };     /* t: a request without an answer yet, 0: none */
 static struct pic  ring[SLOTS];
 static unsigned    head;                                /* pictures so far: the newest is ring[(head - 1) % SLOTS] */
 static struct port ports[PORTS];
 static int         nports;
 static const char * rec = "/run/ekit/rec", * out = "/run/ekit-cam";
-static double      before = 5, after = 5, idle = 30, fps = 15;
+static double      before = 5, after = 5, idle = 30, fps = 15, late = 1;
 static long        maxmb = 300;
-static int         on_crc = 1, on_exc = 1;
+static int         on_crc = 1, on_exc = 1, on_ans = 1;
 static volatile sig_atomic_t quit;
 static struct { int on, more; double t; char port[64], kind[32], hex[2100]; } ev;
 static double      ended;                               /* the end of the last event */
-static unsigned    joined, skipped;
+static unsigned    joined, skipped, silent;
 
 static void stop(int s) { (void)s; quit = 1; }
 static double now(clockid_t c) { struct timespec t; clock_gettime(c, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -65,11 +67,53 @@ static int whole(const uint8_t * b, int n)
     return ok[n];
 }
 
+static void problem(const char * port, const char * kind, const char * hex, double t)
+{
+    if(ev.on && t <= ev.t + after) { ev.more++; return; }
+    if(ev.on || t < ended + idle) { skipped++; return; }
+    ev.on = 1; ev.more = 0; ev.t = t;
+    snprintf(ev.port, sizeof ev.port, "%s", port); snprintf(ev.kind, sizeof ev.kind, "%s", kind); snprintf(ev.hex, sizeof ev.hex, "%s", hex);
+}
+
+static void unanswered(struct port * p)
+{
+    char kind[32]; snprintf(kind, sizeof kind, "no answer %.4s", p->kind + 9);    /* "request  FC03", "write    FC06" */
+    double t = p->t; p->t = 0; silent++; problem(p->name, kind, p->hex, t);
+}
+
+/* a frame of the port: is it the answer to the request before it? */
+static void answer(struct port * p, const char * kind, const char * hex, double t)
+{
+    int req = !strncmp(kind, "request", 7) || !strncmp(kind, "write", 5), ans = !strncmp(kind, "response", 8) || !strncmp(kind, "exception", 9);
+    if(p->t > 0 && (req || (ans && !strncmp(hex, p->hex, 2) && t - p->t > late))) { unanswered(p); }
+    p->t = 0;
+    if(req && strncmp(hex, "00", 2)) { p->t = t; snprintf(p->kind, sizeof p->kind, "%s", kind); snprintf(p->hex, sizeof p->hex, "%s", hex); }
+}
+
+/* no frame at all after a request: the recording is written once a second and a frame when it has ended (256 bytes at 1200: 2.4 s), so 4 s
+ * more. Only while the monitor runs: it writes DIR/../PORT.json every second. */
+#define QUIET 4
+static void quiet(struct port * p)
+{
+    char path[512]; struct stat s; double t = now(CLOCK_REALTIME);
+    if(p->t <= 0 || t < p->t + late + QUIET) { return; }
+    snprintf(path, sizeof path, "%s/../%.63s.json", rec, p->name);
+    if(stat(path, &s) || t - s.st_mtime > 5) { p->t = 0; return; }
+    unanswered(p);
+}
+
 /* a line of the recording: [number,"date","kind","hex",seconds] */
-static void line(const char * port, const char * l)
+static void line(struct port * p, const char * l)
 {
     static char kind[32], hex[2100]; double t; static uint8_t b[1050]; int n = 0;
+    if(l[0] == '{')                                      /* the monitor: another one has not seen the answer */
+    {
+        char id[64]; snprintf(id, sizeof id, "%.63s", l); if(p->id[0] && strcmp(id, p->id)) { p->t = 0; }
+        memcpy(p->id, id, sizeof id);
+        return;
+    }
     if(sscanf(l, "[%*d,\"%*[^\"]\",\"%31[^\"]\",\"%2099[0-9A-Fa-f]\",%lf]", kind, hex, &t) != 3) { return; }
+    if(on_ans) { answer(p, kind, hex, t); }
     int crc = !strncmp(kind, "CRC", 3), exc = !strncmp(kind, "exception", 9);
     if(!(crc && on_crc) && !(exc && on_exc)) { return; }
     if(crc)
@@ -77,10 +121,7 @@ static void line(const char * port, const char * l)
         for(unsigned v; hex[2 * n] && hex[2 * n + 1] && sscanf(hex + 2 * n, "%2x", &v) == 1; n++) { b[n] = v; }
         if(whole(b, n)) { joined++; return; }
     }
-    if(ev.on && t <= ev.t + after) { ev.more++; return; }
-    if(ev.on || t < ended + idle) { skipped++; return; }
-    ev.on = 1; ev.more = 0; ev.t = t;
-    snprintf(ev.port, sizeof ev.port, "%s", port); snprintf(ev.kind, sizeof ev.kind, "%s", kind); snprintf(ev.hex, sizeof ev.hex, "%s", hex);
+    problem(p->name, kind, hex, t);
 }
 
 /* read what is new in PORT.SECONDS.jsonl, whole lines only */
@@ -92,7 +133,7 @@ static void follow(struct port * p)
     for(ssize_t n; (n = pread(f, buf, sizeof buf - 1, p->pos)) > 0; )
     {
         buf[n] = 0; char * s = buf, * e;
-        for(; (e = strchr(s, '\n')); s = e + 1) { *e = 0; line(p->name, s); }
+        for(; (e = strchr(s, '\n')); s = e + 1) { *e = 0; line(p, s); }
         if(s == buf) { break; }
         p->pos += s - buf;
     }
@@ -127,6 +168,7 @@ static void scan(int first)
         for(int i = 0; i < n && m < 130; i++) { if(!strcmp(f[i].name, ports[k].name) && f[i].sec > ports[k].sec) { next[m++] = f[i].sec; } }
         qsort(next, m, sizeof *next, num);
         for(int i = 0; i < m; i++) { ports[k].sec = next[i]; ports[k].pos = 0; follow(&ports[k]); }
+        quiet(&ports[k]);
     }
 }
 
@@ -210,16 +252,17 @@ static int save(void)
 int main(int argc, char ** argv)
 {
     const char * dev = "/dev/video0"; int w = 1280, h = 720, o, count = 0, events = 0, k;
-    while((o = getopt(argc, argv, "d:s:f:b:a:i:m:t:r:o:n:")) != -1) switch(o)
+    while((o = getopt(argc, argv, "d:s:f:b:a:i:m:t:w:r:o:n:")) != -1) switch(o)
     {
     case 'd': dev = optarg; break;            case 's': if(sscanf(optarg, "%dx%d", &w, &h) != 2) { goto usage; } break;
     case 'f': fps = atof(optarg); break;      case 'b': before = atof(optarg); break;   case 'a': after = atof(optarg); break;
     case 'i': idle = atof(optarg); break;     case 'm': maxmb = atol(optarg); break;    case 'n': count = atoi(optarg); break;
-    case 't': on_crc = !!strstr(optarg, "crc"); on_exc = !!strstr(optarg, "exception"); break;
+    case 't': on_crc = !!strstr(optarg, "crc"); on_exc = !!strstr(optarg, "exception"); on_ans = !!strstr(optarg, "noanswer"); break;
+    case 'w': late = atof(optarg); break;
     case 'r': rec = optarg; break;            case 'o': out = optarg; break;
     default: usage: fprintf(stderr, "usage: see the top of ekit-cam.c\n"); return 2;
     }
-    if(fps <= 0 || before < 0 || after < 0 || (before + after + 4) * fps > SLOTS) { fprintf(stderr, "ekit-cam: too many pictures: (before + after + 4) * fps is %d at most\n", SLOTS); return 2; }
+    if(fps <= 0 || before < 0 || after < 0 || late <= 0 || (before + after + late + 5) * fps > SLOTS) { fprintf(stderr, "ekit-cam: too many pictures: (before + after + w + 5) * fps is %d at most\n", SLOTS); return 2; }
     signal(SIGINT, stop); signal(SIGTERM, stop); umask(022);
     if(mkdir(out, 0755) && errno != EEXIST) { die(out); }
     int fd = open(dev, O_RDWR | O_NONBLOCK | O_CLOEXEC); if(fd < 0) { die(dev); }
@@ -255,7 +298,7 @@ int main(int argc, char ** argv)
             for(unsigned i = head > SLOTS ? head - SLOTS : 0; i < head; i++)
             {
                 struct pic * e = &ring[i % SLOTS]; if(!e->p) { continue; }
-                if(e->t > c->t - before - after - 4) { break; }
+                if(e->t > c->t - before - after - late - 5) { break; }
                 struct pic * n = &ring[head % SLOTS]; if(!n->p) { n->p = e->p; n->cap = e->cap; } else { free(e->p); } e->p = 0; e->cap = e->n = 0; e->t = 0;
             }
         }
@@ -268,7 +311,7 @@ int main(int argc, char ** argv)
         }
     }
     if(ev.on && save()) { events++; }                   /* stopped before its end: what there is */
-    printf("pictures %u, bad %u, events %d, joined frames left out %u, problems too soon after an event %u\n", seen, bad, events, joined, skipped);
+    printf("pictures %u, bad %u, events %d, joined frames left out %u, problems too soon after an event %u, requests without an answer %u\n", seen, bad, events, joined, skipped, silent);
     k = f.type; ioctl(fd, VIDIOC_STREAMOFF, &k);
     return 0;
 }

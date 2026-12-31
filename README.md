@@ -1673,7 +1673,11 @@ GPIO8 taken in the kernel until the next reboot.
 
 With a USB camera (UVC, MJPEG) the time line page shows what the device looked like when a problem came (#37). `ekit-cam` keeps the
 pictures of the last seconds in RAM, follows the recordings of all the monitored ports, and saves the pictures from 5 s before to 5 s
-after a CRC error or an exception. A "CRC error" that is only two or more whole frames joined is left out.
+after a CRC error, an exception or a request without an answer. A "CRC error" that is only two or more whole frames joined is left out.
+
+A request has no answer when the next request comes in its place, when the answer is later than 1 s, or when nothing comes any more.
+Not counted: a broadcast (slave 0), a damaged or unknown frame in place of the answer, function codes other than 03, 04, 06 and 16. A
+write FC06 that is sent again within 1 s looks like its echo and is not found. The time line marks these requests as well ("no answer", always with 1 s).
 
 ```sh
 gcc -O2 -o ekit-cam tools/monitor/ekit-cam.c && sudo install -m 755 ekit-cam /usr/local/sbin/ekit-cam
@@ -1697,7 +1701,8 @@ Options in `/etc/ekit/camera`, then `sudo systemctl restart ekit-cam`; for examp
 | `-b`, `-a` | `5`, `5` | seconds before and after the problem |
 | `-i` | `30` | seconds from the end of an event to the next one at least; further problems within an event are counted |
 | `-m` | `300` | MB of pictures kept, the oldest are deleted first |
-| `-t` | `crc,exception` | what is a problem |
+| `-t` | `crc,exception,noanswer` | what is a problem |
+| `-w` | `1` | seconds after which an answer is too late (`noanswer`) |
 
 - **Everyone who can open the page can see the pictures** (it has no password): aim the camera at the device only.
 - The pictures are in `/run/ekit-cam` (RAM, nothing on the SD card) and are lost at a reboot. An event at 1280x720 with 150 pictures
