@@ -1,0 +1,4 @@
+# ekit-monitor@ttyAMA4, ekit-rxfifo@ttyAMA4: UART4 first (#34)
+[Unit]
+Requires=ekit-uart4.service
+After=ekit-uart4.service

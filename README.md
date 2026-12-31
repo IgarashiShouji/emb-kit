@@ -36,6 +36,8 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
 - [mruby scripting](#mruby-scripting)
   - [Script pack (`pack`)](#script-pack-pack)
     - [Encrypted pack](#encrypted-pack)
+- [A Raspberry Pi as a MODBUS RTU monitor](#a-raspberry-pi-as-a-modbus-rtu-monitor)
+  - [Set up of a Raspberry Pi only for monitoring](#set-up-of-a-raspberry-pi-only-for-monitoring)
 - [Known issues](#known-issues)
 - [Repository layout](#repository-layout)
 - [License](#license)
@@ -1507,20 +1509,103 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
   file a minute; `--rec`). The time line page shows any 10 s, 1 or 5 minutes of it, the times being those of the Raspberry
   Pi, and saves the rows as CSV. A line `REC=120,64` (minutes, MB) in `/etc/ekit/ttyAMA5.conf` changes it, `REC=0` turns it
   off. The recording outlives a restart of the service, not a reboot. At 48 frames/s of 32 bytes on average: 20 MB an hour.
-- Nothing is written to the SD card: the data and the recording are in RAM and gone after a reboot. Everyone who reaches the web server can read it.
+- Nothing but changed settings is written to the SD card: the data and the recording are in RAM and gone after a reboot. Everyone who reaches the web server can read it.
 - Only with the directory `/run/ekit` (made by `install.sh`) does the monitor publish; without it, and so on Windows
   and on a PC, it works as before.
 
-Set up (UART on, CPU 3 kept free as in [Frame gaps and real time](#frame-gaps-and-real-time-linux-raspberry-pi), Apache installed):
+### Set up of a Raspberry Pi only for monitoring
+
+From a Raspberry Pi with Linux (systemd), a C compiler, network and ssh to a monitor that starts by itself. Used in this
+way on the Pi 2B, 3B, 3B+ and 4B with Gentoo; not tried on a Pi 5 or with Raspberry Pi OS. `gentoo` below is the user that runs the
+monitor. Do the steps as that user in the directory of this repository.
+
+**1. Wiring.** The pins take 3.3 V only. RS-485 and RS-232 need a converter with a 3.3 V side; never connect them, or a 5 V
+signal, to a pin. Connect the output of the receiver to the RX pin and GND to GND. Leave TX open: the monitor never sends.
+Keep the driver of an RS-485 converter off (DE low).
+
+| Model | in `/boot/config.txt` | Port: RX pin |
+| --- | --- | --- |
+| Pi 2B | `enable_uart=1` | `ttyAMA0`: 10 |
+| Pi 3B, 3B+ | `enable_uart=1`, `dtoverlay=miniuart-bt`, `core_freq=250` (Bluetooth moves to the mini UART) | `ttyAMA0`: 10 |
+| Pi 4B | `dtoverlay=uart3`, `dtoverlay=uart5` | `ttyAMA3`: 29, `ttyAMA5`: 33 |
+| Pi 4B, pins of SPI0 | nothing (not `dtoverlay=uart4`), see [below](#which-ports-are-monitored) | `ttyAMA4`: 21 |
+| all | a USB serial converter (3.3 V for a 3.3 V signal) | `ttyUSB0`, better a fixed name (step 5) |
+
+**2. Boot settings.** Make copies of both files first (`/boot/firmware/` in place of `/boot/` on newer Raspberry Pi OS).
+
+- `config.txt`: the lines of the table.
+- `cmdline.txt`, in its one line: add `isolcpus=3 irqaffinity=0-2`, which keeps CPU 3 free for the receivers; take out a
+  `console=serial0,115200` or `console=ttyAMA0,...`, which would use the port.
+- No login on the port: `sudo systemctl disable --now serial-getty@ttyAMA0` (when it is there).
+
+Reboot, then check: `cat /sys/devices/system/cpu/isolated` gives `3`, and `ls /dev/ttyAMA*` shows the ports.
+
+**3. Programs.** `ekit` is `build/raspi/ekit` (64 bit) or `build/raspi32/ekit` (32 bit), see [Install](#install). Build the two
+small ones on the Pi itself: a static program built on a newer model may not run (illegal instruction).
 
 ~~~sh
 sudo install -m 755 ekit /usr/local/bin/ekit
 gcc -O2 -o rxfifo tools/rxfifo/rxfifo.c && sudo install -m 755 rxfifo /usr/local/sbin/rxfifo
-sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.8,cpu=3 gentoo    # port (Pi 2 / 3: GAP=1.2), settings, user of the service
-sudo cp tools/monitor/ekit.apache.conf /etc/apache2/modules.d/99_ekit.conf   # Gentoo; Debian: conf-available, a2enconf
+gcc -O2 -o ekit-web tools/monitor/ekit-web.c && sudo install -m 755 ekit-web /usr/local/sbin/ekit-web
+~~~
+
+**4. Monitor and web page.** `install.sh` once for each port that may be used, with its first settings (`GAP` for other speeds:
+the table below), then start those to use now, at most 4:
+
+~~~sh
+sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.8,cpu=3 gentoo    # Pi 4; Pi 2 / 3: ttyAMA0 and GAP=1.2
 sudo systemctl enable --now ekit-monitor@ttyAMA5
+sudo systemctl enable --now ekit-web                # the page, port 80
+sudo systemctl enable --now ekit-setting.socket     # only if the page may change the settings and the ports
+~~~
+
+The page is `http://ADDRESS/ekit/`. There is no password: everyone who reaches the Raspberry Pi can read the data and, with
+the last line, change the settings and stop a monitor. Use it in a trusted network only.
+
+**5. A fixed name for a USB converter** (`ttyUSB0`, `ttyUSB1` change with the order in which they are found). Read the serial number with
+`udevadm info -q property -n /dev/ttyUSB0 | grep ID_SERIAL_SHORT` and write `/etc/udev/rules.d/61-ekit-usb.rules` (the number must be
+over 60). Only letters, digits and `_` in the name:
+
+~~~
+SUBSYSTEM=="tty", ENV{ID_SERIAL_SHORT}=="FT00XXXX", SYMLINK+="usb_a"
+~~~
+
+~~~sh
+sudo udevadm control --reload && sudo udevadm trigger --action=change --subsystem-match=tty
+sudo tools/monitor/install.sh usb_a 9600,none,one,GAP=3.2,cpu=3 gentoo && sudo systemctl enable --now ekit-monitor@usb_a
+~~~
+
+**6. Check.** Reboot once and look:
+
+~~~sh
+systemctl is-active ekit-monitor@ttyAMA5 ekit-rxfifo@ttyAMA5 ekit-web     # active, three times
+cat /run/ekit/index.json                                                  # the ports
+ps -eLo psr,cls,rtprio,comm | grep ekit                                   # a line "3 FF 95" for each port
+~~~
+
+| The page shows | Reason |
+| --- | --- |
+| no frames | wiring (RX, GND), the wrong port, no traffic |
+| nearly all CRC errors, "other" or short frames | baud rate, parity or stop bits: try others on the page |
+| requests, but no responses (or the reverse) | the receiver sees one direction only (RS-232, RS-422: a receiver for each) |
+| single frames cut in two or joined | `GAP`, see the table below |
+| "in use" | another program has the port: `sudo ekit ports --open-list` |
+| "cannot open the port" | `ls -l /dev/PORT`; the overlay in `config.txt` |
+
+**Names of the registers** (optional): `/etc/ekit/ttyAMA5.regs`, the format is at the top of `examples/modbus_monitor.rb`.
+
+**Update**: copy the new `ekit` (stop the monitors before), build `ekit-web` again, run the `install.sh` line of one port again (the settings in
+`/etc/ekit` stay), then `sudo systemctl restart ekit-web 'ekit-monitor@*'`.
+
+**Apache in place of `ekit-web`** (when it is there already): leave out `systemctl enable --now ekit-web`, keep the program for the
+settings (it runs as a CGI program, `mod_cgid`), and
+
+~~~sh
+sudo cp tools/monitor/ekit.apache.conf /etc/apache2/modules.d/99_ekit.conf   # Gentoo; Debian: conf-available, a2enconf
 sudo systemctl restart apache2
 ~~~
+
+### Settings of the monitor
 
 With `cpu=N`, `install.sh` also keeps the unbound workqueues of the kernel on that CPU (`/etc/tmpfiles.d/ekit.conf`): they
 hand the received bytes to the programs, and on a loaded CPU this is late now and then. Measured on a Pi 4B with a
@@ -1533,21 +1618,10 @@ NUCLEO board as the bus, 38400, `GAP=1.2`, gaps of 1.8 ms (the limit of MODBUS i
 
 With gaps of 5 ms no frame was lost in either case (2339 frames).
 
-Without Apache (a Pi 2 / 3), a small server of the same page at the same address, in place of the two Apache lines:
-
-~~~sh
-gcc -O2 -o ekit-web tools/monitor/ekit-web.c && sudo install -m 755 ekit-web /usr/local/sbin/ekit-web
-sudo systemctl enable --now ekit-web        # port 80; never writes a file
-~~~
-
 The settings are in `/etc/ekit/ttyAMA5.conf` (then `systemctl restart ekit-monitor@ttyAMA5`).
 
 They can be changed on the page too (#33): 1200, 9600, 19200 or 38400, parity none, even or odd, 1 or 2 stop bits. This is
-off until its socket is enabled, because everyone who reaches the page can then change them, for all viewers:
-
-~~~sh
-sudo systemctl enable --now ekit-setting.socket     # with Apache: also ekit-web (above) as /usr/local/sbin/ekit-web, mod_cgid
-~~~
+off until `ekit-setting.socket` is enabled, because everyone who reaches the page can then change them, for all viewers.
 
 The web server only hands the request over; `ekit-setting` takes the values above and nothing else, writes them to
 `/etc/ekit/PORT.conf` and restarts the monitor (its counters start again, the recording stays). `GAP` follows the baud rate and the length of a
@@ -1564,9 +1638,19 @@ a frame needs a gap of about 6 characters behind it (9600: 6 ms); with the 3.5 c
 every second: add `env=!ekit_data` to the `CustomLog` line of Apache to keep these requests out of the log.
 `ekit-monitor@` starts `ekit-rxfifo@` for the FIFO level; it is for the PL011 UARTs (`ttyAMAn`) and does nothing for others.
 
-A port can have a fixed name, a link made by udev, in place of `ttyUSB0`, which changes with the order of plugging in:
-`SUBSYSTEM=="tty", ENV{ID_SERIAL_SHORT}=="FT00XXXX", SYMLINK+="usb_a"` in `/etc/udev/rules.d/61-ekit-usb.rules` (after
-`60-serial.rules`), then `install.sh usb_a ...` and `ekit-monitor@usb_a`. Only letters, digits and `_` in the name.
+#### Which ports are monitored
+
+They can be chosen on the page as well, with the button "Devices" (#34; the same socket): every port with
+an `/etc/ekit/PORT.conf` (one `install.sh` for each) is in the list. At most 4 at the same time, 3 of them UARTs of the
+Raspberry Pi (`MAX=4`, `UARTS=3`; other numbers in `/etc/ekit/limits`). The choice is kept after a reboot.
+
+UART4 of a Pi 4 (`ttyAMA4`, GPIO8 / 9, pins 24 / 21) has the pins of SPI0. With `install.sh ttyAMA4 ...` the service
+`ekit-uart4` gives them to UART4 while `ttyAMA4` is monitored and back to SPI0 when it is not, without a reboot: no `dtoverlay=uart4` in
+`config.txt`, `dtparam=spi=on` stays. While a program or a driver of the kernel uses SPI0, `ttyAMA4` cannot be chosen.
+**Never wire an SPI device and the bus to be monitored to these pins at the same time.** `dtoverlay uart4` by hand while SPI0 is on leaves
+GPIO8 taken in the kernel until the next reboot.
+
+#### USB serial converters as a port
 
 A USB serial converter can be a port too: `install.sh ttyUSB0 9600,none,one,GAP=3,cpu=3 gentoo`. It gives the data every
 1 ms at best (`lowlat`), so the gaps between the frames must be a few ms. Pi 4B, FT232B, TX - RX, frames received right:

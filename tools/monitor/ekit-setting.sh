@@ -1,11 +1,69 @@
 #!/bin/sh
 # ekit-setting: the line settings of a monitor chosen on the web page (#33), run by ekit-setting.socket as root
 # stdin: "PORT BAUD PARITY STOP", e.g. "ttyAMA5 9600 even 1"; stdout: "ok ..." or "error: ..."
+#        "PORT on" / "PORT off": monitor this port or not, now and after a reboot (#34); "list": the ports (JSON)
+# At most MAX monitors, UARTS of them on UARTs of the Raspberry Pi (ttyAMA): set in /etc/ekit/limits
 # Only the values below; it changes SETTING in /etc/ekit/PORT.conf (the file must be there) and restarts a running monitor.
 set -f
 dir=${EKIT_DEFS:-/etc/ekit}
 no() { echo "error: $1"; exit 0; }
 set -- $(head -c 100 | tr -c 'A-Za-z0-9_\n' ' ' | head -n 1)
+MAX=4 UARTS=3
+[ -f "$dir/limits" ] && for l in $(grep -E '^(MAX|UARTS)=[0-9]+$' "$dir/limits"); do eval "$l"; done
+lock() { exec 9> "${EKIT_LOCK:-/run/ekit-setting.lock}" && flock -w 5 9 || no "busy"; }
+model() { tr '\0' ' ' < /proc/device-tree/compatible 2> /dev/null; }
+ports() { for f in "$dir"/*.conf; do f=${f##*/}; echo "${f%.conf}"; done; }
+used() { systemctl is-enabled -q "ekit-monitor@$1" 2> /dev/null || systemctl is-active -q "ekit-monitor@$1"; }
+if [ $# = 1 ] && [ "$1" = list ]; then
+    set +f; all=$(ports); set -f
+    case $(model) in *bcm2711*) pi4=y ;; *) pi4= ;; esac
+    sep=
+    printf 'ok {"max":%d,"uarts":%d,"ports":[' "$MAX" "$UARTS"
+    for p in $all; do
+        on=0; used "$p" && on=1
+        there=0; [ -c "/dev/$p" ] && there=1
+        rx=; share=
+        [ -n "$pi4" ] && case $p in ttyAMA2) rx="GPIO1 28" ;; ttyAMA3) rx="GPIO5 29" ;; ttyAMA4) rx="GPIO9 21" share=SPI0 ;; ttyAMA5) rx="GPIO13 33" ;; esac
+        printf '%s{"name":"%s","on":%d,"there":%d,"rx":"%s","share":"%s"}' "$sep" "$p" $on $there "$rx" "$share"
+        sep=,
+    done
+    echo ']}'
+    exit 0
+fi
+if [ $# = 2 ]; then
+    port=$1
+    [ -f "$dir/$port.conf" ] || no "no such port"
+    lock
+    case $2 in
+    on)
+        set +f; all=$(ports); set -f
+        n=1 u=0
+        case $port in ttyAMA*) u=1 ;; esac
+        for p in $all; do
+            [ "$p" != "$port" ] && used "$p" || continue
+            n=$((n + 1))
+            case $p in ttyAMA*) u=$((u + 1)) ;; esac
+        done
+        [ $n -le "$MAX" ] || no "at most $MAX monitors"
+        [ $u -le "$UARTS" ] || no "at most $UARTS UARTs of the Raspberry Pi"
+        if [ "$port" = ttyAMA4 ] && [ -e /etc/systemd/system/ekit-uart4.service ] && ! systemctl start ekit-uart4 2> /dev/null; then
+            why=$(journalctl -u ekit-uart4 -n 5 -o cat 2> /dev/null | sed -n 's/^ekit-uart4: //p' | tail -n 1)
+            systemctl reset-failed ekit-uart4 2> /dev/null
+            no "${why:-UART4 did not start}"
+        fi
+        systemctl enable --now "ekit-monitor@$port" 2> /dev/null || no "cannot start the monitor" ;;
+    off)
+        systemctl disable --now "ekit-monitor@$port" 2> /dev/null || no "cannot stop the monitor"
+        systemctl stop "ekit-rxfifo@$port"
+        if [ "$port" = ttyAMA4 ] && [ -e /etc/systemd/system/ekit-uart4.service ]; then
+            systemctl stop ekit-uart4
+            [ ! -e /run/ekit-uart4 ] || no "$(journalctl -u ekit-uart4 -n 5 -o cat 2> /dev/null | sed -n 's/^ekit-uart4: //p' | tail -n 1) (the monitor is off)"
+        fi ;;
+    *) no "on, off" ;;
+    esac
+    echo "ok $port $2"
+    exit 0
+fi
 [ $# = 4 ] || no "PORT BAUD PARITY STOP"
 port=$1 baud=$2 parity=$3
 conf=$dir/$port.conf
@@ -20,7 +78,7 @@ auto() {
     char=10; [ "$2" = none ] || char=11; [ "$3" = one ] || char=$((char + 1))
     case $port in
     ttyAMA*)
-        left=1; tr '\0' ' ' < /proc/device-tree/compatible 2> /dev/null | grep -q 'bcm271[12]' && left=3
+        left=1; model | grep -q 'bcm271[12]' && left=3
         n=$(((left * char + 32) * 10700 / $1 + 1)) ;;
     *)  n=$((3 * char * 10000 / $1 + 1)); [ $n -ge 20 ] || n=20 ;;
     esac
@@ -28,7 +86,7 @@ auto() {
 }
 gap=$(auto "$baud" "$parity" "$stop")
 [ -n "$gap" ] || no "baud: 1200, 9600, 19200, 38400"
-exec 9> "${EKIT_LOCK:-/run/ekit-setting.lock}" && flock -w 5 9 || no "busy"
+lock
 old=$(sed -n 's/^SETTING=//p' "$conf" | tail -n 1)
 rest= was= wasp=odd wass=one oldgap=
 IFS=,

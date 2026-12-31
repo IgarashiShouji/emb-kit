@@ -8,7 +8,7 @@
  *   /ekit/data/NAME.json         /run/ekit
  *   /ekit/rec/NAME.json  /ekit/rec/NAME.SECONDS.jsonl     /run/ekit/rec
  *   /ekit/defs/NAME.regs         /etc/ekit
- * POST /ekit/setting "NAME BAUD PARITY STOP" with the header "X-Ekit: 1" (so no page of another site can send it):
+ * POST /ekit/setting "NAME BAUD PARITY STOP" (or "NAME on", "NAME off", "list": ekit-setting.sh) with the header "X-Ekit: 1" (so no page of another site can send it):
  *   handed to ekit-setting.socket (#33), its answer comes back. Under Apache this program does only that, as a CGI program.
  * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
  */
@@ -137,7 +137,7 @@ static char * load(const char * file, size_t * len)
 static const char * setting(const char * body, size_t len, char * reply, size_t size)
 {
     struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = EKIT_SET };
-    struct timeval limit = { 4, 0 };
+    struct timeval limit = { 9, 0 };
     size_t n = 0;
     ssize_t r;
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -159,7 +159,8 @@ static const char * setting(const char * body, size_t len, char * reply, size_t 
     return strncmp(reply, "ok", 2) ? "400 Bad Request" : "200 OK";
 }
 
-#define BODY_MAX 100
+#define BODY_MAX  100
+#define REPLY_MAX 4096
 /* the length of the body of a POST; -1: none or too long */
 static long body_len(const char * n)
 {
@@ -186,7 +187,7 @@ static int complete(const struct conn * c)
 
 static void post(struct conn * c)
 {
-    char reply[256];
+    char reply[REPLY_MAX];
     long n = body_len(header(c->req, "\r\nContent-Length:"));
     const char * own = header(c->req, "\r\nX-Ekit:");
     if(strncmp(c->req, "POST /ekit/setting ", 19)) { answer(c, "404 Not Found", "text/plain", "", "", 0, 0); return; }
@@ -199,7 +200,7 @@ static void post(struct conn * c)
 /* under Apache: ScriptAlias /ekit/setting */
 static int cgi(void)
 {
-    char body[BODY_MAX], reply[256] = "";
+    char body[BODY_MAX], reply[REPLY_MAX] = "";
     const char * method = getenv("REQUEST_METHOD"), * own = getenv("HTTP_X_EKIT"), * status;
     long n = body_len(getenv("CONTENT_LENGTH"));
     if(!method || strcmp(method, "POST")) { status = "405 Method Not Allowed"; }

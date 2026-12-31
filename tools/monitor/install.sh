@@ -22,6 +22,12 @@ install -m 644 "$here/ekit.tmpfiles" /etc/tmpfiles.d/ekit.conf
 # cpu=N: the kernel hands the received data over in a workqueue: keep it on that CPU too, else a loaded system delays it
 cpu=$(sed -n 's/.*[=,]cpu=\([0-9][0-9]*\).*/\1/p' "/etc/ekit/$port.conf")
 [ -z "$cpu" ] || printf 'w /sys/devices/virtual/workqueue/cpumask - - - - %x\n' $((1 << cpu)) >> /etc/tmpfiles.d/ekit.conf
+# UART4 of a Pi 4 shares its pins with SPI0: switched while the system runs (#34)
+if [ "$port" = ttyAMA4 ] && tr '\0' ' ' < /proc/device-tree/compatible | grep -q bcm2711; then
+    install -m 755 "$here/ekit-uart4.sh" /usr/local/sbin/ekit-uart4
+    install -m 644 "$here/ekit-uart4.service" /etc/systemd/system/
+    for u in monitor rxfifo; do install -D -m 644 "$here/ekit-uart4.dropin" "/etc/systemd/system/ekit-$u@ttyAMA4.service.d/uart4.conf"; done
+fi
 systemd-tmpfiles --create /etc/tmpfiles.d/ekit.conf
 systemctl daemon-reload
 echo "installed: /etc/ekit/$port.conf: $(cat "/etc/ekit/$port.conf")"

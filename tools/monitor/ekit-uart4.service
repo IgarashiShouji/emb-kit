@@ -1,0 +1,9 @@
+# GPIO8 / 9 of a Raspberry Pi 4 as UART4 while a monitor uses ttyAMA4, else SPI0 (#34)
+[Unit]
+Description=UART4 in place of SPI0 (ekit)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ekit-uart4 start
+ExecStop=/usr/local/sbin/ekit-uart4 stop
