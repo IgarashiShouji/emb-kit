@@ -602,16 +602,22 @@ class Publisher
     File.rename(@tmp, path)
   end
 
-  # the ports with a file, for the web page
-  def index
+  # the ports with a file, for the web page; looked at again every 2 s: monitors that start at the same
+  # time do not see the file of each other yet
+  def index(now = Time.now.to_f)
+    return if @indexed && (now - @indexed).abs < 2
+    @indexed = now
     names = Dir.entries(@dir).select { |n| n =~ /\A[^.].*\.json\z/ && 'index.json' != n }.map { |n| n[0...-5] }
-    put("#{@dir}/index.json", '[' + (names | [@name]).sort.map { |n| json_str(n) }.join(',') + "]\n")
+    text  = '[' + (names | [@name]).sort.map { |n| json_str(n) }.join(',') + "]\n"
+    path  = "#{@dir}/index.json"
+    put(path, text) unless File.exist?(path) && text == File.open(path, 'r') { |f| f.read }
   end
 
   # the port cannot be opened
   def wait(message, by)
     put(@path, "{\"version\":1,\"state\":\"wait\",#{@head},\"epoch\":#{Time.now.to_i},\"message\":#{json_str(message)}," +
                "\"by\":#{json_str(by)}}\n")
+    index
   end
 
   def frame(mon)
@@ -628,6 +634,7 @@ class Publisher
   # called 4 times a second
   def tick(mon, force = false)
     now = Time.now.to_f
+    index(now)
     return if !force && @written == mon.total && (now - @time).abs < HEART
     count  = [:frames, :request, :response, :write, :exception, :crc, :other].map { |k| "\"#{k}\":#{mon.count[k]}" }
     ranges = mon.ranges.values.sort_by { |r| [:ir == r.kind ? 0 : 1, r.slave, r.start, r.count] }.map { |r| range(r) }
