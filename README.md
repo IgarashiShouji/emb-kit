@@ -1773,9 +1773,11 @@ With a USB camera (UVC, MJPEG) the time line page shows what the device looked l
 pictures of the last seconds in RAM, follows the recordings of all the monitored ports, and saves the pictures from 5 s before to 5 s
 after a CRC error, an exception, a request without an answer, a register value that meets a condition (`-R`), or a frame that matches a regular expression (`-P`). A "CRC error" that is only two or more whole frames joined is left out.
 
-A request has no answer when the next request comes in its place, when the answer is later than 1 s, or when nothing comes any more.
+A request has no answer when the next request comes in its place, when the answer starts later than 1 s after the end of the request, or when nothing comes any more.
+The time of the request on the line is taken from its length and the baud rate (#37): a write of 123 registers takes 2.3 s at 1200 bps. In recordings of a
+monitor before 1.00.50, which do not have the baud rate, the 1 s counts from the start of the request.
 Not counted: a broadcast (slave 0), a damaged or unknown frame in place of the answer, function codes other than 03, 04, 06 and 16. A
-write FC06 that is sent again within 1 s looks like its echo and is not found. The time line marks these requests as well ("no answer", always with 1 s).
+write FC06 that is sent again within 1 s looks like its echo and is not found. The time line marks these requests as well ("no answer", always with 1 s after the request; `-w` is for the pictures only).
 
 ```sh
 gcc -O2 -o ekit-cam tools/monitor/ekit-cam.c && sudo install -m 755 ekit-cam /usr/local/sbin/ekit-cam

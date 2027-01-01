@@ -2,9 +2,10 @@
 // the frames of several ports of examples/modbus_monitor.rb in one order of time (#32), for timeline.html
 const DEFS = typeof require !== 'undefined' ? require('./regdefs.js') : { RegDefs, HartDefs, hartFrame, hartAnswer };
 
-// s: an answer later than this is none; QUIET more when no frame comes at all (as in ekit-cam.c)
+// s: an answer later than this after the end of the request is none (as in ekit-cam.c): r.t is the start of a frame, so the time the request takes
+// on the line is added, 11 bits a byte (123 registers at 1200 bps: 2.3 s). QUIET more when no frame comes at all
 const WAIT = 1, QUIET = 4, HART_WAIT = 4;     // HART: a request of 1200 bps alone can take 2.5 s
-const late = r => r.hart ? HART_WAIT : WAIT;
+const late = (p, r) => r.hart ? HART_WAIT : WAIT + (p.baud ? r.hex.length / 2 * 11 / p.baud : 0);
 class Timeline {
   constructor(keep = 2000) { this.keep = keep; this.ports = {}; this.rows = []; }   // keep: rows of each port
   port(name) { return this.ports[name] ||= { id: null, seq: 0, req: {}, known: new Map(), defs: new DEFS.RegDefs(''), hart: new DEFS.HartDefs('') }; }
@@ -25,6 +26,7 @@ class Timeline {
   add(name, d) {
     const p = this.port(name), id = d.pid + ':' + d.start, fresh = p.id === null;
     if (p.id !== id) { p.id = id; p.seq = 0; p.req = {}; p.open = null; }
+    p.baud = +(/^\d+/.exec(d.setting || '') || [0])[0];            // 0: not known (a recording from before 1.00.50)
     const list = d.frames.filter(f => f[0] > p.seq);
     if (!list.length) { this.quiet(name, d.epoch); return 0; }
     // the file has the last 200 frames only: frames that were gone before they were read are told
@@ -43,13 +45,13 @@ class Timeline {
   answer(p, r) {
     if (r.op === 'burst' || r.hart === 'noise') return;        // HART: sent without a request; a wrong byte where the carrier starts
     const o = p.open, ask = r.op === 'request' || r.op === 'write';
-    if (o && (ask || (r.op && r.slave === o.slave && r.t - o.t > late(o)))) o.noans = o.err = true;
+    if (o && (ask || (r.op && r.slave === o.slave && r.t - o.t > late(p, o)))) o.noans = o.err = true;
     // the echo of a write FC06 that was joined with the frame before it (a CRC error) looks like the write
     p.open = ask && (r.hart || r.slave !== 0) && !(p.tail && r.hex === p.tail) ? r : null;
     p.tail = r.err && !r.op && r.hex.length > 16 ? r.hex.slice(-16) : '';
   }
   // no frame came up to now (s)
-  quiet(name, now) { const p = this.port(name), o = p.open; if (o && now > o.t + late(o) + QUIET) { o.noans = o.err = true; p.open = null; } }
+  quiet(name, now) { const p = this.port(name), o = p.open; if (o && now > o.t + late(p, o) + QUIET) { o.noans = o.err = true; p.open = null; } }
   // the text of a file of --rec (NAME.SECONDS.jsonl); the last line can be cut off: it is being written
   addRecord(name, text) {
     let id = this.port(name).run || { pid: 0, start: 0 }, frames = [], n = 0;

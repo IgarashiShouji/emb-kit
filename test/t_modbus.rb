@@ -110,7 +110,7 @@ if Dir.exist?('/proc/self')
   test('--rec: the list of the files', /\A\{"version":1,"minutes":5,"files":\[\d+(,\d+)?\]\}\n\z/) { list }
   secs = list[/\[.*\]/].delete('[]').split(',')
   text = secs.map { |s| File.open("#{rec}/#{file[0...-5]}.#{s}.jsonl") { |f| f.read } }.join
-  test('--rec: two runs: both kept, each with its start', [2, 2, 2]) { [/^\{"pid":\d+,"start":\d+\}$/, /^\[1,/, /^\[10,"[^"]+","response FC10","[0-9A-F]+",\d+\.\d{6}\]$/].map { |r| text.split("\n").select { |l| l =~ r }.size } }
+  test('--rec: two runs: both kept, each with its start', [2, 2, 2]) { [/^\{"pid":\d+,"start":\d+,"setting":"[^"]*"\}$/, /^\[1,/, /^\[10,"[^"]+","response FC10","[0-9A-F]+",\d+\.\d{6}\]$/].map { |r| text.split("\n").select { |l| l =~ r }.size } }
   old  = "#{rec}/#{file[0...-5]}.#{secs[0].to_i - 600}.jsonl"
   File.open(old, 'w') { |f| f.write("x\n") }
   mb_run("-r #{log} -p #{dir} --rec 5")

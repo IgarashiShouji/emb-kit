@@ -672,7 +672,7 @@ def json_str(s)
 end
 
 # --rec: all the frames in files of a minute, the oldest deleted (DIR/rec is in RAM on a Raspberry Pi: tools/monitor).
-# A line of a file: [number, "date", "kind", "hex", seconds], or {"pid":..,"start":..} where a monitor starts to write.
+# A line of a file: [number, "date", "kind", "hex", seconds], or {"pid":..,"start":..,"setting":".."} where a monitor starts to write.
 # A frame can be in the file of the minute after its own (written once a second).
 class Recorder
   def initialize(dir, name, id, min, mb)
@@ -740,7 +740,7 @@ class Publisher
     @head    = "\"port\":#{json_str(dev)},\"setting\":#{json_str(setting)},\"mode\":\"#{mode}\",#{protocol ? "\"protocol\":\"#{protocol}\"," : ''}\"pid\":#{Process.pid}," +
                "\"start\":#{Time.now.to_i}"
     min, mb  = (keep || '0').split(',').map { |n| n.to_i }
-    @rec     = 0 < min ? Recorder.new(dir, @name, @head[/"pid".*/], min, mb || 32) : nil
+    @rec     = 0 < min ? Recorder.new(dir, @name, "#{@head[/"pid".*/]},\"setting\":#{json_str(setting)}", min, mb || 32) : nil
     @lines   = []
     @written = -1
     @time    = 0

@@ -5,7 +5,7 @@
  * -b, -a: seconds before and after the problem (5, 5)   -f: pictures kept a second (15)   -i: s from the end of one event to the next (30)
  * -m: MB of all events, the oldest are deleted (300)    -n: end after COUNT events       -r: the recording of the monitors (/run/ekit/rec)
  * -t: what is a problem. noanswer: a request (its time is that of the problem) and then the next request, no frame, or its answer later than
- *   -w seconds (1). Not: a broadcast (slave 0), a damaged or unknown frame in between, function codes that the monitor does not know.
+ *   -w seconds (1) after its end. Not: a broadcast (slave 0), a damaged or unknown frame in between, function codes that the monitor does not know.
  * -R PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION: a register (HR, IR; S: the slave) whose value starts to meet the condition is a problem too
  *   (at most 32 of them; no blanks). FORMAT as in the register definitions of the page: W (the default), S, D, I, F, Q, J, V, small letters:
  *   the bytes the other way round. CONDITION: >N >=N <N <=N ==N !=N, A..B (outside of A to B, NaN too),
@@ -57,7 +57,7 @@
 struct hart { char op, addr[12]; int cmd, n, nst; uint8_t st[2], d[256]; char body[1100]; };     /* op: q request, r response, b burst, 0: none; body: hex without preamble and check byte */
 struct state { char key[20]; int known, was; uint32_t bits; uint16_t w[4]; };
 struct pic  { double t; size_t n, cap; uint8_t * p; };
-struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100], tail[17]; int fc, slave, start, count; char req[17], wr[17]; int hart; struct hart hq; };     /* t: a request without an answer yet, 0: none; fc ..: the read request just before, 0: none; hq: that of a HART port */
+struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100], tail[17]; int fc, slave, start, count; char req[17], wr[17]; int hart; struct hart hq; double baud; };     /* baud: 0: not known; t: a request without an answer yet, 0: none; fc ..: the read request just before, 0: none; hq: that of a HART port */
 struct rule { char line[LINE], name[64], port[64], text[48], cond[64]; int ir, slave, start, n, swap, known, was; char fmt, op; double v, to; uint32_t bits; uint16_t w[4]; unsigned met;
               char area, addr[12], pre[40]; int cmd, len; struct state st[HELD]; unsigned nexts; };     /* HART: area S D Q or 0, cmd -1: every one, start: the byte, len: bytes */
 struct pat  { char line[LINE], name[64], port[64], text[160]; regex_t re; char held[HELD][80]; unsigned next, met; };     /* held: port and request whose response matches */
@@ -74,7 +74,7 @@ static const char * conds = "/etc/ekit/camera.rules";
 static char        types[64];                          /* the T line of the file */
 static int         opt_crc = 1, opt_exc = 1, opt_ans = 1;
 static const char * rec = "/run/ekit/rec", * out = "/run/ekit-cam";
-static double      before = 5, after = 5, idle = 30, fps = 15, late = 1;
+static double      before = 5, after = 5, idle = 30, fps = 15, late = 1, slow;      /* slow: s of the longest request on the slowest port */
 static long        maxmb = 300;
 static int         on_crc = 1, on_exc = 1, on_ans = 1;
 static volatile sig_atomic_t quit;
@@ -114,6 +114,13 @@ static void problem(const char * port, const char * kind, const char * hex, doub
     snprintf(ev.port, sizeof ev.port, "%s", port); snprintf(ev.kind, sizeof ev.kind, "%s", kind); snprintf(ev.hex, sizeof ev.hex, "%s", hex);
 }
 
+/* s from the start of the request p->t to the latest start of its answer: the time it takes on the line counts too, 11 bits a byte */
+static double limit(const struct port * p)
+{
+    if(p->hart) { return late > HART_LATE ? late : HART_LATE; }
+    return late + (p->baud > 0 ? strlen(p->hex) / 2 * 11 / p->baud : 0);
+}
+
 static void unanswered(struct port * p)
 {
     char kind[48]; snprintf(kind, sizeof kind, "no answer %.4s", p->kind + 9);    /* "request  FC03", "write    FC06" */
@@ -125,7 +132,7 @@ static void unanswered(struct port * p)
 static void answer(struct port * p, const char * kind, const char * hex, double t)
 {
     int req = !strncmp(kind, "request", 7) || !strncmp(kind, "write", 5), ans = !strncmp(kind, "response", 8) || !strncmp(kind, "exception", 9);
-    if(p->t > 0 && (req || (ans && !strncmp(hex, p->hex, 2) && t - p->t > late))) { unanswered(p); }
+    if(p->t > 0 && (req || (ans && !strncmp(hex, p->hex, 2) && t - p->t > limit(p)))) { unanswered(p); }
     p->t = 0;
     /* a write joined with the frame before it is a CRC error to the monitor, and the echo of FC06 then the write: no answer is due to it */
     int echo = req && p->tail[0] && !strcmp(hex, p->tail);
@@ -419,7 +426,7 @@ static void hart_line(struct port * p, const char * kind, const char * hex, doub
     if(noise) { return; }                                /* a modem can give a wrong byte where the carrier starts */
     if(on_ans && h.op != 'b')
     {
-        if(p->t > 0 && (h.op == 'q' || (h.op == 'r' && !strcmp(h.addr, p->hq.addr) && t - p->t > (late > HART_LATE ? late : HART_LATE)))) { unanswered(p); }
+        if(p->t > 0 && (h.op == 'q' || (h.op == 'r' && !strcmp(h.addr, p->hq.addr) && t - p->t > limit(p)))) { unanswered(p); }
         p->t = 0; if(h.op == 'q') { p->t = t; snprintf(p->kind, sizeof p->kind, "%s", kind); snprintf(p->hex, sizeof p->hex, "%s", hex); }
     }
     if(good) { hart_values(p, &h, hex, t); hart_patterns(p, &h, hex, t); } else if(on_crc) { problem(p->name, kind, hex, t); }
@@ -473,7 +480,7 @@ static int patterns(struct port * p, const char * kind, const char * hex, double
 static void quiet(struct port * p)
 {
     char path[512]; struct stat s; double t = now(CLOCK_REALTIME);
-    if(p->t <= 0 || t < p->t + (p->hart && late < HART_LATE ? HART_LATE : late) + QUIET) { return; }
+    if(p->t <= 0 || t < p->t + limit(p) + QUIET) { return; }
     snprintf(path, sizeof path, "%s/../%.63s.json", rec, p->name);
     if(stat(path, &s) || t - s.st_mtime > 5) { p->t = 0; return; }
     unanswered(p);
@@ -487,6 +494,8 @@ static void line(struct port * p, const char * l)
     {
         char id[64]; snprintf(id, sizeof id, "%.63s", l); if(p->id[0] && strcmp(id, p->id)) { p->t = 0; p->fc = 0; p->req[0] = p->wr[0] = 0; p->hq.op = 0; }
         memcpy(p->id, id, sizeof id);
+        const char * s = strstr(l, "\"setting\":\""); p->baud = s ? atof(s + 11) : 0;      /* not there: a monitor from before 1.00.50 */
+        if(p->baud > 0 && 256 * 11 / p->baud > slow) { slow = 256 * 11 / p->baud; }
         return;
     }
     if(sscanf(l, "[%*d,\"%*[^\"]\",\"%31[^\"]\",\"%2099[0-9A-Fa-f]\",%lf]", kind, hex, &t) != 3) { return; }
@@ -503,6 +512,14 @@ static void line(struct port * p, const char * l)
         if(whole(b, n)) { joined++; return; }
     }
     problem(p->name, kind, hex, t);
+}
+
+/* the file that is there at the start: only what its monitors say of themselves (the speed) */
+static void heads(struct port * p, const char * path)
+{
+    FILE * f = fopen(path, "r"); char * l = 0; size_t cap = 0; off_t at = 0; if(!f) { return; }
+    for(ssize_t n; at < p->pos && (n = getline(&l, &cap, f)) > 0; at += n) { if(l[0] == '{') { line(p, l); } }
+    free(l); fclose(f);
 }
 
 /* read what is new in PORT.SECONDS.jsonl, whole lines only */
@@ -539,7 +556,7 @@ static void scan(int first)
         {
             for(int j = 0; j < n; j++) { if(!strcmp(f[j].name, p->name) && f[j].sec > p->sec) { p->sec = f[j].sec; } }
             char path[512]; struct stat s; snprintf(path, sizeof path, "%s/%s.%ld.jsonl", rec, p->name, p->sec);
-            p->pos = stat(path, &s) ? 0 : s.st_size;
+            p->pos = stat(path, &s) ? 0 : s.st_size; heads(p, path);
         }
     }
     for(int k = 0; k < nports; k++)
@@ -700,7 +717,7 @@ int main(int argc, char ** argv)
             for(unsigned i = head > SLOTS ? head - SLOTS : 0; i < head; i++)
             {
                 struct pic * e = &ring[i % SLOTS]; if(!e->p) { continue; }
-                if(e->t > c->t - before - after - (harts && late < HART_LATE ? HART_LATE : late) - 5) { break; }
+                if(e->t > c->t - before - after - (harts && late < HART_LATE ? HART_LATE : late) - slow - 5) { break; }
                 struct pic * n = &ring[head % SLOTS]; if(!n->p) { n->p = e->p; n->cap = e->cap; } else { free(e->p); } e->p = 0; e->cap = e->n = 0; e->t = 0;
             }
         }
