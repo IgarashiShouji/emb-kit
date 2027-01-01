@@ -1,5 +1,6 @@
 # pictures of a camera around a problem that a monitor recorded (#37): systemctl enable --now ekit-cam
 # options of ekit-cam (see the top of ekit-cam.c): CAM=... in /etc/ekit/camera, e.g. CAM=-s 1920x1080 -f 10 -t crc
+# a register value as a problem: CAM=-R ttyAMA0,HR:S1:100,F,>=25.5 (no blanks, no quotes; -R again for the next one)
 # Everyone who reaches the web page can see the pictures. They are in RAM: lost at a reboot, not when the service stops.
 [Unit]
 Description=Camera pictures around the problems of the MODBUS RTU monitors (ekit)

@@ -111,8 +111,9 @@ class RegDefs {
     return this.split(kind, slave, start, words).filter(p => p[1]).map(([, it, w]) => `${it.addr} ${it.text(w)}`).join('  ');
   }
   frames(frames) {                       // the values in each of the frames [seq, date, kind, hex]; '' for none
-    const req = {};
+    let req = {};
     return frames.map(([, , kind, hex]) => {
+      if (kind === 'CRC error' || kind === 'short') { req = {}; return ''; }   // a request can be in it: the next response may belong to that one
       const n = (i, len) => parseInt(hex.substr(i * 2, len * 2), 16), slave = n(0, 1), words = (i, c) => hex.substr(i * 2, c * 4).match(/.{4}/g) || [];
       if (/^request/.test(kind)) { req[slave] = [n(1, 1), n(2, 2), n(4, 2)]; return ''; }
       if (/^response FC0[34]/.test(kind)) {

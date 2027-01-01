@@ -15,6 +15,7 @@ class Camera {
     $('cam-img').onerror = () => { if (this.ev) { this.stop(); $('cam-at').textContent = T.camGone; } };
   }
   at(t) { return this.list.find(e => t >= e.first && t <= e.last); }          // the event with pictures of this time
+  met(r) { return this.list.some(e => e.port === r.port && Math.abs(e.time - r.t) < 1e-5); }   // the frame of an event: of a register value, no error
   name(e) { return `${stamp(e.time).slice(11)} ${e.port} ${e.kind.replace(/ +/g, ' ')}${e.more ? ` (${T.camMore(e.more)})` : ''}`; }
   // without a camera there is no events.json: asked again once a minute
   async poll() {

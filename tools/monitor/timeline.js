@@ -62,7 +62,10 @@ class Timeline {
     const words = (i, c) => hex.substr(i * 2, c * 4).match(/.{4}/g) || [];
     const r = { port: name, t: this.time(f), seq, date, kind, hex, dir: '', op: '', vals: [], err: false, raw: false };
     const m = /^(request|response|write|exception) +FC(\w\w)/.exec(kind);
-    if (!m) { r.raw = true; r.err = kind === 'CRC error'; return r; }
+    if (!m) {                            // damaged: a request can be in it (two frames joined), the next response may belong to that one
+      r.raw = true; r.err = kind === 'CRC error'; if (r.err || kind === 'short') p.req = {};
+      return r;
+    }
     const fc = parseInt(m[2], 16), slave = n(0, 1);
     r.slave = slave; r.fc = m[2]; r.op = m[1]; r.dir = m[1] === 'request' || m[1] === 'write' ? '>' : '<';
     if (m[1] === 'exception') { r.err = true; r.code = n(2, 1); delete p.req[slave]; }

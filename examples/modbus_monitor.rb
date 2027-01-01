@@ -343,8 +343,12 @@ class ModbusMonitor
   # decode a frame; returns its kind (a short text)
   def decode(hex)
     b = bytes_of(hex)
-    return 'short' if b.size < 4
-    return 'CRC error' unless bin_of(hex[0...-4]).crc16 == hex[-4..-1].upcase
+    bad = b.size < 4 ? 'short' : bin_of(hex[0...-4]).crc16 == hex[-4..-1].upcase ? nil : 'CRC error'
+    if bad                             # a request can be in it (two frames joined): the next response may belong to that one
+      @pending = {}
+      @damaged = true
+      return bad
+    end
     slave = b[0]
     fc    = b[1]
     return sprintf('exception FC%02X code %02X', fc & 0x7F, b[2]) if 0 != (fc & 0x80)
@@ -360,10 +364,12 @@ class ModbusMonitor
       end
       if 8 == b.size
         @pending[slave] = [kind, word(b, 2), word(b, 4)]
+        @damaged = false
         range(kind, slave, word(b, 2), word(b, 4))
         return sprintf('request  FC%02X', fc)
       end
-      'unknown'
+      # after a damaged frame: a response, but not known of which registers
+      @damaged && 5 + b[2] == b.size && b[2].even? ? sprintf('response FC%02X', fc) : 'unknown'
     when 0x06
       return 'response FC06' if hex == @last    # the slave echoes the request
       store(:hr, slave, word(b, 2), [word(b, 4)], hex[8, 4], true)

@@ -105,7 +105,7 @@ function draw(all) {
     const e = el('tr');
     e.append(el('td', r.date.slice(11)), el('td', last === null ? '' : delta(Math.max(0, r.t - last))));
     for (const n of ps) e.append(n === r.port ? cell(r) : el('td'));
-    if (r.err && cam.at(r.t)) { const b = el('button', T.camRow); b.onclick = () => cam.open(cam.at(r.t), r.t); e.children[ps.indexOf(r.port) + 2].firstChild.append(b); }
+    if ((r.err || cam.met(r)) && cam.at(r.t)) { const b = el('button', T.camRow); b.onclick = () => cam.open(cam.at(r.t), r.t); e.children[ps.indexOf(r.port) + 2].firstChild.append(b); }
     e.t = r.t; last = r.t;
     return e;
   });

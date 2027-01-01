@@ -1673,7 +1673,7 @@ GPIO8 taken in the kernel until the next reboot.
 
 With a USB camera (UVC, MJPEG) the time line page shows what the device looked like when a problem came (#37). `ekit-cam` keeps the
 pictures of the last seconds in RAM, follows the recordings of all the monitored ports, and saves the pictures from 5 s before to 5 s
-after a CRC error, an exception or a request without an answer. A "CRC error" that is only two or more whole frames joined is left out.
+after a CRC error, an exception, a request without an answer, or a register value that meets a condition (`-R`). A "CRC error" that is only two or more whole frames joined is left out.
 
 A request has no answer when the next request comes in its place, when the answer is later than 1 s, or when nothing comes any more.
 Not counted: a broadcast (slave 0), a damaged or unknown frame in place of the answer, function codes other than 03, 04, 06 and 16. A
@@ -1703,6 +1703,26 @@ Options in `/etc/ekit/camera`, then `sudo systemctl restart ekit-cam`; for examp
 | `-m` | `300` | MB of pictures kept, the oldest are deleted first |
 | `-t` | `crc,exception,noanswer` | what is a problem |
 | `-w` | `1` | seconds after which an answer is too late (`noanswer`) |
+| `-R` | none | a register whose value starts to meet a condition is a problem too, see below; up to 32 times |
+
+`-R PORT,REGISTER[,FORMAT[,swap]],CONDITION`, without blanks and quotes, for example
+
+`CAM=-R ttyAMA0,HR:S1:100,F,>=25.5 -R ttyAMA0,IR:S2:256,change`
+
+| Part | |
+|---|---|
+| `PORT` | the monitored port, as in the list of the page |
+| `REGISTER` | `HR:S1:100`, `IR:S2:0x100`: holding or input register, slave, address (that of the frame, from 0) |
+| `FORMAT` | `W` (16 bits without sign, when left out), `S` 16 bits with sign, `D` / `I` 32 bits without / with sign, `F` float, `Q` / `J` 64 bits, `V` double; small letters: the bytes the other way round; then `swap` or `swap2` as in the register definitions |
+| `CONDITION` | `>N` `>=N` `<N` `<=N` `==N` `!=N`, or `change` |
+
+- The pictures are those around the frame with which the value starts to meet the condition (read, or written with FC06 or FC16). Not again
+  before it was out of the condition once; `change`: every change. The first value after the start of `ekit-cam` is no problem.
+- Only values that the master reads or writes are seen, at the time of that frame. One that was joined with another frame, or that came
+  after a damaged one, is left out: the next reading counts.
+- A value that changes all the time keeps the pictures of other problems away (`-i`). Only the conditions, no errors: `-t none -R ...`.
+- On the page the line of that frame has the button "picture" too. A condition that is not understood stops `ekit-cam`:
+  `journalctl -u ekit-cam` tells which one.
 
 - **Everyone who can open the page can see the pictures** (it has no password): aim the camera at the device only.
 - The pictures are in `/run/ekit-cam` (RAM, nothing on the SD card) and are lost at a reboot. An event at 1280x720 with 150 pictures

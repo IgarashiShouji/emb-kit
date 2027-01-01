@@ -73,6 +73,15 @@ out = mb_run("-r #{raw} -f \"HR:0 a4 text\" -f \"HR:2 Q big\"")
 test('a4: not UTF-8', /^    0-1 text: "\.\.A" \(a4\)$/) { out[0] }
 test('Q: 2 ** 64 - 2', /^    2-5 big: 18446744073709551614 \(Q\)$/) { out[0] }
 
+# the response 1 joined with the request 2 (a CRC error): the response 2 has as many registers, but is not that of the request 1 (#37)
+mix = t_write('mb-mix.log', [mb_frame('010300640001'), mb_frame('0103020001') + mb_frame('010300C80001'), mb_frame('0103020009'),
+                             mb_frame('010300640001'), mb_frame('0103020002'), mb_frame('0103020003')].join("\n") + "\n")
+File.delete(t_work('mb-mix.out')) if File.exist?(t_work('mb-mix.out'))
+out = mb_run("-r #{mix} -l #{t_work('mb-mix.out')}")
+logged = File.open(t_work('mb-mix.out')) { |f| f.read }
+test('a response after a joined frame: not of the request before it', ->(r) { !r[0].include?('0009') && r[1].include?('100 .. 100 (1): 0002') }) { [mb_run("-r #{mix} -c 3")[0], out[0]] }
+test('it is still a response; one without a request is not', %w[request CRC response request response unknown]) { logged.scan(/(request|CRC|response|unknown)/).flatten }
+
 # errors: the file and the line
 bad = t_write('mb-bad.txt', "HR:0 F\nHR:x F\n")
 test('bad address: file:line, status 1', ->(r) { r[1] == 1 && r[0].include?("#{bad}:2: the register") }) { mb_run("-r #{log} -d #{bad}") }
