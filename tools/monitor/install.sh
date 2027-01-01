@@ -32,7 +32,7 @@ sed "s/@USER@/$user/" "$here/ekit-cam.service" > /etc/systemd/system/ekit-cam.se
 systemd-tmpfiles --create /etc/tmpfiles.d/ekit.conf
 systemctl daemon-reload
 echo "installed: /etc/ekit/$port.conf: $(cat "/etc/ekit/$port.conf")"
-echo "start:  systemctl enable --now ekit-monitor@$port"
+echo "start:  \"Devices\" on the page, or systemctl start ekit-monitor@$port (enable --now: at each boot too)"
 echo "web:    copy $here/ekit.apache.conf into the configuration of Apache, or without Apache"
 echo "        (/usr/local/sbin/ekit-web, see the README): systemctl enable --now ekit-web"
 echo "        baud rate, parity, stop bits from the page, for everyone who reaches it: systemctl enable --now ekit-setting.socket"

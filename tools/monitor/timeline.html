@@ -30,6 +30,7 @@ dialog { width:min(860px,96vw); max-height:92dvh; background:var(--panel); color
 #cond p { margin:6px 0; color:var(--dim); font-size:13px; } #cond p.err { color:var(--err); white-space:pre-wrap; } #cond fieldset { min-width:0; border:1px solid var(--line); border-radius:4px; margin:10px 0; padding:8px; } #cond fieldset div { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0; }
 #cond-list div { display:flex; flex-wrap:wrap; gap:2px 12px; align-items:center; border-top:1px solid var(--line); padding:5px 2px; } #cond-list code { word-break:break-all; } #cond-list span { color:var(--dim); } #cond-list button { margin-left:auto; } #cond .num { width:8em; } #cond select { max-width:100%; } #cond .wide { flex:1; min-width:14em; font-family:ui-monospace, monospace; } #cond-bits label { font:12px ui-monospace, monospace; text-align:center; } #cond-bits input { display:block; }
 .bar { display:flex; gap:8px; margin-top:8px; } .bar span { margin-right:auto; } #dev-dlg p { margin:4px 0; color:var(--dim); font-size:13px; } #dev-dlg p.err { color:var(--err); } #dev-count { font-weight:normal; color:var(--dim); margin-left:12px; } #dev-count.err { color:var(--err); }
+#dev-auto { display:block; margin:10px 2px; } button:disabled { opacity:.45; cursor:default; } #idle { padding:60px 20px; text-align:center; } #idle button { padding:6px 24px; }
 #dev-list label { display:flex; flex-wrap:wrap; gap:2px 10px; padding:6px 2px; border-top:1px solid var(--line); } #dev-list span { color:var(--dim); } #dev-list b { min-width:6em; } #dev-list .changed b { color:var(--warn); }
 .port { display:inline-flex; gap:6px; align-items:center; margin-right:16px; } .port a { color:var(--dim); } #ports { display:flex; flex-wrap:wrap; gap:4px 0; }
 .q-lost { stroke:var(--warn); stroke-dasharray:5 4; } #seq g:hover .q-arrow { stroke-width:3; }
@@ -38,36 +39,36 @@ dialog { width:min(860px,96vw); max-height:92dvh; background:var(--panel); color
 <body>
 <header><h1 id="title"></h1><a href="index.html" id="back"></a><select id="mode"><option value="table"></option><option value="seq"></option></select><span id="ports"></span><button id="devs"></button><span id="set-info" role="status"></span><label><input type="checkbox" id="only"> <span id="t-only"></span></label><label><input type="checkbox" id="hex"> <span id="t-hex"></span></label><button id="pause"></button><button id="clear"></button><span id="info" role="status"></span></header>
 <header id="rec"><b id="t-rec"></b><input type="datetime-local" step="1" id="from"><select id="len"></select><button id="show"></button><button id="prev">◀</button><button id="next">▶</button><button id="live" hidden></button><button id="csv"></button><button id="svg" hidden></button><button id="cam-open" hidden></button><button id="cond-open" hidden></button><span id="rec-info" role="status"></span></header>
-<div id="main"><div id="box" tabindex="0"><div id="seq" hidden><div id="seq-head"></div><div id="seq-body"></div></div><table id="table"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+<div id="main"><div id="box" tabindex="0"><div id="idle" hidden><p id="t-idle"></p><button id="idle-go"></button></div><div id="seq" hidden><div id="seq-head"></div><div id="seq-body"></div></div><table id="table"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
 <aside id="cam" hidden><div><select id="cam-ev"></select><button id="cam-shut">×</button></div><img id="cam-img" alt=""><div><button id="cam-prev">◀</button><button id="cam-play"></button><button id="cam-next">▶</button><input type="range" id="cam-pos" min="0" value="0"></div><div><span id="cam-at" role="status"></span></div></aside></div>
-<dialog id="dev-dlg"><h2><b id="t-devs"></b><span id="dev-count"></span></h2><div id="dev-list"></div><p id="dev-hint"></p><p id="dev-err" class="err" role="alert"></p>
-<div class="bar"><button id="dev-cancel"></button><span></span><button id="dev-set"></button></div></dialog>
-<script src="regdefs.js?v=1.00.48"></script>
-<script src="timeline.js?v=1.00.48"></script>
-<script src="sequence.js?v=1.00.48"></script>
-<script src="camera.js?v=1.00.48"></script>
-<script src="conditions.js?v=1.00.48"></script>
+<dialog id="dev-dlg"><h2><b id="t-devs"></b><span id="dev-count"></span></h2><div id="dev-list"></div><label id="dev-auto"><input type="checkbox" id="dev-boot"> <span id="t-boot"></span></label><p id="dev-hint"></p><p id="dev-err" class="err" role="alert"></p>
+<div class="bar"><button id="dev-cancel"></button><button id="dev-stop"></button><span></span><button id="dev-set"></button></div></dialog>
+<script src="regdefs.js?v=1.00.49"></script>
+<script src="timeline.js?v=1.00.49"></script>
+<script src="sequence.js?v=1.00.49"></script>
+<script src="camera.js?v=1.00.49"></script>
+<script src="conditions.js?v=1.00.49"></script>
 <script>
 'use strict';
 // the frames of all the ports of the monitor (data/NAME.json) in one order of time, the first page; it sends only the ports to monitor, their protocol and the conditions of the camera (setting)
 const JA = { title:'時系列', own:'このブラウザの定義', ownHint:'サーバーの定義でなく、このブラウザに保存した定義を使っています（詳細表示の画面で戻せます）', cancel:'キャンセル', proto:'プロトコル', setting:'切り替えています…', set_ng:'切り替えられません', back:'詳細表示', bytes:n => `${n} バイト`, only:'変化とエラーだけ', hex:'16進も表示', pause:'一時停止', resume:'再開', clear:'消去', paused:'一時停止中（受信は続いています）', time:'時刻', delta:'前から',
-  devs:'デバイス', devSet:'この組み合わせにする', devRx:(g, n) => `RX ${g}（${n} 番ピン）`, devShare:s => `オフのとき ${s}`, devAbsent:'接続なし', devCount:(n, m, u, k) => `${n} / ${m} 本（本体の UART ${u} / ${k} 本）`,
-  devHint:'オフにすると、そのポートの受信を止めます。UART4 と SPI0 は同じピンを使います。両方の機器を同時に配線しないでください。', devBusy:'切り替えています…',
-  run:'モニタ中', stopped:'停止中', busy:'使用中', wait:'開けません', offline:'サーバーに接続できません', none:'モニタの情報がありません', request:'読み出し', response:'応答', write:'書き込み', exception:'例外', noans:'応答なし', code:'コード', ok:'書き込み完了',
+  devs:'デバイス', devSet:'この組み合わせでモニタ', devStop:'すべて停止', devBoot:'Raspberry Pi の起動時に、この組み合わせで自動で始める', devLast:'停止中（前回の組み合わせ）', idle:'モニタは停止中です。使うデバイスを選ぶと始まります。', devRx:(g, n) => `RX ${g}（${n} 番ピン）`, devShare:s => `オフのとき ${s}`, devAbsent:'接続なし', devCount:(n, m, u, k) => `${n} / ${m} 本（本体の UART ${u} / ${k} 本）`,
+  devHint:'選んだ組み合わせは覚えています。再起動した後は、自動で始めるにしない限り、ここで選ぶまで何もモニタしません。UART4 と SPI0 は同じピンを使います。両方の機器を同時に配線しないでください。', devBusy:'切り替えています…',
+  run:'モニタ中', stopped:'停止中', busy:'使用中', wait:'開けません', offline:'サーバーに接続できません', request:'読み出し', response:'応答', write:'書き込み', exception:'例外', noans:'応答なし', code:'コード', ok:'書き込み完了',
   crc:'CRC エラー', other:'その他', ask:'要求', burst:'バースト', check:'チェックサムのエラー', cutoff:'途中で切れたフレーム', noise:'フレームでないデータ', second:'セカンダリ', lost:n => `${n} フレームは取り込めませんでした`, more:(n, c) => `… 全 ${n} 個${c ? `、変化 ${c} 個` : ''}`, rows:n => `${n} 行`,
   table:'表', seq:'シーケンス図', mode:'表示の形', master:'マスター', slave:'スレーブ', svg:'SVG で保存',
   rec:'記録', show:'表示', prev:'前の時間へ', next:'次の時間へ', live:'現在に戻る', csv:'CSV で保存', from:'開始', len:'長さ', sec:n => `${n} 秒間`, min:n => `${n} 分間`, kept:(a, b) => `記録の範囲 ${a} - ${b}`, norec:'記録はありません', loading:'読み込み中', viewing:'記録を表示中（受信は続いています）', cam:n => `カメラの画像（${n} 件）`, camEv:'問題の一覧', camPos:'画像の位置', camPlay:'再生', camStop:'停止', camPrev:'前の画像', camNext:'次の画像', camShut:'画像を閉じる', camRow:'画像', camMore:n => `ほか ${n} 件`, camGone:'この画像は消されました', camAt:'問題から', cut:n => `最初の ${n} 行だけ表示（CSV には全部入ります）` };
 const EN = { title:'Time line', own:'definitions of this browser', ownHint:'The definitions saved in this browser are in use, not those of the server (back to those: Details)', cancel:'Cancel', proto:'protocol', setting:'changing…', set_ng:'not changed', back:'Details', bytes:n => `${n} bytes`, only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
-  devs:'Devices', devSet:'Use these', devRx:(g, n) => `RX ${g} (pin ${n})`, devShare:s => `${s} while off`, devAbsent:'not there', devCount:(n, m, u, k) => `${n} / ${m} (UARTs of the Pi ${u} / ${k})`,
-  devHint:'Off: nothing is received on that port. UART4 and SPI0 use the same pins: do not wire both devices at the same time.', devBusy:'changing…',
-  run:'monitoring', stopped:'stopped', busy:'in use', wait:'cannot open', offline:'cannot reach the server', none:'no monitor data', request:'read', response:'response', write:'write', exception:'exception', noans:'no answer', code:'code', ok:'written',
+  devs:'Devices', devSet:'Monitor these', devStop:'Stop all', devBoot:'Start with these when the Raspberry Pi starts', devLast:'stopped (the last choice)', idle:'Nothing is monitored now. Choose the devices to start.', devRx:(g, n) => `RX ${g} (pin ${n})`, devShare:s => `${s} while off`, devAbsent:'not there', devCount:(n, m, u, k) => `${n} / ${m} (UARTs of the Pi ${u} / ${k})`,
+  devHint:'The choice is remembered. After a reboot nothing is monitored until it is chosen here, unless it starts by itself. UART4 and SPI0 use the same pins: do not wire both devices at the same time.', devBusy:'changing…',
+  run:'monitoring', stopped:'stopped', busy:'in use', wait:'cannot open', offline:'cannot reach the server', request:'read', response:'response', write:'write', exception:'exception', noans:'no answer', code:'code', ok:'written',
   crc:'CRC error', other:'other', ask:'request', burst:'burst', check:'check byte error', cutoff:'cut off', noise:'no frame', second:'secondary', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows`,
   table:'Table', seq:'Sequence chart', mode:'view', master:'master', slave:'slave', svg:'Save as SVG',
   rec:'Recording', show:'Show', prev:'earlier', next:'later', live:'Back to now', csv:'Save as CSV', from:'from', len:'length', sec:n => `${n} s`, min:n => `${n} min`, kept:(a, b) => `kept: ${a} - ${b}`, norec:'nothing is recorded', loading:'loading', viewing:'showing the recording (still receiving)', cam:n => `Camera pictures (${n})`, camEv:'problems', camPos:'position', camPlay:'Play', camStop:'Stop', camPrev:'picture before', camNext:'next picture', camShut:'close the pictures', camRow:'picture', camMore:n => `${n} more`, camGone:'these pictures were deleted', camAt:'from the problem', cut:n => `only the first ${n} rows are shown (all are in the CSV)` };
 const ZH = { title:'时间线', own:'此浏览器的定义', ownHint:'正在使用保存在此浏览器中的定义，而不是服务器的定义（可在详细显示画面恢复）', cancel:'取消', proto:'协议', setting:'正在切换…', set_ng:'无法切换', back:'详细显示', bytes:n => `${n} 字节`, only:'仅显示变化和错误', hex:'同时显示十六进制', pause:'暂停', resume:'继续', clear:'清除', paused:'已暂停（仍在接收）', time:'时间', delta:'间隔',
-  devs:'设备', devSet:'使用此组合', devRx:(g, n) => `RX ${g}（引脚 ${n}）`, devShare:s => `关闭时为 ${s}`, devAbsent:'未连接', devCount:(n, m, u, k) => `${n} / ${m} 个（本机 UART ${u} / ${k} 个）`,
-  devHint:'关闭后，该端口不再接收。UART4 和 SPI0 使用相同的引脚，请勿同时连接两个设备。', devBusy:'正在切换…',
-  run:'监视中', stopped:'已停止', busy:'被占用', wait:'无法打开', offline:'无法连接服务器', none:'没有监视数据', request:'读取', response:'响应', write:'写入', exception:'异常', noans:'无响应', code:'代码', ok:'写入完成',
+  devs:'设备', devSet:'监视此组合', devStop:'全部停止', devBoot:'树莓派启动时自动监视此组合', devLast:'已停止（上次的组合）', idle:'目前没有监视。选择设备后开始。', devRx:(g, n) => `RX ${g}（引脚 ${n}）`, devShare:s => `关闭时为 ${s}`, devAbsent:'未连接', devCount:(n, m, u, k) => `${n} / ${m} 个（本机 UART ${u} / ${k} 个）`,
+  devHint:'所选组合会被记住。重新启动后，除非设为自动开始，否则在此选择之前不进行监视。UART4 和 SPI0 使用相同的引脚，请勿同时连接两个设备。', devBusy:'正在切换…',
+  run:'监视中', stopped:'已停止', busy:'被占用', wait:'无法打开', offline:'无法连接服务器', request:'读取', response:'响应', write:'写入', exception:'异常', noans:'无响应', code:'代码', ok:'写入完成',
   crc:'CRC 错误', other:'其他', ask:'请求', burst:'突发', check:'校验和错误', cutoff:'不完整的帧', noise:'非帧数据', second:'第二主站', lost:n => `${n} 帧未能读入`, more:(n, c) => `… 共 ${n} 个${c ? `，变化 ${c} 个` : ''}`, rows:n => `${n} 行`,
   table:'表格', seq:'时序图', mode:'显示方式', master:'主站', slave:'从站', svg:'保存为 SVG',
   rec:'记录', show:'显示', prev:'更早', next:'更晚', live:'返回当前', csv:'保存为 CSV', from:'开始', len:'长度', sec:n => `${n} 秒`, min:n => `${n} 分钟`, kept:(a, b) => `记录范围 ${a} - ${b}`, norec:'没有记录', loading:'正在读取', viewing:'正在显示记录（仍在接收）', cam:n => `相机图像（${n} 件）`, camEv:'问题列表', camPos:'图像位置', camPlay:'播放', camStop:'停止', camPrev:'上一张图像', camNext:'下一张图像', camShut:'关闭图像', camRow:'图像', camMore:n => `另有 ${n} 件`, camGone:'该图像已被删除', camAt:'距问题', cut:n => `仅显示前 ${n} 行（CSV 包含全部）` };
@@ -213,19 +214,19 @@ async function ask(body) {
 }
 // the ports to monitor (#34): the list comes from ekit-setting; those to stop go first
 let devs = null;
-$('devs').textContent = $('t-devs').textContent = T.devs; $('dev-set').textContent = T.devSet; $('dev-cancel').textContent = T.cancel; $('dev-hint').textContent = T.devHint;
+$('devs').textContent = $('t-devs').textContent = T.devs; $('dev-set').textContent = T.devSet; $('dev-cancel').textContent = T.cancel; $('dev-hint').textContent = T.devHint; $('dev-stop').textContent = T.devStop; $('t-boot').textContent = T.devBoot; $('t-idle').textContent = T.idle; $('idle-go').textContent = T.devs; $('idle-go').onclick = () => $('devs').click();
 const picked = () => [...$('dev-list').querySelectorAll('input')].map((c, i) => ({ ...devs.ports[i], want:c.checked ? 1 : 0, box:c }));
 function devState(busy) {
   const l = picked(), on = l.filter(p => p.want), u = on.filter(p => p.name.startsWith('ttyAMA')).length;
-  $('dev-count').textContent = T.devCount(on.length, devs.max, u, devs.uarts);
+  const runs = l.some(p => p.on); $('dev-count').textContent = T.devCount(on.length, devs.max, u, devs.uarts) + (runs ? '' : '  ' + T.devLast); $('dev-boot').disabled = busy; $('dev-stop').disabled = busy || !runs;
   $('dev-count').className = on.length > devs.max || u > devs.uarts ? 'err' : '';
-  $('dev-set').disabled = busy || on.length > devs.max || u > devs.uarts || !l.some(p => p.want !== p.on);
+  $('dev-set').disabled = busy || on.length > devs.max || u > devs.uarts || !(l.some(p => p.want !== p.on) || $('dev-boot').checked !== !!devs.boot);
   l.forEach(p => { p.box.disabled = busy; p.box.parentNode.className = p.want !== p.on ? 'changed' : ''; });
 }
 async function devLoad() {
-  devs = JSON.parse(await ask('list'));
+  devs = JSON.parse(await ask('list')); const runs = devs.ports.some(p => p.on); $('dev-boot').checked = !!devs.boot;      // nothing runs: the last choice
   $('dev-list').replaceChildren(...devs.ports.map(p => {
-    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = p.on; c.onchange = () => { $('dev-err').textContent = ''; devState(); };
+    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = runs ? p.on : p.last; c.onchange = () => { $('dev-err').textContent = ''; devState(); };
     l.append(c, el('b', p.name), el('span', [p.rx && T.devRx(...p.rx.split(' ')), p.share && T.devShare(p.share), !p.there && (p.share && !p.on ? '' : T.devAbsent)].filter(Boolean).join('  ')));
     return l;
   }));
@@ -235,15 +236,20 @@ $('devs').onclick = async () => {
   $('dev-err').textContent = $('dev-count').textContent = ''; $('dev-list').replaceChildren(); $('dev-set').disabled = true; $('dev-dlg').showModal();
   try { await devLoad(); } catch (x) { $('dev-err').textContent = x.message; }
 };
-$('dev-cancel').onclick = () => $('dev-dlg').close();
+$('dev-cancel').onclick = () => $('dev-dlg').close(); $('dev-boot').onchange = () => devState();
+// all off: the columns stay, for the recording
+$('dev-stop').onclick = async () => { devState(true); try { await ask('stop'); $('dev-dlg').close(); } catch (x) { $('dev-err').textContent = x.message; await devLoad().catch(() => {}); } };
 $('dev-set').onclick = async () => {
-  const l = picked().filter(p => p.want !== p.on).sort((a, b) => a.want - b.want);
+  // none wanted: as "stop all", the last choice stays; else a port of the last choice that is not wanted is forgotten too
+  const all = picked(), none = !all.some(p => p.want), auto = $('dev-boot').checked, l = none ? [] : all.filter(p => p.want ? !p.on : p.on || p.last).sort((a, b) => a.want - b.want);
   devState(true); $('dev-count').textContent = T.devBusy;
   let err = '';
+  if (none && all.some(p => p.on)) { try { await ask('stop'); } catch (x) { err = x.message; } }
   for (const p of l) {
     try { await ask(p.name + (p.want ? ' on' : ' off')); p.want ? gone.delete(p.name) : gone.add(p.name); } catch (x) { err = p.name + ': ' + x.message; }
     if (err) break;
   }
+  if (!err && auto !== !!devs.boot) { try { await ask(auto ? 'boot on' : 'boot off'); } catch (x) { err = x.message; } }
   try { await devLoad(); } catch (x) { err = err || x.message; }
   $('dev-err').textContent = err;
   if (!err) $('dev-dlg').close();
@@ -296,7 +302,7 @@ async function poll() {
     head(); draw(false);
     if (Date.now() - kept > 60000) await range();
     await cam.poll();
-    if (!names.length) { $('info').textContent = T.none; $('info').className = 'warn'; }
+    $('idle').hidden = !!names.length; if (!now.length) { $('info').textContent = names.length ? T.idle : ''; $('info').className = 'warn'; if (!names.length) $('table').hidden = $('seq').hidden = true; } else if (!on.length && !rec) $('info').className = '';
   } catch (e) { $('info').textContent = T.offline; $('info').className = 'err'; }
   setTimeout(poll, 1000);
 }

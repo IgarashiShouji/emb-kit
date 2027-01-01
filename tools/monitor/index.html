@@ -42,22 +42,22 @@ textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; backg
 </main>
 <dialog id="dlg"><h2><b id="t-defs"></b></h2><p id="defs-src"></p><textarea id="defs-text" spellcheck="false"></textarea><p id="defs-ex"></p><p id="defs-err" class="err" role="alert"></p>
 <div class="bar"><button id="defs-open"></button><button id="defs-server"></button><button id="defs-cancel"></button><button id="defs-save"></button></div><input type="file" id="defs-file" hidden></dialog>
-<script src="regdefs.js?v=1.00.48"></script>
+<script src="regdefs.js?v=1.00.49"></script>
 <script>
 'use strict';
 // the registers of one port (the first page is timeline.html): shows /run/ekit/NAME.json of examples/modbus_monitor.rb (Apache: data/); only the line settings are sent (setting, #33)
 const JA = { own:'このブラウザ', cmds:'コマンド', params:'パラメータ', val:'値', place:'位置', cCheck:'チェックサムのエラー', hdefs:'HART の定義', timeline:'時系列', ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
-  busy:'使用中', wait:'ポートを開けません', none:'モニタの情報がありません', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
+  busy:'使用中', wait:'ポートを開けません', none:'モニタは停止中です（時系列の画面の「デバイス」で始めます）', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
   addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他',
   proto:'プロトコル', baud:'速度', parity:'パリティ', stop:'ストップビット', none_:'なし (none)', even:'偶数 (even)', odd:'奇数 (odd)', set:'この設定でモニタ', setting:'設定を変えています…', set_ok:'設定しました', set_ng:'設定できません',
   defs:'レジスタ定義', value:'定義の値', open:'ファイルを開く', server:'サーバーの定義に戻す', cancel:'キャンセル', save:'保存', line:'行', srcServer:'サーバーの定義を使っています。', srcOwn:'このブラウザに保存した定義を使っています。', srcNone:'定義はありません。', hint:'保存した定義は、このブラウザだけで使われます。' };
 const EN = { own:'this browser', cmds:'Commands', params:'Parameters', val:'value', place:'place', cCheck:'check byte errors', hdefs:'HART definitions', timeline:'Time line', ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
-  busy:'in use', wait:'cannot open the port', none:'no monitor data', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
+  busy:'in use', wait:'cannot open the port', none:'nothing is monitored (to start: Devices on the time line page)', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
   addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other',
   proto:'protocol', baud:'baud rate', parity:'parity', stop:'stop bits', none_:'none', even:'even', odd:'odd', set:'Monitor with these', setting:'changing…', set_ok:'changed', set_ng:'not changed',
   defs:'Register definitions', value:'defined value', open:'Open a file', server:'Back to those of the server', cancel:'Cancel', save:'Save', line:'line', srcServer:'The definitions of the server are in use.', srcOwn:'The definitions saved in this browser are in use.', srcNone:'There are no definitions.', hint:'Saved definitions are for this browser only.' };
 const ZH = { own:'此浏览器', cmds:'命令', params:'参数', val:'值', place:'位置', cCheck:'校验和错误', hdefs:'HART 定义', timeline:'时间线', ranges:'寄存器范围', regs:'寄存器', frames:'最近的帧', pause:'暂停', resume:'继续', paused:'已暂停（仍在接收）', run:'监视中', stopped:'已停止',
-  busy:'被占用', wait:'无法打开端口', none:'没有监视数据', offline:'无法连接服务器', nodata:'尚无数据', written:'写入', slave:'从站', last:'最后更新',
+  busy:'被占用', wait:'无法打开端口', none:'目前没有监视（在时间线画面的“设备”中开始）', offline:'无法连接服务器', nodata:'尚无数据', written:'写入', slave:'从站', last:'最后更新',
   addr:'地址', hex:'十六进制', uns:'无符号', sig:'有符号', time:'时间', kind:'类型', data:'数据', cFrames:'帧', cReq:'请求', cResp:'响应', cWrite:'写入', cExc:'异常', cCrc:'CRC 错误', cOther:'其他',
   proto:'协议', baud:'波特率', parity:'校验', stop:'停止位', none_:'无 (none)', even:'偶校验 (even)', odd:'奇校验 (odd)', set:'按此设置监视', setting:'正在更改…', set_ok:'已更改', set_ng:'无法更改',
   defs:'寄存器定义', value:'定义的值', open:'打开文件', server:'恢复为服务器的定义', cancel:'取消', save:'保存', line:'行', srcServer:'正在使用服务器的定义。', srcOwn:'正在使用保存在此浏览器中的定义。', srcNone:'没有定义。', hint:'保存的定义仅在此浏览器中使用。' };
@@ -221,7 +221,7 @@ async function poll() {
     }
     if (port && defsOf !== port) await loadDefs();
     const a = port ? await get(port) : null;
-    if (!a) state(idx ? T.stopped : T.none, 'warn');
+    if (!a) state(port ? T.stopped : T.none, 'warn');
     else {
       const d = a.d;
       $('port').textContent = d.port + '  ' + d.setting; line(d.setting, d.protocol);

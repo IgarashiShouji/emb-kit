@@ -1644,7 +1644,7 @@ the table below), then start those to use now, at most 4:
 
 ~~~sh
 sudo tools/monitor/install.sh ttyAMA5 38400,none,one,GAP=1.7,cpu=3 gentoo    # Pi 4; Pi 5: ttyAMA0; Pi 2 / 3: ttyAMA0 and GAP=1.2
-sudo systemctl enable --now ekit-monitor@ttyAMA5     # the same port
+sudo systemctl start ekit-monitor@ttyAMA5            # the same port, up to the next boot; or choose it on the page ("Devices")
 sudo systemctl enable --now ekit-web                # the page, port 80
 sudo systemctl enable --now ekit-setting.socket     # only if the page may change the settings and the ports
 ~~~
@@ -1662,7 +1662,7 @@ SUBSYSTEM=="tty", ENV{ID_SERIAL_SHORT}=="FT00XXXX", SYMLINK+="usb_a"
 
 ~~~sh
 sudo udevadm control --reload && sudo udevadm trigger --action=change --subsystem-match=tty
-sudo tools/monitor/install.sh usb_a 9600,none,one,GAP=3.2,cpu=3 gentoo && sudo systemctl enable --now ekit-monitor@usb_a
+sudo tools/monitor/install.sh usb_a 9600,none,one,GAP=3.2,cpu=3 gentoo && sudo systemctl start ekit-monitor@usb_a
 ~~~
 
 **6. Check.** Reboot once and look:
@@ -1750,9 +1750,16 @@ kept in that browser. Messages of `ekit-setting` and errors in the register defi
 
 #### Which ports are monitored
 
-They can be chosen on the time line page as well, with the button "Devices" (#34; the same socket): every port with
+They are chosen on the time line page when they are used, with the button "Devices" (#34; the same socket): every port with
 an `/etc/ekit/PORT.conf` (one `install.sh` for each) is in the list. At most 4 at the same time, 3 of them UARTs of the
-Raspberry Pi (`MAX=4`, `UARTS=3`; other numbers in `/etc/ekit/limits`). The choice is kept after a reboot.
+Raspberry Pi (`MAX=4`, `UARTS=3`; other numbers in `/etc/ekit/limits`).
+
+- After a boot nothing is monitored, and the ports are free for other programs, until they are chosen. The last choice is remembered and
+  marked when the dialog is opened: one click starts it again.
+- "Stop all" ends the monitors and keeps the choice. The recording stays in RAM and on the page until it is loaded again.
+- "Start with these when the Raspberry Pi starts": the chosen ports are monitored after each boot too.
+- The choice is in `/etc/ekit/devices` (`BOOT=0` or `1`, `PORTS=...`). Without this file, as after an update, the ports that run or are enabled
+  count as chosen, and they go on starting at a boot if they did. By hand, without the page: `systemctl enable --now ekit-monitor@PORT`.
 
 UART4 of a Pi 4 (`ttyAMA4`, GPIO8 / 9, pins 24 / 21) has the pins of SPI0. With `install.sh ttyAMA4 ...` the service
 `ekit-uart4` gives them to UART4 while `ttyAMA4` is monitored and back to SPI0 when it is not, without a reboot: no `dtoverlay=uart4` in
@@ -1894,7 +1901,7 @@ A HART modem on a serial port is monitored like the other ports, and its frames 
 ~~~sh
 sudo tools/monitor/install.sh ttyUSB0 1200,odd,one,GAP=27.6,cpu=3 gentoo
 echo PROTOCOL=hart | sudo tee -a /etc/ekit/ttyUSB0.conf      # or "HART" on the page
-sudo systemctl enable --now ekit-monitor@ttyUSB0
+sudo systemctl start ekit-monitor@ttyUSB0
 ~~~
 
 - `PROTOCOL=hart` in `/etc/ekit/PORT.conf`, or the list of the port on the time line page (also on the register page); without it: MODBUS RTU. Baud rate, parity and stop bits stay: set them to those of the line.
