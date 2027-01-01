@@ -62,7 +62,7 @@ const ZH = { title:'时间线', back:'寄存器画面', only:'仅显示变化和
   rec:'记录', show:'显示', prev:'更早', next:'更晚', live:'返回当前', csv:'保存为 CSV', from:'开始', len:'长度', sec:n => `${n} 秒`, min:n => `${n} 分钟`, kept:(a, b) => `记录范围 ${a} - ${b}`, norec:'没有记录', loading:'正在读取', viewing:'正在显示记录（仍在接收）', cam:n => `相机图像（${n} 件）`, camEv:'问题列表', camPos:'图像位置', camPlay:'播放', camStop:'停止', camPrev:'上一张图像', camNext:'下一张图像', camShut:'关闭图像', camRow:'图像', camMore:n => `另有 ${n} 件`, camGone:'该图像已被删除', camAt:'距问题', cut:n => `仅显示前 ${n} 行（CSV 包含全部）` };
 const LANG = pageLang(), T = { ja:JA, zh:ZH }[LANG] || EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12, MOST = 5000;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
-const line = new Timeline(), off = new Set(), states = {};
+const line = new Timeline(), off = new Set(), states = {}, protos = {};
 let names = [], paused = false, view = [], rec = null, kept = 0;      // rec: { from, len, rows } of the recording on the screen
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('back').before(langSelect()); document.title = `${T.title} - MODBUS RTU monitor`;
 $('title').textContent = T.title; $('back').textContent = T.back; $('t-only').textContent = T.only; $('t-hex').textContent = T.hex; $('pause').textContent = T.pause; $('clear').textContent = T.clear;
@@ -196,6 +196,7 @@ async function poll() {
     names.forEach((n, i) => {
       const a = got[i], d = a && a.d;
       states[n] = !d || Math.abs(a.now - d.epoch) > 5 ? [T.stopped, 'warn'] : d.state === 'wait' ? [d.by || /busy/.test(d.message) ? T.busy : T.wait, 'warn'] : [T.run, 'ok'];
+      if (d) protos[n] = d.protocol || 'modbus';
       if (d && d.state === 'run') { line.add(n, d); if (states[n][0] === T.run) on.push(n); }
     });
     const ready = line.settled(on); if (!paused) view = ready;

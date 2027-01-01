@@ -1806,6 +1806,24 @@ The same as options: `-R PORT,REGISTER[,FORMAT[,swap]],CONDITION`, without blank
 - Any other frame counts every time it matches (within `-i` after an event there are no new pictures); the echo of a write FC06 does not.
 - Two whole frames that were joined are compared one by one, a damaged frame is not compared.
 
+**On a HART port** (#29) the register is a place in the data of a command, for example
+
+`CAM=-R hart_1,HART:A3:C200:D0,F,4..10 -R hart_1,HART:C*:S1,&0x80 -P hart_1,^0283C8`
+
+| Part of `HART:A3:C200/01:D4` | |
+|---|---|
+| `A3:` | the device: its polling address, or the 5 byte address as on the page (`A2612345678:`); left out: every device |
+| `C200` | the command; `C*`: every command |
+| `/01` | only when the data of the request starts with these bytes (hex); may be left out |
+| `D4` | the byte: `D0` .. data of a response or burst after the two status bytes, `S0` and `S1` the status bytes, `Q0` .. data of a request |
+
+- `FORMAT` also has `B` (8 bits, when left out) and `C` (8 bits with sign). Which command has what at which byte, and what the bits mean,
+  is not known to ekit: take it from the documents of the device.
+- Each device and command is compared with its own last value (`S1`: each device), so devices that answer in turn do not disturb each other.
+- `-P`: the hex digits without the preamble and the check byte, e.g. `0283C802AA55`. A response that matches counts once, as above.
+- `crc` is also a wrong check byte or a frame that was cut off; `noanswer`: after 4 s (`-w` if it is longer) or with the next request.
+  `exception` does not exist there: use a condition on a status byte.
+
 - **Everyone who can open the page can see the pictures** (it has no password): aim the camera at the device only.
 - The pictures are in `/run/ekit-cam` (RAM, nothing on the SD card) and are lost at a reboot. An event at 1280x720 with 150 pictures
   was about 24 MB, at 1920x1080 about 33 MB: set `-m` to what the Raspberry Pi has free.
@@ -1840,7 +1858,7 @@ sudo systemctl enable --now ekit-monitor@ttyUSB0
 - The modem only listens. It does not hear itself: the master or the device needs a modem of its own.
 - Two modems with the same serial number: name them after the USB port in a udev rule, e.g.
   `SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="10c4", KERNELS=="1-1.1", SYMLINK+="hart_1"`.
-- The register ranges and the conditions of the camera pictures are for MODBUS only.
+- The pictures of a camera work for HART ports too, with conditions of their own (see above). The register ranges are for MODBUS only.
 
 #### USB serial converters as a port
 

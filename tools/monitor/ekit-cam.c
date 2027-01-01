@@ -11,6 +11,11 @@
  *   the bytes the other way round. CONDITION: >N >=N <N <=N ==N !=N, A..B (outside of A to B, NaN too),
  *   &N (one of these bits goes on, W, S, D, I), or change. The value is read or written (FC06, FC16); its first one
  *   is no problem, but a bit of &N that is on in it is. Example: -R ttyAMA0,HR:S1:100,F,>=25.5 -R ttyAMA0,IR:S2:256,change
+ *   A HART port (#29; the monitor calls its frames "HART ..."): -R PORT,HART:[A3:]C200[/01FF]:D4[,FORMAT[,swap|swap2]],CONDITION: A: the polling
+ *   address, or the 5 byte address as 10 hex digits as on the page (none: every device), C: the command (C*: every one), /: only when the
+ *   data of the request starts with these bytes, then the byte: S0, S1 status, D0.. data of the response after the status (a burst too),
+ *   Q0.. data of the request. FORMAT also B (8 bits, the default) and C (with sign). Each device and command has a state of its own.
+ *   crc: also a wrong check byte and a frame that was cut off; noanswer: 4 s at least. -P: the frame without the preamble and the check byte.
  * -P PORT,REGEX: a frame that matches the extended regular expression is a problem too (at most 32; PORT *: all ports; no blanks, \ or ").
  *   The text is the frame in hex digits without its CRC, e.g. 0106012C0005; small letters too. A match starts at a whole byte. A response
  *   FC03 / FC04 that matches counts once until the response to the same request does not match any more, any other frame every time; the
@@ -48,9 +53,13 @@
 #define HELD  16
 #define LINE  256
 #define KIND  240
+#define HART_LATE 4                                     /* s: a request of 1200 bps alone can take 2.5 s */
+struct hart { char op, addr[12]; int cmd, n, nst; uint8_t st[2], d[256]; char body[1100]; };     /* op: q request, r response, b burst, 0: none; body: hex without preamble and check byte */
+struct state { char key[20]; int known, was; uint32_t bits; uint16_t w[4]; };
 struct pic  { double t; size_t n, cap; uint8_t * p; };
-struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100], tail[17]; int fc, slave, start, count; char req[17], wr[17]; };     /* t: a request without an answer yet, 0: none; fc ..: the read request just before, 0: none */
-struct rule { char line[LINE], name[64], port[64], text[48], cond[64]; int ir, slave, start, n, swap, known, was; char fmt, op; double v, to; uint32_t bits; uint16_t w[4]; unsigned met; };
+struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100], tail[17]; int fc, slave, start, count; char req[17], wr[17]; int hart; struct hart hq; };     /* t: a request without an answer yet, 0: none; fc ..: the read request just before, 0: none; hq: that of a HART port */
+struct rule { char line[LINE], name[64], port[64], text[48], cond[64]; int ir, slave, start, n, swap, known, was; char fmt, op; double v, to; uint32_t bits; uint16_t w[4]; unsigned met;
+              char area, addr[12], pre[40]; int cmd, len; struct state st[HELD]; unsigned nexts; };     /* HART: area S D Q or 0, cmd -1: every one, start: the byte, len: bytes */
 struct pat  { char line[LINE], name[64], port[64], text[160]; regex_t re; char held[HELD][80]; unsigned next, met; };     /* held: port and request whose response matches */
 static struct pic  ring[SLOTS];
 static unsigned    head;                                /* pictures so far: the newest is ring[(head - 1) % SLOTS] */
@@ -72,6 +81,7 @@ static volatile sig_atomic_t quit;
 static struct { int on, more; double t; char port[64], kind[KIND], hex[2100]; } ev;
 static double      ended;                               /* the end of the last event */
 static unsigned    joined, skipped, silent;
+static int         harts;                               /* there is a HART port */
 
 static void stop(int s) { (void)s; quit = 1; }
 static double now(clockid_t c) { struct timespec t; clock_gettime(c, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -106,7 +116,8 @@ static void problem(const char * port, const char * kind, const char * hex, doub
 
 static void unanswered(struct port * p)
 {
-    char kind[32]; snprintf(kind, sizeof kind, "no answer %.4s", p->kind + 9);    /* "request  FC03", "write    FC06" */
+    char kind[48]; snprintf(kind, sizeof kind, "no answer %.4s", p->kind + 9);    /* "request  FC03", "write    FC06" */
+    if(p->hart) { snprintf(kind, sizeof kind, "HART no answer CMD %d", p->hq.cmd); }
     double t = p->t; p->t = 0; silent++; problem(p->name, kind, p->hex, t);
 }
 
@@ -122,24 +133,54 @@ static void answer(struct port * p, const char * kind, const char * hex, double 
     if(req && !echo && strncmp(hex, "00", 2)) { p->t = t; snprintf(p->kind, sizeof p->kind, "%s", kind); snprintf(p->hex, sizeof p->hex, "%s", hex); }
 }
 
+/* of a HART rule: [A3:]C200[/01FF]:D4 */
+static int place(struct rule * r, const char * c)
+{
+    char * e; size_t n; int x = 0;
+    if(toupper((unsigned char)*c) == 'A')
+    {
+        n = strspn(++c, "0123456789ABCDEFabcdef"); if(c[n] != ':') { return 0; }
+        if(n == 10) { for(size_t i = 0; i < n; i++) { r->addr[i] = toupper((unsigned char)c[i]); } if(r->addr[0] > '3') { return 0; } }     /* without the bits of the master and the burst mode */
+        else { long a = strtol(c, &e, 10); if(!n || e != c + n || a > 63) { return 0; } snprintf(r->addr, sizeof r->addr, "%d", (int)(a & 63)); }
+        c += n + 1;
+    }
+    if(toupper((unsigned char)*c++) != 'C') { return 0; }
+    if(*c == '*') { r->cmd = -1; c++; }
+    else { if(!isdigit((unsigned char)*c)) { return 0; } long v = strtol(c, &e, 10); if(v > 255) { return 0; } r->cmd = v; c = e; }
+    if(*c == '/')
+    {
+        n = strspn(++c, "0123456789ABCDEFabcdef"); if(!n || n & 1 || n >= sizeof r->pre) { return 0; }
+        for(size_t i = 0; i < n; i++) { r->pre[i] = toupper((unsigned char)c[i]); } c += n;
+    }
+    if(*c++ != ':') { return 0; }
+    r->area = toupper((unsigned char)*c++); if(!r->area || !strchr("SDQ", r->area)) { return 0; }
+    return sscanf(c, "%3d%n", &r->start, &x) == 1 && isdigit((unsigned char)*c) && !c[x];
+}
+
 /* PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION; 0: not understood */
 static int rule(const char * arg)
 {
     char b[LINE], * save = 0, * f[6], * e; int n = 0, k = 0; if(nrules == RULES || strlen(arg) >= sizeof b) { return 0; }
     struct rule * r = &rules[nrules]; memset(r, 0, sizeof *r); r->fmt = 'W'; r->n = 1; snprintf(b, sizeof b, "%s", arg);
     for(char * t = strtok_r(b, ",", &save); t; t = strtok_r(0, ",", &save)) { if(n == 5) { return 0; } f[n++] = t; }
+    int hart = n > 1 && !strncasecmp(f[1], "HART:", 5);
     if(n < 3 || strlen(f[0]) >= sizeof r->port || strlen(f[1]) >= sizeof r->text || strlen(f[n - 1]) >= sizeof r->cond) { return 0; }
     strcpy(r->port, f[0]); strcpy(r->text, f[1]); strcpy(r->cond, f[n - 1]);
+    long a = 0;
+    if(hart) { if(!place(r, f[1] + 5)) { return 0; } r->fmt = 'B'; r->len = 1; }
+    else {
     char kind[3]; if(sscanf(f[1], "%2[HIRhir]:%*1[Ss]%3d:%n", kind, &r->slave, &k) != 2 || !k || !isdigit((unsigned char)f[1][k])) { return 0; }
     r->ir = !strcasecmp(kind, "IR"); if(!r->ir && strcasecmp(kind, "HR")) { return 0; }
-    long a = strtol(f[1] + k, &e, strncasecmp(f[1] + k, "0x", 2) ? 10 : 16); if(*e || a > 0xFFFF || r->slave < 1 || r->slave > 255) { return 0; }
+    a = strtol(f[1] + k, &e, strncasecmp(f[1] + k, "0x", 2) ? 10 : 16); if(*e || a > 0xFFFF || r->slave < 1 || r->slave > 255) { return 0; }
+    }
     if(n > 3)
     {
-        r->fmt = f[2][0]; if(f[2][1] || !strchr("WSDIFQJVwsdifqjv", r->fmt)) { return 0; }
-        r->n = strchr("WSws", r->fmt) ? 1 : strchr("DIFdif", r->fmt) ? 2 : 4;
+        r->fmt = f[2][0]; if(f[2][1] || !strchr(hart ? "BCWSDIFQJVbcwsdifqjv" : "WSDIFQJVwsdifqjv", r->fmt)) { return 0; }
+        if(strchr("bc", r->fmt)) { r->fmt = toupper((unsigned char)r->fmt); }
+        r->n = strchr("BCWSws", r->fmt) ? 1 : strchr("DIFdif", r->fmt) ? 2 : 4; r->len = strchr("BC", r->fmt) ? 1 : 2 * r->n;
     }
     if(n > 4) { r->swap = !strcmp(f[3], "swap") ? 1 : !strcmp(f[3], "swap2") ? 2 : 0; if(!r->swap) { return 0; } }
-    r->start = a; if(a + r->n > 0x10000) { return 0; }
+    if(hart) { if(r->start + r->len > (r->area == 'S' ? 2 : 255)) { return 0; } } else { r->start = a; if(a + r->n > 0x10000) { return 0; } }
     const char * c = r->cond; if(!strcmp(c, "change")) { r->op = 'c'; nrules++; return 1; }
     const char * dots = strstr(c, "..");
     if(dots && dots != c)
@@ -152,7 +193,7 @@ static int rule(const char * arg)
     r->op = c[0]; if(!c[0] || !strchr("<>=!&", c[0])) { return 0; }
     if(c[1] == '=') { r->op = c[0] == '>' ? 'g' : c[0] == '<' ? 'l' : c[0]; c += 2; } else if(c[0] == '!' || c[0] == '=') { return 0; } else { c++; }
     r->v = strtod(c, &e); if(!*c || isspace((unsigned char)*c) || *e || r->v != r->v) { return 0; }
-    if(r->op == '&' && (!strchr("WSDIwsdi", r->fmt) || r->v < 1 || r->v > 0xFFFFFFFFu || r->v != (double)(uint32_t)r->v)) { return 0; }
+    if(r->op == '&' && (!strchr("BCWSDIwsdi", r->fmt) || r->v < 1 || r->v > 0xFFFFFFFFu || r->v != (double)(uint32_t)r->v)) { return 0; }
     nrules++; return 1;
 }
 
@@ -163,10 +204,37 @@ static double value(const struct rule * r)
     for(int i = 0; i < n; i++) { uint16_t z = islower((unsigned char)r->fmt) ? (uint16_t)(w[n - 1 - i] << 8 | w[n - 1 - i] >> 8) : w[i]; x = x << 16 | z; }
     switch(toupper((unsigned char)r->fmt))
     {
+    case 'C': return (int8_t)x;
     case 'S': return (int16_t)x;  case 'I': return (int32_t)x;  case 'J': return (double)(int64_t)x;
     case 'F': y = (uint32_t)x; memcpy(&f, &y, 4); return f;     case 'V': memcpy(&d, &x, 8); return d;
     }
     return (double)x;
+}
+
+static int      digits(const struct rule * r) { return r->len == 1 ? 2 : 4 * r->n; }
+static uint32_t flags(const struct rule * r) { return (uint32_t)(int64_t)value(r) & (r->len == 1 ? 0xFF : r->n == 1 ? 0xFFFF : 0xFFFFFFFF); }
+
+/* a new value of a rule: does it start to meet the condition? */
+static void judge(struct port * p, struct rule * r, const uint16_t * w, const char * frame, double t)
+{
+    int chg = memcmp(w, r->w, sizeof r->w) != 0, is = 0; memcpy(r->w, w, sizeof r->w); double v = value(r);
+    switch(r->op)
+    {
+    case '>': is = v > r->v; break;   case 'g': is = v >= r->v; break;  case '<': is = v < r->v; break;  case 'l': is = v <= r->v; break;
+    case '=': is = v == r->v; break;  case '!': is = v != r->v; break;  case 'c': is = chg; break;  case 'o': is = !(v >= r->v && v <= r->to); break;
+    }
+    if(r->op == '&')                                     /* every bit that goes on, also while others are on */
+    {
+        uint32_t b = flags(r), on = b & (uint32_t)r->v, up = on & ~r->bits; r->bits = on; r->known = 1;
+        if(up) { char kind[KIND]; snprintf(kind, sizeof kind, "%s%s%s = 0x%0*X (%s)", r->name, r->name[0] ? ": " : "", r->text, digits(r), b, r->cond); r->met++; problem(p->name, kind, frame, t); }
+        return;
+    }
+    if(r->known && is && (!r->was || r->op == 'c'))
+    {
+        char kind[KIND]; snprintf(kind, sizeof kind, "%s%s%s = %.*g (%s)", r->name, r->name[0] ? ": " : "", r->text, toupper((unsigned char)r->fmt) == 'F' ? 7 : 15, v, r->cond);
+        r->met++; problem(p->name, kind, frame, t);
+    }
+    r->known = 1; r->was = is;
 }
 
 /* count registers from start on, hex: 4 digits each, read or written; slave 0: written to all of them */
@@ -175,26 +243,9 @@ static void registers(struct port * p, int ir, int slave, int start, int count, 
     for(int k = 0; k < nrules; k++)
     {
         struct rule * r = &rules[k]; uint16_t w[4] = { 0 };
-        if(r->ir != ir || (slave && r->slave != slave) || r->start < start || r->start + r->n > start + count || strcmp(r->port, p->name)) { continue; }
+        if(r->area || r->ir != ir || (slave && r->slave != slave) || r->start < start || r->start + r->n > start + count || strcmp(r->port, p->name)) { continue; }
         for(int i = 0; i < r->n; i++) { unsigned v = 0; sscanf(hex + 4 * (r->start - start + i), "%4x", &v); w[i] = v; }
-        int chg = memcmp(w, r->w, sizeof w) != 0, is = 0; memcpy(r->w, w, sizeof w); double v = value(r);
-        switch(r->op)
-        {
-        case '>': is = v > r->v; break;   case 'g': is = v >= r->v; break;  case '<': is = v < r->v; break;  case 'l': is = v <= r->v; break;
-        case '=': is = v == r->v; break;  case '!': is = v != r->v; break;  case 'c': is = chg; break;  case 'o': is = !(v >= r->v && v <= r->to); break;
-        }
-        if(r->op == '&')                                 /* every bit that goes on, also while others are on */
-        {
-            uint32_t b = (uint32_t)(int64_t)v & (r->n == 1 ? 0xFFFF : 0xFFFFFFFF), on = b & (uint32_t)r->v, up = on & ~r->bits; r->bits = on; r->known = 1;
-            if(up) { char kind[KIND]; snprintf(kind, sizeof kind, "%s%s%s = 0x%0*X (%s)", r->name, r->name[0] ? ": " : "", r->text, 4 * r->n, b, r->cond); r->met++; problem(p->name, kind, frame, t); }
-            continue;
-        }
-        if(r->known && is && (!r->was || r->op == 'c'))
-        {
-            char kind[KIND]; snprintf(kind, sizeof kind, "%s%s%s = %.*g (%s)", r->name, r->name[0] ? ": " : "", r->text, toupper((unsigned char)r->fmt) == 'F' ? 7 : 15, v, r->cond);
-            r->met++; problem(p->name, kind, frame, t);
-        }
-        r->known = 1; r->was = is;
+        judge(p, r, w, frame, t);
     }
 }
 
@@ -273,7 +324,7 @@ static int conditions(void)
         for(int i = frules; l[0] == 'R' && i < n; i++)
         {
             struct rule * r = &rules[nrules - 1]; if(strcmp(old[i].line, l)) { continue; }
-            r->known = old[i].known; r->was = old[i].was; r->bits = old[i].bits; r->met = old[i].met; memcpy(r->w, old[i].w, sizeof r->w);
+            r->known = old[i].known; r->was = old[i].was; r->bits = old[i].bits; r->met = old[i].met; memcpy(r->w, old[i].w, sizeof r->w); memcpy(r->st, old[i].st, sizeof r->st); r->nexts = old[i].nexts;
         }
         for(int i = fpats; l[0] == 'P' && i < m; i++)
         {
@@ -299,6 +350,80 @@ static int check(const char * file)
         if(l[0] == 'P') { match(&pats[npats - 1].re, h); }
     }
     fclose(f); return 0;
+}
+
+/* a good frame of a HART port (kind: "HART request" ..); 0: it is none */
+static int frame(struct hart * h, const char * kind, const char * hex)
+{
+    uint8_t b[300]; int n = 0, at; memset(h, 0, sizeof *h);
+    char op = !strcmp(kind, "HART request") ? 'q' : !strcmp(kind, "HART response") ? 'r' : !strcmp(kind, "HART burst") ? 'b' : 0; if(!op) { return 0; }
+    while(!strncasecmp(hex, "FF", 2)) { hex += 2; }
+    for(unsigned v; n < (int)sizeof b && hex[2 * n] && hex[2 * n + 1] && sscanf(hex + 2 * n, "%2x", &v) == 1; n++) { b[n] = v; }
+    at = 1 + (n && b[0] & 0x80 ? 5 : 1) + (n ? b[0] >> 5 & 3 : 0);                   /* delimiter, address, expansion */
+    if(n < at + 3 || n != at + 2 + b[at + 1] + 1) { return 0; }
+    if(b[0] & 0x80) { snprintf(h->addr, sizeof h->addr, "%02X%02X%02X%02X%02X", b[1] & 0x3F, b[2], b[3], b[4], b[5]); } else { snprintf(h->addr, sizeof h->addr, "%d", b[1] & 0x3F); }
+    h->cmd = b[at]; h->n = b[at + 1]; at += 2;
+    if(op != 'q') { h->nst = h->n < 2 ? 0 : 2; memcpy(h->st, b + at, h->nst); at += h->nst; h->n -= h->nst; }
+    memcpy(h->d, b + at, h->n); snprintf(h->body, sizeof h->body, "%.*s", 2 * (n - 1), hex); h->op = op;
+    return 1;
+}
+
+static int hart_of(const struct hart * a, const struct hart * b) { return a->op == 'q' && a->cmd == b->cmd && !strcmp(a->addr, b->addr); }     /* b: an answer to a */
+
+/* the bytes of a HART frame that the rules look at; each device and command has its own state, the second status byte (of the device) one for all commands */
+static void hart_values(struct port * p, const struct hart * h, const char * hex, double t)
+{
+    for(int k = 0; k < nrules; k++)
+    {
+        struct rule * r = &rules[k]; const struct hart * q = h->op == 'q' ? h : hart_of(&p->hq, h) && h->op == 'r' ? &p->hq : 0; uint16_t w[4] = { 0 }; char key[20];
+        if(!r->area || strcmp(r->port, p->name) || (r->area == 'Q') != (h->op == 'q') || (r->addr[0] && strcmp(r->addr, h->addr)) || (r->cmd >= 0 && r->cmd != h->cmd)) { continue; }
+        const uint8_t * b = r->area == 'S' ? h->st : h->d; if(r->start + r->len > (r->area == 'S' ? h->nst : h->n)) { continue; }
+        int pre = strlen(r->pre) / 2, same = 1;
+        if(pre) { if(!q || q->n < pre) { continue; } for(int i = 0; i < pre; i++) { char x[3]; snprintf(x, sizeof x, "%02X", q->d[i]); same &= !strncmp(x, r->pre + 2 * i, 2); } if(!same) { continue; } }
+        b += r->start; if(r->len == 1) { w[0] = b[0]; } else { for(int i = 0; i < r->n; i++) { w[i] = b[2 * i] << 8 | b[2 * i + 1]; } }
+        if(r->area == 'S' && r->start == 1) { snprintf(key, sizeof key, "%s", h->addr); } else { snprintf(key, sizeof key, "%s %d", h->addr, h->cmd); }
+        struct state * s = 0; for(int i = 0; i < HELD && !s; i++) { if(!r->st[i].key[0] || !strcmp(r->st[i].key, key)) { s = &r->st[i]; } }
+        if(!s) { s = &r->st[r->nexts++ % HELD]; memset(s, 0, sizeof *s); }
+        strcpy(s->key, key); r->known = s->known; r->was = s->was; r->bits = s->bits; memcpy(r->w, s->w, sizeof r->w);
+        judge(p, r, w, hex, t);
+        s->known = r->known; s->was = r->was; s->bits = r->bits; memcpy(s->w, r->w, sizeof s->w);
+    }
+}
+
+/* the patterns on a HART frame; a response counts once until the response to the same request does not match any more. 1: a problem */
+static int hart_patterns(struct port * p, const struct hart * h, const char * hex, double t)
+{
+    int hit = 0, known = h->op == 'r' && hart_of(&p->hq, h); uint32_t sum = 5381; char key[80];
+    if(known) { for(int i = 0; i < p->hq.n; i++) { sum = sum * 33 ^ p->hq.d[i]; } }
+    size_t m = snprintf(key, sizeof key, "%.40s %s %d%c", p->name, h->addr, h->cmd, h->op); if(known) { snprintf(key + m, sizeof key - m, " %08X", sum); }
+    for(int k = 0; k < npats; k++)
+    {
+        struct pat * q = &pats[k]; int at = -1, same = 0; if(strcmp(q->port, "*") && strcmp(q->port, p->name)) { continue; }
+        int is = match(&q->re, h->body);
+        if(h->op != 'q')
+        {
+            for(int i = 0; i < HELD; i++) { if(!strncmp(q->held[i], key, m)) { same = 1; if((known || h->op == 'b') && !strcmp(q->held[i], key)) { at = i; } } }
+            if(!is) { if(at >= 0) { q->held[at][0] = 0; } continue; }
+            if(known || h->op == 'b' ? at >= 0 : same) { continue; }
+            if(known || h->op == 'b') { int i = 0; while(i < HELD && q->held[i][0]) { i++; } if(i == HELD) { i = q->next++ % HELD; } memcpy(q->held[i], key, sizeof key); }
+        }
+        if(is) { char kind[KIND]; snprintf(kind, sizeof kind, "%s%spattern %.90s", q->name, q->name[0] ? ": " : "", q->text); q->met++; hit = 1; problem(p->name, kind, hex, t); }
+    }
+    return hit;
+}
+
+/* a frame of a HART port */
+static void hart_line(struct port * p, const char * kind, const char * hex, double t)
+{
+    static struct hart h; int good = frame(&h, kind, hex), noise = !good && !strcmp(kind, "HART noise"); p->hart = harts = 1;
+    if(noise) { return; }                                /* a modem can give a wrong byte where the carrier starts */
+    if(on_ans && h.op != 'b')
+    {
+        if(p->t > 0 && (h.op == 'q' || (h.op == 'r' && !strcmp(h.addr, p->hq.addr) && t - p->t > (late > HART_LATE ? late : HART_LATE)))) { unanswered(p); }
+        p->t = 0; if(h.op == 'q') { p->t = t; snprintf(p->kind, sizeof p->kind, "%s", kind); snprintf(p->hex, sizeof p->hex, "%s", hex); }
+    }
+    if(good) { hart_values(p, &h, hex, t); hart_patterns(p, &h, hex, t); } else if(on_crc) { problem(p->name, kind, hex, t); }
+    if(h.op != 'b') { p->hq = h; if(h.op != 'q') { p->hq.op = 0; } }      /* only the request just before */
 }
 
 /* a whole frame, n digits with its CRC; 1: a problem */
@@ -348,7 +473,7 @@ static int patterns(struct port * p, const char * kind, const char * hex, double
 static void quiet(struct port * p)
 {
     char path[512]; struct stat s; double t = now(CLOCK_REALTIME);
-    if(p->t <= 0 || t < p->t + late + QUIET) { return; }
+    if(p->t <= 0 || t < p->t + (p->hart && late < HART_LATE ? HART_LATE : late) + QUIET) { return; }
     snprintf(path, sizeof path, "%s/../%.63s.json", rec, p->name);
     if(stat(path, &s) || t - s.st_mtime > 5) { p->t = 0; return; }
     unanswered(p);
@@ -360,11 +485,13 @@ static void line(struct port * p, const char * l)
     static char kind[32], hex[2100]; double t; static uint8_t b[1050]; int n = 0;
     if(l[0] == '{')                                      /* the monitor: another one has not seen the answer */
     {
-        char id[64]; snprintf(id, sizeof id, "%.63s", l); if(p->id[0] && strcmp(id, p->id)) { p->t = 0; p->fc = 0; p->req[0] = p->wr[0] = 0; }
+        char id[64]; snprintf(id, sizeof id, "%.63s", l); if(p->id[0] && strcmp(id, p->id)) { p->t = 0; p->fc = 0; p->req[0] = p->wr[0] = 0; p->hq.op = 0; }
         memcpy(p->id, id, sizeof id);
         return;
     }
     if(sscanf(l, "[%*d,\"%*[^\"]\",\"%31[^\"]\",\"%2099[0-9A-Fa-f]\",%lf]", kind, hex, &t) != 3) { return; }
+    if(!strncmp(kind, "HART ", 5)) { hart_line(p, kind, hex, t); return; }
+    if(p->hart) { p->hart = 0; p->t = 0; }               /* the port was changed to MODBUS */
     if(on_ans) { answer(p, kind, hex, t); }
     if(nrules) { values(p, kind, hex, t); }
     if(npats && patterns(p, kind, hex, t)) { return; }   /* an exception that matches is one problem, not two */
@@ -470,7 +597,7 @@ static void list(void)
     for(int i = 0; i < nrules; i++)
     {
         struct rule * r = &rules[i]; char v[40] = "";
-        if(r->known && r->op == '&') { snprintf(v, sizeof v, "0x%0*X", 4 * r->n, (uint32_t)(int64_t)value(r) & (r->n == 1 ? 0xFFFF : 0xFFFFFFFF)); } else if(r->known) { snprintf(v, sizeof v, "%.*g", toupper((unsigned char)r->fmt) == 'F' ? 7 : 15, value(r)); }
+        if(r->known && r->op == '&') { snprintf(v, sizeof v, "0x%0*X", digits(r), flags(r)); } else if(r->known) { snprintf(v, sizeof v, "%.*g", toupper((unsigned char)r->fmt) == 'F' ? 7 : 15, value(r)); }
         fprintf(o, "%s\n{\"line\":\"%s\",\"fixed\":%d,\"met\":%u,\"value\":\"%s\"}", some ? "," : "", r->line, i < frules, r->met, v); some = 1;
     }
     for(int i = 0; i < npats; i++) { fprintf(o, "%s\n{\"line\":\"%s\",\"fixed\":%d,\"met\":%u}", some ? "," : "", pats[i].line, i < fpats, pats[i].met); some = 1; }
@@ -531,7 +658,7 @@ int main(int argc, char ** argv)
     case 't': settypes(optarg, &opt_crc, &opt_exc, &opt_ans); break;
     case 'c': conds = optarg; break;          case 'C': return check(optarg);
     case 'w': late = atof(optarg); break;
-    case 'R': snprintf(l, sizeof l, "R %s", optarg); if(!condition(l)) { fprintf(stderr, "ekit-cam: -R %s: PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION (%d at most)\n", optarg, RULES); return 2; } break;
+    case 'R': snprintf(l, sizeof l, "R %s", optarg); if(!condition(l)) { fprintf(stderr, "ekit-cam: -R %s: PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION or PORT,HART:C3:D0,.. (%d at most)\n", optarg, RULES); return 2; } break;
     case 'P': snprintf(l, sizeof l, "P %s", optarg); if(!condition(l)) { fprintf(stderr, "ekit-cam: -P %s: PORT,REGEX: an extended regular expression without blanks, \\ and quotes, not one that matches everything (%d at most)\n", optarg, RULES); return 2; } break;
     case 'r': rec = optarg; break;            case 'o': out = optarg; break;
     default: usage: fprintf(stderr, "usage: see the top of ekit-cam.c\n"); return 2;
@@ -573,7 +700,7 @@ int main(int argc, char ** argv)
             for(unsigned i = head > SLOTS ? head - SLOTS : 0; i < head; i++)
             {
                 struct pic * e = &ring[i % SLOTS]; if(!e->p) { continue; }
-                if(e->t > c->t - before - after - late - 5) { break; }
+                if(e->t > c->t - before - after - (harts && late < HART_LATE ? HART_LATE : late) - 5) { break; }
                 struct pic * n = &ring[head % SLOTS]; if(!n->p) { n->p = e->p; n->cap = e->cap; } else { free(e->p); } e->p = 0; e->cap = e->n = 0; e->t = 0;
             }
         }

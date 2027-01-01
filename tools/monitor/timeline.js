@@ -30,7 +30,7 @@ class Timeline {
   }
   // is r the answer to the request before it (p.open)? A request without one: noans. Not known: a damaged frame in between; none is due: slave 0
   answer(p, r) {
-    if (r.op === 'burst') return;        // HART: sent without a request
+    if (r.op === 'burst' || r.hart === 'noise') return;        // HART: sent without a request; a wrong byte where the carrier starts
     const o = p.open, ask = r.op === 'request' || r.op === 'write';
     if (o && (ask || (r.op && r.slave === o.slave && r.t - o.t > late(o)))) o.noans = o.err = true;
     // the echo of a write FC06 that was joined with the frame before it (a CRC error) looks like the write
