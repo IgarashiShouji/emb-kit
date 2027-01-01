@@ -138,4 +138,121 @@ class RegDefs {
     });
   }
 }
-if (typeof module !== 'undefined') module.exports = { RegDefs };
+
+// the parts of a HART frame (#29) that is whole; slave: the polling address (a number) or the 5 byte address (hex); bytes as hex
+function hartFrame(kind, hex) {
+  const b = hex.replace(/^(FF)+/, '').match(/../g) || [], n = i => parseInt(b[i], 16), long = n(0) & 0x80, at = 1 + (long ? 5 : 1) + (n(0) >> 5 & 3), first = n(1) & 0x3f;
+  const data = b.slice(at + 2, -1), status = kind === 'request' ? [] : data.splice(0, 2);
+  return { kind, slave: long ? first.toString(16).toUpperCase().padStart(2, '0') + b.slice(2, 6).join('') : first, second: !(n(1) & 0x80), cmd: n(at), status, data };
+}
+
+// the definitions of scripts/hart.rb (ekit hart decode -c FILE): the same lines, the same text
+class HartDefs {
+  constructor(text) {
+    this.formats = new Map(); this.unit = {}; this.status = {}; this.response = {}; this.float = {}; this.errors = [];
+    let section = null;
+    (text || '').replace(/^\uFEFF/, '').split(/\r?\n/).forEach((raw, i) => {
+      const line = raw.replace(/#.*/, '').trim(), m = /^\[(.*)\]$/.exec(line); let err = null;
+      if (!line) return;
+      if (m) { section = m[1].trim().toLowerCase(); if (!['register', 'format', 'unit', 'status', 'response', 'float'].includes(section)) err = 'the section: [format] [unit] [status] [response] [float]'; }
+      else if (section !== 'register') err = this.add(section, line);
+      if (err) this.errors.push({ line: i + 1, message: err, text: line });
+    });
+  }
+  add(section, line) {                   // returns the error or null
+    let m;
+    if (section === 'format') {
+      if (!(m = /^((?:[0-9a-f]{2})+)\s*:\s*(.*)$/i.exec(line))) return 'COMMAND (hex): FORMAT [ / FORMAT of the request]';
+      const parts = [[]]; for (const w of m[2].split(/\s+/)) if (w === '/') parts.push([]); else if (w) parts[parts.length - 1].push(w);
+      if (parts.length > 2) return 'one "/" at most';
+      const f = parts.map(p => this.format(p)), bad = f.find(x => typeof x === 'string'); if (bad) return bad;
+      this.formats.set(m[1].toUpperCase(), f);
+    } else if (section === 'unit' || section === 'response') {
+      if (!(m = /^(?:([0-9a-f]{2}):)?([0-9a-f]{2})\s*:\s*(.+)$/i.exec(line))) return '[XX:]XX (hex): TEXT';
+      this[section][`${(m[1] || (section === 'unit' ? '00' : '')).toUpperCase()}:${m[2].toUpperCase()}`] = m[3];
+    } else if (section === 'status') {
+      if (!(m = /^([0-7])\s*:\s*(.+)$/.exec(line))) return 'BIT (0 .. 7): TEXT';
+      this.status[m[1]] = m[2];
+    } else if (section === 'float') {
+      if (!(m = /^([0-9a-f]{8})\s*:\s*(.+)$/i.exec(line))) return 'XXXXXXXX (hex): TEXT';
+      this.float[m[1].toUpperCase()] = m[2];
+    } else return 'a section first: [format] ..';
+    return null;
+  }
+  format(words) {                        // [{ piece, size, div, name }] or the error
+    const out = [];
+    for (const w of words) {
+      const i = w.indexOf('='), names = i < 0 ? [] : w.slice(i + 1).split(','), n = out.length; let rest = i < 0 ? w : w.slice(0, i);
+      while (names.length && !names[names.length - 1]) names.pop();
+      while (rest) {
+        const m = /^(%[cuSD]|%[Ah]\d+|[aAhH]\d+|[cbsSwWiIdDfFjJqQvV])(?:\/(\d+))?/.exec(rest); if (!m) return `the format: ${rest}`;
+        const p = m[1], size = /\d/.test(p) ? Number(p.replace(/\D+/, '')) : p === '%D' ? 3 : p[0] === '%' ? 1 : REG_SIZE[p], div = m[2] === undefined ? null : Number(m[2]);
+        if (size < 1 || size > 255 || (p.startsWith('%h') && size > 4) || (p.startsWith('%A') && size % 3)) return `the format: ${p}: the number of bytes`;
+        if (div !== null && (div < 1 || !/^(%h\d+|[cbsSwWiIdDjJqQ])$/.test(p))) return `the format: ${m[0]}: integers can be divided, by 1 or more`;
+        out.push({ piece: p, size, div, name: null }); rest = rest.slice(m[0].length);
+      }
+      if (out.length - n < names.length) return `the format: ${w}: more names than values`;
+      if (out.length === n) return `the format: ${w}: a name without a value`;
+      names.forEach((s, k) => { if (s) out[n + k].name = s; });
+    }
+    return out;
+  }
+  bits(v) { return Object.keys(this.status).length ? [7, 6, 5, 4, 3, 2, 1, 0].filter(i => v >> i & 1).map(i => this.status[i] || `bit ${i}`) : []; }
+  // request: the data of the request, null: not seen; the key of the format or undefined
+  key(f, request) {
+    const cmd = f.cmd.toString(16).toUpperCase().padStart(2, '0'), keys = [...this.formats.keys()];
+    if (f.kind === 'burst' || (!request && !keys.some(k => k.length > 2 && k.startsWith(cmd)))) return keys.find(k => k === cmd);
+    if (!request) return undefined;
+    const all = cmd + request.join(''); return keys.filter(k => all.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+  }
+  // the status and the data of a frame of hartFrame: [{ name, text, id, at }]; id: the same for the same value of other frames; at: its first byte, D0 ..
+  values(f, request) {
+    const out = [], ask = f.kind === 'request', key = this.key(f, ask ? f.data : request), fmt = (this.formats.get(key) || [])[ask ? 1 : 0], area = ask ? 'Q' : 'D';
+    if (f.status.length) {
+      const code = f.status[0], name = this.response[`${f.cmd.toString(16).toUpperCase().padStart(2, '0')}:${code}`] || this.response[`:${code}`];
+      const names = [...(name ? [name] : []), ...(f.status.length > 1 ? this.bits(parseInt(f.status[1], 16)) : [])];
+      out.push({ name: 'status', text: f.status.join(' ') + (names.length ? ` (${names.join(', ')})` : ''), id: 'status' });
+    }
+    if (!f.data.length) return out;
+    if (!fmt || !fmt.length) { out.push({ name: 'data', text: f.data.join(' '), id: 'data' }); return out; }
+    let at = 0, cls = '00';
+    for (const p of fmt) {
+      if (f.data.length < at + p.size) break;
+      const b = f.data.slice(at, at + p.size); if (p.piece === '%c') cls = b[0];
+      out.push({ name: p.name || area + at, text: this.value(p, b, cls), id: `${key} ${at}`, at: area + at }); at += p.size;
+    }
+    if (at < f.data.length) out.push({ name: area + at, text: f.data.slice(at).join(' '), id: `${key} ${at}`, at: area + at });
+    return out;
+  }
+  value(p, b, cls) {
+    const hex = b.join(''), n = b.map(x => parseInt(x, 16)); let v;
+    switch (p.piece.slice(0, 2)) {
+    case '%c': return `0x${hex}`;
+    case '%u': return this.unit[`${cls}:${hex}`] || this.unit[`00:${hex}`] || `0x${hex} (unknown)`;
+    case '%S': { const s = this.bits(n[0]); return `0x${hex}` + (s.length ? ` (${s.join(', ')})` : ''); }
+    case '%D': return n[0] < 1 || n[0] > 31 || n[1] < 1 || n[1] > 12 ? hex : `${1900 + n[2]}-${String(n[1]).padStart(2, '0')}-${String(n[0]).padStart(2, '0')}`;
+    case '%A': {
+      let s = ''; for (let i = 0; i < n.length; i += 3) for (const c of [n[i] >> 2, (n[i] & 3) << 4 | n[i + 1] >> 4, (n[i + 1] & 15) << 2 | n[i + 2] >> 6, n[i + 2] & 63]) s += String.fromCharCode(c < 32 ? c + 64 : c);
+      return `"${s.replace(/ +$/, '')}"`;
+    }
+    case '%h': v = String(n.reduce((x, c) => x * 256 + c, 0)); break;
+    default: {
+      const t = p.piece === 'f' ? b.slice().reverse().join('') : p.piece === 'F' ? hex : ''; if (this.float[t]) return this.float[t];
+      v = new RegItem({ start: 0, n: 1, fmt: p.piece, names: [] }).text([hex]);
+    }
+    }
+    return p.div ? fmtG(Number(v) / p.div, 15) : v;
+  }
+  frames(frames) {                       // as of RegDefs
+    let req = null;
+    return frames.map(([, , kind, hex]) => {
+      const k = kind.slice(5); if (k === 'noise') return '';
+      if (!['request', 'response', 'burst'].includes(k)) { req = null; return ''; }
+      const f = hartFrame(k, hex), q = k === 'response' && hartAnswer(req, f) ? req.data : null;
+      if (k === 'request') req = f; else if (k === 'response') req = null;
+      return this.values(f, q).map(v => `${v.name}: ${v.text}`).join('  ');
+    });
+  }
+}
+const hartAnswer = (q, f) => !!q && q.cmd === f.cmd && q.slave === f.slave && q.second === f.second;     // f: the response to q?
+if (typeof module !== 'undefined') module.exports = { RegDefs, HartDefs, hartFrame, hartAnswer };

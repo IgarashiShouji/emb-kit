@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MODBUS RTU monitor</title>
+<title>MODBUS / HART monitor</title>
 <style>
 :root { color-scheme: light dark; --bg:#f6f7f8; --panel:#fff; --line:#d5d9dd; --text:#1c2126; --dim:#626b74; --sel:#dcebfa; --chg:#ffe9a8; --ok:#1a7f45; --warn:#a15c00; --err:#c0292b; }
 @media (prefers-color-scheme: dark) { :root { --bg:#15181b; --panel:#1e2226; --line:#363c42; --text:#e4e7ea; --dim:#9aa4ad; --sel:#1f3d5a; --chg:#5a4a12; --ok:#5fd08d; --warn:#f0b35a; --err:#ff8482; } }
@@ -26,52 +26,43 @@ tr.chg td { background:var(--chg); } tr.err td { color:var(--err); } tr.write td
 @media (max-width:700px) { body { height:auto; } main { display:flex; flex-direction:column; } section > div { max-height:60vh; } #frames thead { display:none; } #frames tr { display:flex; flex-wrap:wrap; border-bottom:1px solid var(--line); } #frames td:last-child { width:100%; } }
 td.text { text-align:left; white-space:pre-wrap; } #regs-table th:last-child { text-align:left; } #frames .v { color:var(--dim); white-space:pre-wrap; }
 dialog { width:min(760px,94vw); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:14px; } dialog::backdrop { background:#0006; }
-#dev-list label { display:flex; flex-wrap:wrap; gap:2px 10px; padding:6px 2px; border-top:1px solid var(--line); } #dev-list span { color:var(--dim); } #dev-list b { min-width:6em; } #dev-list .changed b { color:var(--warn); }
 dialog h2 { border:0; padding:0 0 6px; } dialog p { margin:4px 0; color:var(--dim); font-size:13px; } dialog p.err { color:var(--err); white-space:pre-wrap; max-height:7em; overflow:auto; }
 textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; background:var(--bg); color:inherit; border:1px solid var(--line); border-radius:4px; padding:8px; white-space:pre; } .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; } .bar :nth-child(2) { margin-right:auto; }
 </style>
 </head>
 <body>
-<header><h1>MODBUS RTU monitor</h1><nav id="ports"></nav><a href="timeline.html" id="t-line"></a><span id="port"></span><span id="state" role="status"></span><span id="counts"></span>
-<form id="line"><select id="l-proto"></select><select id="l-baud"></select><select id="l-parity"></select><select id="l-stop"></select><button id="l-set"></button><button id="devs" type="button"></button><span id="l-info" role="status"></span></form></header>
+<header><h1 id="title">MODBUS / HART monitor</h1><nav id="ports"></nav><a href="timeline.html" id="t-line"></a><span id="port"></span><span id="state" role="status"></span><span id="counts"></span>
+<form id="line"><select id="l-proto"></select><select id="l-baud"></select><select id="l-parity"></select><select id="l-stop"></select><button id="l-set"></button><span id="l-info" role="status"></span></form></header>
 <main>
 <section><h2 id="t-list"></h2><div id="list"></div></section>
 <section><h2><b id="t-reg"></b><span id="reg-info"></span><button id="defs"></button></h2><div><table id="regs-table"><thead><tr id="reg-head"></tr></thead><tbody id="regs"></tbody></table></div></section>
 <section id="frames"><h2><b id="t-frames"></b><span id="frames-info"></span><button id="pause"></button></h2><div id="frames-box"><table><thead><tr id="frames-head"></tr></thead><tbody id="rows"></tbody></table></div></section>
 </main>
-<dialog id="dlg"><h2><b id="t-defs"></b></h2><p id="defs-src"></p><textarea id="defs-text" spellcheck="false"></textarea><p>HR:S1:100&nbsp; F&nbsp; temperature&nbsp; swap</p><p id="defs-err" class="err" role="alert"></p>
+<dialog id="dlg"><h2><b id="t-defs"></b></h2><p id="defs-src"></p><textarea id="defs-text" spellcheck="false"></textarea><p id="defs-ex"></p><p id="defs-err" class="err" role="alert"></p>
 <div class="bar"><button id="defs-open"></button><button id="defs-server"></button><button id="defs-cancel"></button><button id="defs-save"></button></div><input type="file" id="defs-file" hidden></dialog>
-<dialog id="dev-dlg"><h2><b id="t-devs"></b><span id="dev-count"></span></h2><div id="dev-list"></div><p id="dev-hint"></p><p id="dev-err" class="err" role="alert"></p>
-<div class="bar"><button id="dev-cancel"></button><span></span><button id="dev-set"></button></div></dialog>
 <script src="regdefs.js"></script>
 <script>
 'use strict';
-// shows /run/ekit/NAME.json of examples/modbus_monitor.rb (Apache: data/); only the line settings are sent (setting, #33)
-const JA = { timeline:'時系列', ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
+// the registers of one port (the first page is timeline.html): shows /run/ekit/NAME.json of examples/modbus_monitor.rb (Apache: data/); only the line settings are sent (setting, #33)
+const JA = { hdefs:'HART の定義', timeline:'時系列', ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
   busy:'使用中', wait:'ポートを開けません', none:'モニタの情報がありません', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
   addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他',
   proto:'プロトコル', baud:'速度', parity:'パリティ', stop:'ストップビット', none_:'なし (none)', even:'偶数 (even)', odd:'奇数 (odd)', set:'この設定でモニタ', setting:'設定を変えています…', set_ok:'設定しました', set_ng:'設定できません',
-  devs:'デバイス', devSet:'この組み合わせにする', devRx:(g, n) => `RX ${g}（${n} 番ピン）`, devShare:s => `オフのとき ${s}`, devAbsent:'接続なし', devOff:'オフ', devCount:(n, m, u, k) => `${n} / ${m} 本（本体の UART ${u} / ${k} 本）`,
-  devHint:'オフにすると、そのポートの受信を止めます。UART4 と SPI0 は同じピンを使います。両方の機器を同時に配線しないでください。', devBusy:'切り替えています…',
   defs:'レジスタ定義', value:'定義の値', open:'ファイルを開く', server:'サーバーの定義に戻す', cancel:'キャンセル', save:'保存', line:'行', srcServer:'サーバーの定義を使っています。', srcOwn:'このブラウザに保存した定義を使っています。', srcNone:'定義はありません。', hint:'保存した定義は、このブラウザだけで使われます。' };
-const EN = { timeline:'Time line', ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
+const EN = { hdefs:'HART definitions', timeline:'Time line', ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
   busy:'in use', wait:'cannot open the port', none:'no monitor data', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
   addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other',
   proto:'protocol', baud:'baud rate', parity:'parity', stop:'stop bits', none_:'none', even:'even', odd:'odd', set:'Monitor with these', setting:'changing…', set_ok:'changed', set_ng:'not changed',
-  devs:'Devices', devSet:'Use these', devRx:(g, n) => `RX ${g} (pin ${n})`, devShare:s => `${s} while off`, devAbsent:'not there', devOff:'off', devCount:(n, m, u, k) => `${n} / ${m} (UARTs of the Pi ${u} / ${k})`,
-  devHint:'Off: nothing is received on that port. UART4 and SPI0 use the same pins: do not wire both devices at the same time.', devBusy:'changing…',
   defs:'Register definitions', value:'defined value', open:'Open a file', server:'Back to those of the server', cancel:'Cancel', save:'Save', line:'line', srcServer:'The definitions of the server are in use.', srcOwn:'The definitions saved in this browser are in use.', srcNone:'There are no definitions.', hint:'Saved definitions are for this browser only.' };
-const ZH = { timeline:'时间线', ranges:'寄存器范围', regs:'寄存器', frames:'最近的帧', pause:'暂停', resume:'继续', paused:'已暂停（仍在接收）', run:'监视中', stopped:'已停止',
+const ZH = { hdefs:'HART 定义', timeline:'时间线', ranges:'寄存器范围', regs:'寄存器', frames:'最近的帧', pause:'暂停', resume:'继续', paused:'已暂停（仍在接收）', run:'监视中', stopped:'已停止',
   busy:'被占用', wait:'无法打开端口', none:'没有监视数据', offline:'无法连接服务器', nodata:'尚无数据', written:'写入', slave:'从站', last:'最后更新',
   addr:'地址', hex:'十六进制', uns:'无符号', sig:'有符号', time:'时间', kind:'类型', data:'数据', cFrames:'帧', cReq:'请求', cResp:'响应', cWrite:'写入', cExc:'异常', cCrc:'CRC 错误', cOther:'其他',
   proto:'协议', baud:'波特率', parity:'校验', stop:'停止位', none_:'无 (none)', even:'偶校验 (even)', odd:'奇校验 (odd)', set:'按此设置监视', setting:'正在更改…', set_ok:'已更改', set_ng:'无法更改',
-  devs:'设备', devSet:'使用此组合', devRx:(g, n) => `RX ${g}（引脚 ${n}）`, devShare:s => `关闭时为 ${s}`, devAbsent:'未连接', devOff:'关闭', devCount:(n, m, u, k) => `${n} / ${m} 个（本机 UART ${u} / ${k} 个）`,
-  devHint:'关闭后，该端口不再接收。UART4 和 SPI0 使用相同的引脚，请勿同时连接两个设备。', devBusy:'正在切换…',
   defs:'寄存器定义', value:'定义的值', open:'打开文件', server:'恢复为服务器的定义', cancel:'取消', save:'保存', line:'行', srcServer:'正在使用服务器的定义。', srcOwn:'正在使用保存在此浏览器中的定义。', srcNone:'没有定义。', hint:'保存的定义仅在此浏览器中使用。' };
 const LANG = pageLang(), T = { ja:JA, zh:ZH }[LANG] || EN, $ = id => document.getElementById(id);
 const KIND = { ir:'Input Register', hr:'Holding Register' };
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('t-line').before(langSelect());
-let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '', defs = new RegDefs(''), own = null, server = '', defsOf = null, data = null;
+let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '', defs = new RegDefs(''), own = null, server = '', defsOf = null, data = null, hart = false;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const row = (cells, cls) => { const r = el('tr', undefined, cls); cells.forEach(c => r.append(el('td', c))); return r; };
 $('t-line').textContent = T.timeline; $('t-list').textContent = T.ranges; $('t-reg').textContent = T.regs; $('t-frames').textContent = T.frames; $('pause').textContent = T.pause;
@@ -82,8 +73,11 @@ const state = (text, cls) => { if ($('state').textContent !== text) $('state').t
 
 // the definitions: those saved in this browser for the port, else those of the server (/etc/ekit/NAME.regs)
 const KEY = () => 'ekit-defs-' + port;
+let hdefs = new HartDefs('');       // one file: [register] of a MODBUS port, [format] .. of a HART port
 const use = () => {
-  defs = new RegDefs(own ?? server); shown = shownFrames = '';
+  $('t-defs').textContent = $('defs').textContent = hart ? T.hdefs : T.defs;
+  $('defs-ex').textContent = hart ? '[format]  C8: F=level %u=unit W/10=load   [unit]  07: unitA' : 'HR:S1:100  F  temperature  swap';
+  defs = new RegDefs(own ?? server); hdefs = new HartDefs(own ?? server); shown = shownFrames = '';
   $('reg-head').lastChild.textContent = defs.items.length ? T.value : '';
   if (data) draw(data, true);
 };
@@ -94,8 +88,7 @@ async function loadDefs() {
   server = r.ok ? await r.text() : '';
   use();
 }
-const check = () => { $('defs-err').textContent = new RegDefs($('defs-text').value).errors.map(e => `${T.line} ${e.line}: ${e.message}: ${e.text}`).join('\n'); };
-$('t-defs').textContent = $('defs').textContent = T.defs;
+const check = () => { $('defs-err').textContent = new (hart ? HartDefs : RegDefs)($('defs-text').value).errors.map(e => `${T.line} ${e.line}: ${e.message}: ${e.text}`).join('\n'); };
 for (const [id, t] of [['open', T.open], ['server', T.server], ['cancel', T.cancel], ['save', T.save]]) $('defs-' + id).textContent = t;
 $('defs').onclick = () => {
   $('defs-text').value = own ?? server; check();
@@ -118,8 +111,7 @@ const lineState = () => { $('l-set').disabled = sending || !now || !$('l-baud').
 for (const k in LINE) {
   $('l-' + k).setAttribute('aria-label', T[k]); $('l-' + k).title = T[k];
   $('l-' + k).append(...LINE[k].map(([v, t]) => { const o = el('option', t || v + ' bps'); o.value = v; return o; }));
-  $('l-' + k).onchange = () => { if (k === 'proto' && $('l-proto').value === 'hart') { $('l-baud').value = '1200'; $('l-parity').value = 'odd'; $('l-stop').value = '1'; }     // a HART modem
-    touched = chosen() !== now; $('l-info').textContent = ''; lineState(); };
+  $('l-' + k).onchange = () => { touched = chosen() !== now; $('l-info').textContent = ''; lineState(); };
 }
 $('l-set').textContent = T.set;
 function line(setting, proto) {
@@ -142,55 +134,6 @@ $('line').onsubmit = async e => {
   $('l-info').textContent = ok ? `${T.set_ok}: ${text.slice(3)}` : `${T.set_ng}: ${text}`;
   // the lists stay as chosen until the monitor runs with them
   setTimeout(() => { sending = false; lineState(); }, ok ? 4000 : 0);
-};
-
-// the ports to monitor (#34): the list comes from ekit-setting; those to stop go first
-let devs = null;
-$('devs').textContent = $('t-devs').textContent = T.devs; $('dev-set').textContent = T.devSet; $('dev-cancel').textContent = T.cancel; $('dev-hint').textContent = T.devHint;
-async function ask(body) {
-  let text;
-  try {
-    const r = await fetch('setting', { method:'POST', headers:{ 'X-Ekit':'1', 'Content-Type':'text/plain' }, body, signal:AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
-    text = (await r.text()).trim();
-    if (r.ok && text.startsWith('ok')) return text.slice(3);
-    if (!text.startsWith('error')) text = 'HTTP ' + r.status;
-  } catch (x) { text = x.message; }
-  throw new Error(text);
-}
-const picked = () => [...$('dev-list').querySelectorAll('input')].map((c, i) => ({ ...devs.ports[i], want:c.checked ? 1 : 0, box:c }));
-function devState(busy) {
-  const l = picked(), on = l.filter(p => p.want), u = on.filter(p => p.name.startsWith('ttyAMA')).length;
-  $('dev-count').textContent = T.devCount(on.length, devs.max, u, devs.uarts);
-  $('dev-count').className = on.length > devs.max || u > devs.uarts ? 'err' : '';
-  $('dev-set').disabled = busy || on.length > devs.max || u > devs.uarts || !l.some(p => p.want !== p.on);
-  l.forEach(p => { p.box.disabled = busy; p.box.parentNode.className = p.want !== p.on ? 'changed' : ''; });
-}
-async function devLoad() {
-  devs = JSON.parse(await ask('list'));
-  $('dev-list').replaceChildren(...devs.ports.map(p => {
-    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = p.on; c.onchange = () => { $('dev-err').textContent = ''; devState(); };
-    l.append(c, el('b', p.name), el('span', [p.rx && T.devRx(...p.rx.split(' ')), p.share && T.devShare(p.share), !p.there && (p.share && !p.on ? '' : T.devAbsent)].filter(Boolean).join('  ')));
-    return l;
-  }));
-  devState();
-}
-$('devs').onclick = async () => {
-  $('dev-err').textContent = $('dev-count').textContent = ''; $('dev-list').replaceChildren(); $('dev-set').disabled = true; $('dev-dlg').showModal();
-  try { await devLoad(); } catch (x) { $('dev-err').textContent = x.message; }
-};
-$('dev-cancel').onclick = () => $('dev-dlg').close();
-$('dev-set').onclick = async () => {
-  const l = picked().filter(p => p.want !== p.on).sort((a, b) => a.want - b.want);
-  devState(true); $('dev-count').textContent = T.devBusy;
-  let err = '';
-  for (const p of l) {
-    try { await ask(p.name + (p.want ? ' on' : ' off')); } catch (x) { err = p.name + ': ' + x.message; }
-    if (!p.want && p.name === port) { port = null; now = ''; data = null; $('port').textContent = ''; $('ports').dataset.names = ''; history.replaceState(null, '', location.pathname); }
-    if (err) break;
-  }
-  try { await devLoad(); } catch (x) { err = err || x.message; }
-  $('dev-err').textContent = err;
-  if (!err) $('dev-dlg').close();
 };
 
 function draw(d, all) {
@@ -227,7 +170,7 @@ function draw(d, all) {
   if ((!paused || all) && last !== shownFrames) {
     shownFrames = last;
     const box = $('frames-box'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    const vals = defs.items.length ? defs.frames(d.frames) : [];
+    const vals = hart ? (hdefs.formats.size ? hdefs.frames(d.frames) : []) : defs.items.length ? defs.frames(d.frames) : [];
     $('rows').replaceChildren(...d.frames.map((f, i) => {
       const e = row([f[1].slice(11), f[2], f[3]], /^(CRC|exception|HART (CHECK|cut))/.test(f[2]) ? 'err' : /^write/.test(f[2]) ? 'write' : '');
       if (vals[i]) e.lastChild.append(el('div', vals[i], 'v'));
@@ -256,6 +199,8 @@ async function poll() {
     else {
       const d = a.d;
       $('port').textContent = d.port + '  ' + d.setting; line(d.setting, d.protocol);
+      if (hart !== (d.protocol === 'hart')) { hart = !hart; use(); }
+      const name = (hart ? 'HART' : 'MODBUS RTU') + ' monitor'; if ($('title').textContent !== name) $('title').textContent = document.title = name;
       // both times are of the Raspberry Pi: the clock of this computer does not matter
       if (Math.abs(a.now - d.epoch) > 5) state(T.stopped, 'warn');
       else if (d.state === 'wait') state(d.by || /busy/.test(d.message) ? T.busy + (d.by ? ': ' + d.by : '') : T.wait + ': ' + d.message, 'warn');

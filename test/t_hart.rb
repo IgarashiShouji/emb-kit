@@ -43,6 +43,47 @@ test('decode its own output: the same', true) { t_ekit("hart decode #{t_write('h
 cut = t_ekit("hart decode -x #{ht_frame('028001050011FFFF')[0...-2]}")[0] + t_ekit("hart decode -x #{req}")[0]
 test('decode a line cut off that ends with FF: not joined with the next line', true) { t_ekit("hart decode #{t_write('ht3.log', cut)}")[0] == cut }
 
+# definition files (-c): made up commands, codes and names
+d1 = t_write('ht1.def', <<~'EOS')
+  [format]
+  C8: F
+  C9: b=a b
+  C901: F=level %u=unit W/10=load   /  b=index
+  C902: %c %u=unit %S=flags %D=date %A3=tag %h3/32=time
+  [unit]
+  07: unitA
+  02:07: unitB
+  [status]
+  7: flagA
+  [response]
+  05: errorA
+  C9:05: errorB
+  [float]
+  7FA00000: none
+  [register]
+  HR:S1:100 F temperature
+EOS
+d2 = t_write('ht2.def', "\xEF\xBB\xBF[format]\r\nC8: WW=x,y   # two\r\nc8: W=x W\r\n")
+ht_d = ->(hex, more = '') { ht_x(hex, "-c #{d1} #{more}").map { |l| l.sub(/: [0-9A-F]+\z/, '').sub(/.*? len \d+ ?/, '') } }
+ask  = ->(d) { ht_frame("0283C9#{sprintf('%02X', d.size / 2)}#{d}") }
+ans  = ->(d, s = '0000') { ht_frame("0683C9#{sprintf('%02X', d.size / 2 + 2)}#{s}#{d}") }
+test('-c: names, unit, divided; the format of the request data', ['data index=1', 'status 0000 data level=23.5 unit=unitA load=12.5']) { ht_d.call(ask.call('01') + ans.call('41BC000007007D')) }
+test('-c: class and unit, bits, date, packed text, 3 bytes', ['data 02', 'status 0000 data D0=0x02 unit=unitB flags=0x81 (flagA, bit 0) date=2026-12-31 tag="AB1" time=2.5']) { ht_d.call(ask.call('02') + ans.call('02078' + '11F0C7E' + '042C60' + '000050')) }
+test('-c: another request data: the shorter key', ['data 03', 'status 0000 data a=4 D1=5']) { ht_d.call(ask.call('03') + ans.call('0405')) }
+test('-c: a response without its request: hex', ['status 0000 data 0405']) { ht_d.call(ans.call('0405')) }
+test('-c: a burst: the key with the command only', ['status 0000 data a=4 D1=5']) { ht_d.call(ht_frame('01C3C90400000405')) }
+test('-c: data too short and too long', ['status 0000 data D0=0102', 'status 0000 data D0=1 D4=AABB']) { ht_d.call(ht_frame('0683C80400000102') + ht_frame('0683C80800003F800000AABB')) }
+test('-c: a name for a float, NaN and infinite', ['status 0000 data D0=none', 'status 0000 data D0=NaN', 'status 0000 data D0=-Infinity']) { %w[7FA00000 7FC00000 FF800000].flat_map { |v| ht_d.call(ht_frame("0683C8060000#{v}")) } }
+test('-c: names for the status; those of a command first', ['status 0581 (errorB, flagA, bit 0)', 'status 0500 (errorA)']) { ht_d.call(ans.call('', '0581') + ht_frame('0683C8020500')) }
+test('-c: unknown unit, an unknown command', ['data index=1', 'status 0000 data level=1 unit=0x45 (unknown)', 'status 0000 data 11']) { ht_d.call(ask.call('01') + ans.call('3F80000045') + ht_frame('0683070300' + '0011')) }
+test('-c two times: the later line wins, UTF-8 mark and CR', ['status 0000 data x=1 D2=2']) { ht_d.call(ht_frame('0683C806000000010002'), "-c #{d2}") }
+test('-c: a damaged frame stays hex', /^CHECK error \(response\) .* status 0000 data 3F800000 check /) { ht_x(ht_frame('0683C80600003F800000')[0...-2] + '00', "-c #{d1}")[0] }
+test('-c: decode reads its own output', true) { o = t_ekit("hart decode -c #{d1} -x #{ask.call('01') + ans.call('41BC000007007D')}")[0]; t_ekit("hart decode -c #{d1} #{t_write('ht4.log', o)}")[0] == o }
+test('check: what is in the file', ["ok: 4 formats, unit 2, status 1, response 2, float 1\n", 0]) { t_ekit("hart check #{d1}") }
+bad = ['x', '[format]', 'C8 F', 'C8: F / b / b', 'C8: %h5', 'C8: %A4', 'C8: F/2', 'C8: W/0', 'C8: b=a,b', 'C8: x', 'C8: =x', 'C8: W W', '[unit]', '7: a', '[status]', '8: a', '[float]', '7FA0: a', '[other]']
+test('check: each bad line', ->(r) { r[1] == 1 && r[0].scan(/^\S*ht3\.def:(\d+): /).flatten.map { |n| n.to_i } == (1..19).to_a - [2, 12, 13, 15, 17] }) { t_ekit("hart check #{t_write('ht3.def', bad.join("\n"))}") }
+test('-c: an error in the file: status 1', ->(r) { r[1] == 1 && r[0] =~ /error: \S*ht3\.def:1: / }) { t_ekit("hart decode -c #{t_work('ht3.def')} -x #{req}") }
+
 # the classes in a script: the bytes one by one, the request of a response
 lib = t_write('ht-lib.rb', <<~'EOS')
   def go(hex)
@@ -63,7 +104,7 @@ test('byte by byte: a frame ends with its last byte; the request of a response',
 test('a response to another request: none', '000') { out[1] }
 test('bits and baud rate of a port', ['[11, 1200]', '[11, 9600]']) { out[2, 2] }
 
-test('no command: status 1', ->(r) { r[1] == 1 && r[0].include?('error: mon or decode') }) { t_ekit('hart') }
+test('no command: status 1', ->(r) { r[1] == 1 && r[0].include?('error: mon, decode or check') }) { t_ekit('hart') }
 test('mon without PORT: status 1', ->(r) { r[1] == 1 && r[0].include?('error: give one PORT') }) { t_ekit('hart mon') }
 test('mon, no such port: status 1', ->(r) { r[1] == 1 && r[0].start_with?('error: ') }) { t_ekit('hart mon NONE-hart') }
 test('decode -x: not hex, status 1', ->(r) { r[1] == 1 && r[0].include?('error: -x: not hex') }) { t_ekit('hart decode -x 12G') }

@@ -1,6 +1,7 @@
 #!/bin/sh
 # ekit-setting: the line settings of a monitor chosen on the web page (#33), run by ekit-setting.socket as root
 # stdin: "PORT BAUD PARITY STOP [modbus|hart]", e.g. "ttyAMA5 9600 even 1"; stdout: "ok ..." or "error: ..." (no protocol given: it stays)
+#        "PORT modbus" / "PORT hart": only the protocol (#29); any line can carry either, so the line settings stay
 #        "PORT on" / "PORT off": monitor this port or not, now and after a reboot (#34); "list": the ports (JSON)
 #        "cam add LINE" / "cam del LINE": a condition of the camera pictures, a line of /etc/ekit/camera.rules (#37); "cam types
 #        crc,exception,noanswer" (or none). ekit-cam checks the lines (ekit-cam -C) and reads the file again by itself
@@ -13,6 +14,13 @@ req=$(head -c 400 | head -n 1)
 set -- $(printf '%s\n' "$req" | head -c 100 | tr -c 'A-Za-z0-9_\n' ' ' | head -n 1)
 MAX=4 UARTS=3
 [ -f "$dir/limits" ] && for l in $(grep -E '^(MAX|UARTS)=[0-9]+$' "$dir/limits"); do eval "$l"; done
+# SETTING PROTOCOL: into PORT.conf; a running monitor starts again with them
+save() {
+    conf=$dir/$port.conf tmp=$dir/.$port.conf.new
+    { grep -vE '^(SETTING|PROTOCOL)=' "$conf"; echo "SETTING=$1"; [ "$2" = modbus ] || echo "PROTOCOL=$2"; } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$conf" || no "cannot write the settings"
+    [ -n "$EKIT_DEFS" ] || systemctl --no-block try-restart "ekit-monitor@$port.service" || no "cannot restart the monitor"
+}
+has() { sed -n "s/^$1=//p" "$dir/$port.conf" | tail -n 1; }
 lock() { exec 9> "${EKIT_LOCK:-/run/ekit-setting.lock}" && flock -w 5 9 || no "busy"; }
 model() { tr '\0' ' ' < /proc/device-tree/compatible 2> /dev/null; }
 ports() { for f in "$dir"/*.conf; do f=${f##*/}; echo "${f%.conf}"; done; }
@@ -92,7 +100,10 @@ if [ $# = 2 ]; then
             systemctl stop ekit-uart4
             [ ! -e /run/ekit-uart4 ] || no "$(journalctl -u ekit-uart4 -n 5 -o cat 2> /dev/null | sed -n 's/^ekit-uart4: //p' | tail -n 1) (the monitor is off)"
         fi ;;
-    *) no "on, off" ;;
+    modbus|hart)
+        old=$(has PROTOCOL)
+        [ "${old:-modbus}" = "$2" ] || save "$(has SETTING)" "$2" ;;
+    *) no "on, off, modbus, hart" ;;
     esac
     echo "ok $port $2"
     exit 0
@@ -102,7 +113,7 @@ port=$1 baud=$2 parity=$3
 conf=$dir/$port.conf
 [ -f "$conf" ] || no "no such port"
 case $parity in none|even|odd) ;; *) no "parity: none, even, odd" ;; esac
-oldp=$(sed -n 's/^PROTOCOL=//p' "$conf" | tail -n 1); oldp=${oldp:-modbus}
+oldp=$(has PROTOCOL); oldp=${oldp:-modbus}
 proto=${5:-$oldp}
 case $proto in modbus|hart) ;; *) no "protocol: modbus, hart" ;; esac
 case $4 in 1) stop=one ;; 2) stop=two ;; *) no "stop bits: 1, 2" ;; esac
@@ -123,7 +134,7 @@ auto() {
 gap=$(auto "$baud" "$parity" "$stop")
 [ -n "$gap" ] || no "baud: 1200, 9600, 19200, 38400"
 lock
-old=$(sed -n 's/^SETTING=//p' "$conf" | tail -n 1)
+old=$(has SETTING)
 rest= was= wasp=odd wass=one oldgap=
 IFS=,
 for s in $old; do
@@ -140,7 +151,5 @@ unset IFS
 [ "$was" = "$baud" ] && [ -n "$oldgap" ] && [ "$oldgap" != "$(auto "$was" "$wasp" "$wass")" ] && gap=$oldgap
 new=$baud,$parity,$stop,GAP=$gap$rest
 [ "$new" = "$old" ] && [ "$proto" = "$oldp" ] && { echo "ok $new"; exit 0; }
-tmp=$dir/.$port.conf.new
-{ grep -vE '^(SETTING|PROTOCOL)=' "$conf"; echo "SETTING=$new"; [ "$proto" = modbus ] || echo "PROTOCOL=$proto"; } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$conf" || no "cannot write the settings"
-[ -n "$EKIT_DEFS" ] || systemctl --no-block try-restart "ekit-monitor@$port.service" || no "cannot restart the monitor"
+save "$new" "$proto"
 echo "ok $new"

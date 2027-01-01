@@ -1,14 +1,14 @@
 'use strict';
 // the frames of several ports of examples/modbus_monitor.rb in one order of time (#32), for timeline.html
-const RegDefsOf = typeof require !== 'undefined' ? require('./regdefs.js').RegDefs : RegDefs;
+const DEFS = typeof require !== 'undefined' ? require('./regdefs.js') : { RegDefs, HartDefs, hartFrame, hartAnswer };
 
 // s: an answer later than this is none; QUIET more when no frame comes at all (as in ekit-cam.c)
 const WAIT = 1, QUIET = 4, HART_WAIT = 4;     // HART: a request of 1200 bps alone can take 2.5 s
 const late = r => r.hart ? HART_WAIT : WAIT;
 class Timeline {
   constructor(keep = 2000) { this.keep = keep; this.ports = {}; this.rows = []; }   // keep: rows of each port
-  port(name) { return this.ports[name] ||= { id: null, seq: 0, req: {}, known: new Map(), defs: new RegDefsOf('') }; }
-  setDefs(name, text) { this.port(name).defs = new RegDefsOf(text); }
+  port(name) { return this.ports[name] ||= { id: null, seq: 0, req: {}, known: new Map(), defs: new DEFS.RegDefs(''), hart: new DEFS.HartDefs('') }; }
+  setDefs(name, text) { const p = this.port(name); p.defs = new DEFS.RegDefs(text); p.hart = new DEFS.HartDefs(text); }     // one file: [register] of a MODBUS port, [format] .. of a HART port
 
   // the data of a port (NAME.json): takes its new frames; returns how many
   add(name, d) {
@@ -84,21 +84,17 @@ class Timeline {
     r.changed = r.vals.some(v => v.chg);
     return r;
   }
-  // a frame of a HART loop (#29): slave: the polling address (a number) or the 5 byte address (hex); status and data as hex
+  // a frame of a HART loop (#29): status and data as the definitions say, else as hex
   hart(r, p) {
     r.hart = r.kind.slice(5);
-    if (!['request', 'response', 'burst'].includes(r.hart)) { r.raw = true; r.err = r.hart !== 'noise'; return r; }
-    const b = (r.hex.replace(/^(FF)+/, '').match(/../g) || []), n = i => parseInt(b[i], 16), long = n(0) & 0x80, at = 1 + (long ? 5 : 1) + (n(0) >> 5 & 3);
-    const first = n(1) & 0x3f;
-    r.slave = long ? first.toString(16).toUpperCase().padStart(2, '0') + b.slice(2, 6).join('') : first;
-    r.second = !(n(1) & 0x80); r.cmd = n(at); r.op = r.hart; r.dir = r.op === 'request' ? '>' : '<';
-    const data = b.slice(at + 2, -1), add = (name, d) => {
-      if (!d.length) return;
-      const k = `hart ${r.slave} ${r.dir}${r.cmd} ${name}`, text = d.join(' '), old = p.known.get(k); p.known.set(k, text);
-      r.vals.push({ name, text, chg: old !== undefined && old !== text });
-    };
-    if (r.op !== 'request') add('status', data.splice(0, 2));
-    add('data', data);
+    if (!['request', 'response', 'burst'].includes(r.hart)) { r.raw = true; r.err = r.hart !== 'noise'; if (r.err) p.req = {}; return r; }
+    const f = DEFS.hartFrame(r.hart, r.hex), q = p.req.hart;
+    r.slave = f.slave; r.second = f.second; r.cmd = f.cmd; r.op = r.hart; r.dir = r.op === 'request' ? '>' : '<';
+    if (r.op === 'request') p.req.hart = f; else if (r.op === 'response') delete p.req.hart;
+    r.vals = p.hart.values(f, r.op === 'response' && DEFS.hartAnswer(q, f) ? q.data : null).map(v => {
+      const k = `hart ${r.slave} ${r.dir}${r.cmd} ${v.id}`, old = p.known.get(k); p.known.set(k, v.text);
+      return { name: v.name, text: v.text, at: v.at, chg: old !== undefined && old !== v.text };
+    });
     r.changed = r.vals.some(v => v.chg);
     return r;
   }

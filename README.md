@@ -739,6 +739,7 @@ ekit hart decode -x "FF FF FF FF FF 02 80 00 00 82"
 
 | Option | Meaning |
 | --- | --- |
+| `-c DEF` | show the data with the names of a definition file (below); more than one: a later line wins |
 | `-l LOG` | `mon`: also add the lines to `LOG` |
 | `-n COUNT` | stop after `COUNT` lines |
 | `-p N` | a frame starts after `N` bytes `FF` or more (default 2) |
@@ -756,10 +757,52 @@ ekit hart decode -x "FF FF FF FF FF 02 80 00 00 82"
 - A frame ends with its byte count, not with a gap. The time is that of the first byte received.
 - `short` is the polling address, `long` the 5 byte address (without the bits of the master and of the burst mode).
   `status` are the two status bytes of a response or a burst.
-- The commands, the data and the status are shown as hex: ekit does not know what they mean. The frame
+- The commands, the data and the status are shown as hex: ekit does not know what they mean, see the definition files. The frame
   is written from public documents only (TI application report SLAAEH0, Wikipedia).
 - `decode` reads the hex at the end of each line (after the last `: `), a frame may go on in the next line.
-- In a script: `ekit run ekit:hart.rb,my.rb hart-library` gives the classes `HartParser` and `HartFrame`.
+- In a script: `ekit run ekit:hart.rb,my.rb hart-library` gives the classes `HartParser`, `HartFrame` and `HartDefs`
+  (`HartDefs.new.load(FILE)`, then `frame.line(defs)` or `defs.values(frame)`).
+
+**Definition files.** What is in the data of a command is in the documents of HART and of the device. They are not free, so
+ekit has nothing of them: write what you need into a file of your own, and keep it where only those who may read it can. All the numbers and names here are made up:
+
+~~~
+[format]                          # COMMAND and first bytes of the request data (hex): response data [ / request data]
+C8: %u=unit F=level W/10=load
+C901: F=low F=high  /  b=index    # command C9 when the request data starts with 01: the longest key that fits is taken
+CA: %A6=tag %D=date bbb=a,b,c
+[unit]                            # [CLASS:]CODE (hex): text, for %u
+07: unitA
+02:07: unitB                      # after a %c with the value 02
+[status]                          # bit 7 .. 0: text, for the second status byte and for %S
+7: flagA
+[response]                        # [COMMAND:]CODE (hex): text, for the first status byte
+05: errorA
+[float]                           # the 4 bytes of a float (hex): text
+7FA00000: none
+~~~
+
+~~~
+$ ekit hart check made.def
+ok: 3 formats, unit 2, status 1, response 1, float 1
+$ ekit hart decode -c made.def loop.log
+2027/01/01 10:00:00.480 response primary short 3 cmd 200 len 9 status 0080 (flagA) data unit=unitA level=23.5 load=12.5: FFFFFFFFFF0683C80900800741BC0000007D43
+~~~
+
+| Format | Value |
+| --- | --- |
+| `b` `c`, `W` `S`, `D` `I`, `Q` `J` | integers of 8, 16, 32, 64 bits, without and with sign; small letters (from 16 bits on): little endian |
+| `F`, `V` | float, double (`f`, `v`: little endian) |
+| `a8`, `h4` | 8 bytes as text, 4 bytes as hex |
+| `%u`, `%c` | a unit code, looked up in `[unit]`; the class for the `%u` after it |
+| `%S`, `%D` | 8 bits with the names of `[status]`; a date: day, month, year - 1900 |
+| `%A6`, `%h3` | packed ASCII in 6 bytes (4 characters in 3 bytes); an unsigned integer of 3 bytes (1 to 4) |
+| `W/10` | an integer divided by 10 |
+| `F=level`, `bbb=a,b,c` | names, without blanks; a value without a name is `D0`, `D1` .. (its first byte in the data), `Q0` .. in a request |
+
+- The format does not have the two status bytes. Data that is shorter than the format (an error, for instance) gives the values that
+  are there; what is left over is shown as hex.
+- A response is shown as hex when its request was not seen and the command has keys with request data. A burst takes the key with the command only.
 
 ### Utilities (`crc`, `qr`, `ports`, `version`)
 
@@ -1537,11 +1580,14 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
   use are named in the first line. The register definitions (`-d`, `-f`) are those of the viewer. The web page
   shows hex, unsigned and signed 16 bit values and the values of the definitions: those of `/etc/ekit/ttyAMA5.regs`
   (a file as for `-d`, for everyone), or others that a user writes or opens on the page (kept in that browser only).
-- `http://HOST/ekit/timeline.html` (time line) shows the frames of all the ports in one order of time, a column for each
+- The first page, `http://HOST/ekit/` (time line, also `/ekit/timeline.html`), shows the frames of all the ports in one order of time, a column for each
   port: the time since the row before, the registers and values, those that changed marked; hex for what is not MODBUS
   (#32). It can be paused, and show only the frames with a changed value or an error. The page keeps the last 2000 frames
   of each port while it is open (reload: only the last 200); frames it could not take in, such as in a background tab,
   are told in a row. The order is that of the start of the frames (`smon.time`).
+- At the top of it each port has a list with its protocol, MODBUS RTU or HART (#29). The protocol does not depend on the line: MODBUS over a HART modem
+  and HART on RS-485 or a bare UART can be chosen too. A change leaves baud rate, parity and stop bits as they are, is for all viewers, and needs
+  `ekit-setting.socket` (below). Beside it the line settings, a link to the registers of the port (`/ekit/index.html?port=PORT`), where they can be changed.
 - The same page has a sequence chart in place of the table: a life line of the master and of each slave for each port, an
   arrow for each frame, the changed values first (all of them when the mouse is on the arrow), errors in red; a frame
   without a direction (not MODBUS, CRC error) is a box over the lines of its port. The last 300 rows, or up to 1000 of the
@@ -1648,7 +1694,7 @@ sudo cp tools/monitor/ekit.apache.conf /etc/apache2/modules.d/99_ekit.conf   # G
 sudo systemctl restart apache2
 ~~~
 
-While a monitor runs, its port is in use: stop it on the page ("Devices") before another program, such as `ekit test`, needs the port.
+While a monitor runs, its port is in use: stop it on the time line page ("Devices") before another program, such as `ekit test`, needs the port.
 
 ### Settings of the monitor
 
@@ -1703,7 +1749,7 @@ kept in that browser. Messages of `ekit-setting` and errors in the register defi
 
 #### Which ports are monitored
 
-They can be chosen on the page as well, with the button "Devices" (#34; the same socket): every port with
+They can be chosen on the time line page as well, with the button "Devices" (#34; the same socket): every port with
 an `/etc/ekit/PORT.conf` (one `install.sh` for each) is in the list. At most 4 at the same time, 3 of them UARTs of the
 Raspberry Pi (`MAX=4`, `UARTS=3`; other numbers in `/etc/ekit/limits`). The choice is kept after a reboot.
 
@@ -1850,10 +1896,13 @@ echo PROTOCOL=hart | sudo tee -a /etc/ekit/ttyUSB0.conf      # or "HART" on the 
 sudo systemctl enable --now ekit-monitor@ttyUSB0
 ~~~
 
-- `PROTOCOL=hart` in `/etc/ekit/PORT.conf`, or the first list next to the baud rate on the register page; without it: MODBUS RTU.
+- `PROTOCOL=hart` in `/etc/ekit/PORT.conf`, or the list of the port on the time line page (also on the register page); without it: MODBUS RTU. Baud rate, parity and stop bits stay: set them to those of the line.
   A UART without a modem works the same way with its own baud rate (`9600,odd,one`).
 - The time line shows `A3` (polling address) or `A2612345678` (5 byte address), the command, and status and data as hex; a data
   field that is not that of the same command before is marked as changed. What they mean is not known to ekit.
+- **Names and values instead of hex**: a [definition file](#hart-frames-hart) as `/etc/ekit/PORT.regs` (e.g. `ttyUSB0.regs`; for all who open the page),
+  or "HART definitions" on the register page (kept in that browser only). Everyone who can open the page can read `/etc/ekit/*.regs`:
+  what others may not read does not belong there. Conditions of the camera go on with the place of the byte (`D1`; the page shows it when the mouse is on a value).
 - A request without a response within 4 s, or before the next request, is marked "no answer".
 - The modem only listens. It does not hear itself: the master or the device needs a modem of its own.
 - Two modems with the same serial number: name them after the USB port in a udev rule, e.g.

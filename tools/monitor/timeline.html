@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Time line - MODBUS RTU monitor</title>
+<title>Time line - MODBUS / HART monitor</title>
 <style>
 :root { color-scheme: light dark; --bg:#f6f7f8; --panel:#fff; --line:#d5d9dd; --text:#1c2126; --dim:#626b74; --chg:#ffe9a8; --mark:#8a5a00; --ok:#1a7f45; --warn:#a15c00; --err:#c0292b; }
 @media (prefers-color-scheme: dark) { :root { --bg:#15181b; --panel:#1e2226; --line:#363c42; --text:#e4e7ea; --dim:#9aa4ad; --chg:#5a4a12; --mark:#ffd166; --ok:#5fd08d; --warn:#f0b35a; --err:#ff8482; } }
@@ -29,14 +29,19 @@ tr.now td { background:var(--chg); } td button { padding:0 6px; margin-left:8px;
 dialog { width:min(860px,96vw); max-height:92dvh; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:14px; } dialog::backdrop { background:#0006; } dialog h2 { font-size:15px; margin:0 0 8px; }
 #cond p { margin:6px 0; color:var(--dim); font-size:13px; } #cond p.err { color:var(--err); white-space:pre-wrap; } #cond fieldset { min-width:0; border:1px solid var(--line); border-radius:4px; margin:10px 0; padding:8px; } #cond fieldset div { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0; }
 #cond-list div { display:flex; flex-wrap:wrap; gap:2px 12px; align-items:center; border-top:1px solid var(--line); padding:5px 2px; } #cond-list code { word-break:break-all; } #cond-list span { color:var(--dim); } #cond-list button { margin-left:auto; } #cond .num { width:8em; } #cond select { max-width:100%; } #cond .wide { flex:1; min-width:14em; font-family:ui-monospace, monospace; } #cond-bits label { font:12px ui-monospace, monospace; text-align:center; } #cond-bits input { display:block; }
+.bar { display:flex; gap:8px; margin-top:8px; } .bar span { margin-right:auto; } #dev-dlg p { margin:4px 0; color:var(--dim); font-size:13px; } #dev-dlg p.err { color:var(--err); } #dev-count { font-weight:normal; color:var(--dim); margin-left:12px; } #dev-count.err { color:var(--err); }
+#dev-list label { display:flex; flex-wrap:wrap; gap:2px 10px; padding:6px 2px; border-top:1px solid var(--line); } #dev-list span { color:var(--dim); } #dev-list b { min-width:6em; } #dev-list .changed b { color:var(--warn); }
+.port { display:inline-flex; gap:6px; align-items:center; margin-right:16px; } .port a { color:var(--dim); } #ports { display:flex; flex-wrap:wrap; gap:4px 0; }
 .q-lost { stroke:var(--warn); stroke-dasharray:5 4; } #seq g:hover .q-arrow { stroke-width:3; }
 </style>
 </head>
 <body>
-<header><h1 id="title"></h1><a href="./" id="back"></a><select id="mode"><option value="table"></option><option value="seq"></option></select><span id="ports"></span><label><input type="checkbox" id="only"> <span id="t-only"></span></label><label><input type="checkbox" id="hex"> <span id="t-hex"></span></label><button id="pause"></button><button id="clear"></button><span id="info" role="status"></span></header>
+<header><h1 id="title"></h1><a href="index.html" id="back"></a><select id="mode"><option value="table"></option><option value="seq"></option></select><span id="ports"></span><button id="devs"></button><span id="set-info" role="status"></span><label><input type="checkbox" id="only"> <span id="t-only"></span></label><label><input type="checkbox" id="hex"> <span id="t-hex"></span></label><button id="pause"></button><button id="clear"></button><span id="info" role="status"></span></header>
 <header id="rec"><b id="t-rec"></b><input type="datetime-local" step="1" id="from"><select id="len"></select><button id="show"></button><button id="prev">◀</button><button id="next">▶</button><button id="live" hidden></button><button id="csv"></button><button id="svg" hidden></button><button id="cam-open" hidden></button><button id="cond-open" hidden></button><span id="rec-info" role="status"></span></header>
 <div id="main"><div id="box" tabindex="0"><div id="seq" hidden><div id="seq-head"></div><div id="seq-body"></div></div><table id="table"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
 <aside id="cam" hidden><div><select id="cam-ev"></select><button id="cam-shut">×</button></div><img id="cam-img" alt=""><div><button id="cam-prev">◀</button><button id="cam-play"></button><button id="cam-next">▶</button><input type="range" id="cam-pos" min="0" value="0"></div><div><span id="cam-at" role="status"></span></div></aside></div>
+<dialog id="dev-dlg"><h2><b id="t-devs"></b><span id="dev-count"></span></h2><div id="dev-list"></div><p id="dev-hint"></p><p id="dev-err" class="err" role="alert"></p>
+<div class="bar"><button id="dev-cancel"></button><span></span><button id="dev-set"></button></div></dialog>
 <script src="regdefs.js"></script>
 <script src="timeline.js"></script>
 <script src="sequence.js"></script>
@@ -44,27 +49,33 @@ dialog { width:min(860px,96vw); max-height:92dvh; background:var(--panel); color
 <script src="conditions.js"></script>
 <script>
 'use strict';
-// the frames of all the ports of the monitor (data/NAME.json) in one order of time; it never writes anything
-const JA = { title:'時系列', back:'レジスタの画面', only:'変化とエラーだけ', hex:'16進も表示', pause:'一時停止', resume:'再開', clear:'消去', paused:'一時停止中（受信は続いています）', time:'時刻', delta:'前から',
+// the frames of all the ports of the monitor (data/NAME.json) in one order of time, the first page; it sends only the ports to monitor, their protocol and the conditions of the camera (setting)
+const JA = { title:'時系列', cancel:'キャンセル', proto:'プロトコル', setting:'切り替えています…', set_ng:'切り替えられません', back:'レジスタの画面', only:'変化とエラーだけ', hex:'16進も表示', pause:'一時停止', resume:'再開', clear:'消去', paused:'一時停止中（受信は続いています）', time:'時刻', delta:'前から',
+  devs:'デバイス', devSet:'この組み合わせにする', devRx:(g, n) => `RX ${g}（${n} 番ピン）`, devShare:s => `オフのとき ${s}`, devAbsent:'接続なし', devCount:(n, m, u, k) => `${n} / ${m} 本（本体の UART ${u} / ${k} 本）`,
+  devHint:'オフにすると、そのポートの受信を止めます。UART4 と SPI0 は同じピンを使います。両方の機器を同時に配線しないでください。', devBusy:'切り替えています…',
   run:'モニタ中', stopped:'停止中', busy:'使用中', wait:'開けません', offline:'サーバーに接続できません', none:'モニタの情報がありません', request:'読み出し', response:'応答', write:'書き込み', exception:'例外', noans:'応答なし', code:'コード', ok:'書き込み完了',
   crc:'CRC エラー', other:'その他', ask:'要求', burst:'バースト', check:'チェックサムのエラー', cutoff:'途中で切れたフレーム', noise:'フレームでないデータ', second:'セカンダリ', lost:n => `${n} フレームは取り込めませんでした`, more:(n, c) => `… 全 ${n} 個${c ? `、変化 ${c} 個` : ''}`, rows:n => `${n} 行`,
   table:'表', seq:'シーケンス図', mode:'表示の形', master:'マスター', slave:'スレーブ', svg:'SVG で保存',
   rec:'記録', show:'表示', prev:'前の時間へ', next:'次の時間へ', live:'現在に戻る', csv:'CSV で保存', from:'開始', len:'長さ', sec:n => `${n} 秒間`, min:n => `${n} 分間`, kept:(a, b) => `記録の範囲 ${a} - ${b}`, norec:'記録はありません', loading:'読み込み中', viewing:'記録を表示中（受信は続いています）', cam:n => `カメラの画像（${n} 件）`, camEv:'問題の一覧', camPos:'画像の位置', camPlay:'再生', camStop:'停止', camPrev:'前の画像', camNext:'次の画像', camShut:'画像を閉じる', camRow:'画像', camMore:n => `ほか ${n} 件`, camGone:'この画像は消されました', camAt:'問題から', cut:n => `最初の ${n} 行だけ表示（CSV には全部入ります）` };
-const EN = { title:'Time line', back:'Registers', only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
+const EN = { title:'Time line', cancel:'Cancel', proto:'protocol', setting:'changing…', set_ng:'not changed', back:'Registers', only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
+  devs:'Devices', devSet:'Use these', devRx:(g, n) => `RX ${g} (pin ${n})`, devShare:s => `${s} while off`, devAbsent:'not there', devCount:(n, m, u, k) => `${n} / ${m} (UARTs of the Pi ${u} / ${k})`,
+  devHint:'Off: nothing is received on that port. UART4 and SPI0 use the same pins: do not wire both devices at the same time.', devBusy:'changing…',
   run:'monitoring', stopped:'stopped', busy:'in use', wait:'cannot open', offline:'cannot reach the server', none:'no monitor data', request:'read', response:'response', write:'write', exception:'exception', noans:'no answer', code:'code', ok:'written',
   crc:'CRC error', other:'other', ask:'request', burst:'burst', check:'check byte error', cutoff:'cut off', noise:'no frame', second:'secondary', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows`,
   table:'Table', seq:'Sequence chart', mode:'view', master:'master', slave:'slave', svg:'Save as SVG',
   rec:'Recording', show:'Show', prev:'earlier', next:'later', live:'Back to now', csv:'Save as CSV', from:'from', len:'length', sec:n => `${n} s`, min:n => `${n} min`, kept:(a, b) => `kept: ${a} - ${b}`, norec:'nothing is recorded', loading:'loading', viewing:'showing the recording (still receiving)', cam:n => `Camera pictures (${n})`, camEv:'problems', camPos:'position', camPlay:'Play', camStop:'Stop', camPrev:'picture before', camNext:'next picture', camShut:'close the pictures', camRow:'picture', camMore:n => `${n} more`, camGone:'these pictures were deleted', camAt:'from the problem', cut:n => `only the first ${n} rows are shown (all are in the CSV)` };
-const ZH = { title:'时间线', back:'寄存器画面', only:'仅显示变化和错误', hex:'同时显示十六进制', pause:'暂停', resume:'继续', clear:'清除', paused:'已暂停（仍在接收）', time:'时间', delta:'间隔',
+const ZH = { title:'时间线', cancel:'取消', proto:'协议', setting:'正在切换…', set_ng:'无法切换', back:'寄存器画面', only:'仅显示变化和错误', hex:'同时显示十六进制', pause:'暂停', resume:'继续', clear:'清除', paused:'已暂停（仍在接收）', time:'时间', delta:'间隔',
+  devs:'设备', devSet:'使用此组合', devRx:(g, n) => `RX ${g}（引脚 ${n}）`, devShare:s => `关闭时为 ${s}`, devAbsent:'未连接', devCount:(n, m, u, k) => `${n} / ${m} 个（本机 UART ${u} / ${k} 个）`,
+  devHint:'关闭后，该端口不再接收。UART4 和 SPI0 使用相同的引脚，请勿同时连接两个设备。', devBusy:'正在切换…',
   run:'监视中', stopped:'已停止', busy:'被占用', wait:'无法打开', offline:'无法连接服务器', none:'没有监视数据', request:'读取', response:'响应', write:'写入', exception:'异常', noans:'无响应', code:'代码', ok:'写入完成',
   crc:'CRC 错误', other:'其他', ask:'请求', burst:'突发', check:'校验和错误', cutoff:'不完整的帧', noise:'非帧数据', second:'第二主站', lost:n => `${n} 帧未能读入`, more:(n, c) => `… 共 ${n} 个${c ? `，变化 ${c} 个` : ''}`, rows:n => `${n} 行`,
   table:'表格', seq:'时序图', mode:'显示方式', master:'主站', slave:'从站', svg:'保存为 SVG',
   rec:'记录', show:'显示', prev:'更早', next:'更晚', live:'返回当前', csv:'保存为 CSV', from:'开始', len:'长度', sec:n => `${n} 秒`, min:n => `${n} 分钟`, kept:(a, b) => `记录范围 ${a} - ${b}`, norec:'没有记录', loading:'正在读取', viewing:'正在显示记录（仍在接收）', cam:n => `相机图像（${n} 件）`, camEv:'问题列表', camPos:'图像位置', camPlay:'播放', camStop:'停止', camPrev:'上一张图像', camNext:'下一张图像', camShut:'关闭图像', camRow:'图像', camMore:n => `另有 ${n} 件`, camGone:'该图像已被删除', camAt:'距问题', cut:n => `仅显示前 ${n} 行（CSV 包含全部）` };
 const LANG = pageLang(), T = { ja:JA, zh:ZH }[LANG] || EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12, MOST = 5000;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
-const line = new Timeline(), off = new Set(), states = {}, protos = {};
+const line = new Timeline(), off = new Set(), states = {}, protos = {}, ctl = {}, gone = new Set();     // gone: switched off on this page
 let names = [], paused = false, view = [], rec = null, kept = 0;      // rec: { from, len, rows } of the recording on the screen
-document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('back').before(langSelect()); document.title = `${T.title} - MODBUS RTU monitor`;
+document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('back').before(langSelect()); document.title = `${T.title} - MODBUS / HART monitor`;
 $('title').textContent = T.title; $('back').textContent = T.back; $('t-only').textContent = T.only; $('t-hex').textContent = T.hex; $('pause').textContent = T.pause; $('clear').textContent = T.clear;
 $('pause').onclick = () => { if (rec) return; paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; take(); draw(true); };
 $('clear').onclick = () => { if (rec) return; line.rows = []; take(); draw(true); };
@@ -88,7 +99,7 @@ function cell(r) {
   c.append(el('div', (r.op ? `${r.dir === '>' ? '→' : '←'} ${r.hart ? 'A' : 'S'}${r.slave} ` : '') + label(r), r.err ? 'err' : r.op === 'write' ? 'warn' : ''));
   if (r.vals.length) {
     const d = el('div'), chg = r.vals.filter(v => v.chg), many = r.vals.length > VALS, list = many ? (chg.length ? chg : r.vals).slice(0, VALS) : r.vals;
-    for (const v of list) d.append(el('span', `${v.name}: ${v.text}`, v.chg ? 'v chg' : 'v'), ' ');
+    for (const v of list) { const s = el('span', `${v.name}: ${v.text}`, v.chg ? 'v chg' : 'v'); if (v.at) s.title = v.at; d.append(s, ' '); }
     if (many) d.append(el('span', T.more(r.vals.length, chg.length), 'more'));
     c.append(d);
   }
@@ -153,7 +164,7 @@ async function show(from) {
   $('from').value = stamp(from); $('info').textContent = T.loading;
   try {
     await Promise.all(names.map(async n => {
-      tl.port(n).defs = line.port(n).defs;
+      tl.port(n).defs = line.port(n).defs; tl.port(n).hart = line.port(n).hart;
       // a minute more in front, for the requests and the values before; the file of a minute can have frames of the one before
       const all = await files(n), want = all.filter(s => s + 60 > from - 60 && s - 2 < from + len);
       const text = await Promise.all(want.map(s => get(`rec/${encodeURIComponent(n)}.${s}.jsonl`, 'text')));
@@ -183,20 +194,96 @@ $('mode').ariaLabel = T.mode; [...$('mode').options].forEach(o => { o.textConten
 $('mode').onchange = () => { try { localStorage.setItem('ekit-view', $('mode').value); } catch { /* this page only */ } draw(true); };
 try { if (localStorage.getItem('ekit-view') === 'seq') $('mode').value = 'seq'; } catch { /* the table */ }
 window.onresize = () => { if ($('mode').value === 'seq') draw(true); };
+// a line to ekit-setting; its answer without "ok"
+async function ask(body) {
+  let text;
+  try {
+    const r = await fetch('setting', { method:'POST', headers:{ 'X-Ekit':'1', 'Content-Type':'text/plain' }, body, signal:AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
+    text = (await r.text()).trim();
+    if (r.ok && text.startsWith('ok')) return text.slice(3);
+    if (!text.startsWith('error')) text = 'HTTP ' + r.status;
+  } catch (x) { text = x.message; }
+  throw new Error(text);
+}
+// the ports to monitor (#34): the list comes from ekit-setting; those to stop go first
+let devs = null;
+$('devs').textContent = $('t-devs').textContent = T.devs; $('dev-set').textContent = T.devSet; $('dev-cancel').textContent = T.cancel; $('dev-hint').textContent = T.devHint;
+const picked = () => [...$('dev-list').querySelectorAll('input')].map((c, i) => ({ ...devs.ports[i], want:c.checked ? 1 : 0, box:c }));
+function devState(busy) {
+  const l = picked(), on = l.filter(p => p.want), u = on.filter(p => p.name.startsWith('ttyAMA')).length;
+  $('dev-count').textContent = T.devCount(on.length, devs.max, u, devs.uarts);
+  $('dev-count').className = on.length > devs.max || u > devs.uarts ? 'err' : '';
+  $('dev-set').disabled = busy || on.length > devs.max || u > devs.uarts || !l.some(p => p.want !== p.on);
+  l.forEach(p => { p.box.disabled = busy; p.box.parentNode.className = p.want !== p.on ? 'changed' : ''; });
+}
+async function devLoad() {
+  devs = JSON.parse(await ask('list'));
+  $('dev-list').replaceChildren(...devs.ports.map(p => {
+    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = p.on; c.onchange = () => { $('dev-err').textContent = ''; devState(); };
+    l.append(c, el('b', p.name), el('span', [p.rx && T.devRx(...p.rx.split(' ')), p.share && T.devShare(p.share), !p.there && (p.share && !p.on ? '' : T.devAbsent)].filter(Boolean).join('  ')));
+    return l;
+  }));
+  devState();
+}
+$('devs').onclick = async () => {
+  $('dev-err').textContent = $('dev-count').textContent = ''; $('dev-list').replaceChildren(); $('dev-set').disabled = true; $('dev-dlg').showModal();
+  try { await devLoad(); } catch (x) { $('dev-err').textContent = x.message; }
+};
+$('dev-cancel').onclick = () => $('dev-dlg').close();
+$('dev-set').onclick = async () => {
+  const l = picked().filter(p => p.want !== p.on).sort((a, b) => a.want - b.want);
+  devState(true); $('dev-count').textContent = T.devBusy;
+  let err = '';
+  for (const p of l) {
+    try { await ask(p.name + (p.want ? ' on' : ' off')); p.want ? gone.delete(p.name) : gone.add(p.name); } catch (x) { err = p.name + ': ' + x.message; }
+    if (err) break;
+  }
+  try { await devLoad(); } catch (x) { err = err || x.message; }
+  $('dev-err').textContent = err;
+  if (!err) $('dev-dlg').close();
+};
+// a port: shown or not (this page only); its protocol, whatever the line is (for every viewer: its monitor starts again); its line settings, a link to change them
+const showPorts = () => $('ports').replaceChildren(...names.map(portCtl));
+const PROTO = [['modbus', 'MODBUS RTU'], ['hart', 'HART']];
+function portCtl(n) {
+  if (ctl[n]) return ctl[n].box;
+  const box = el('span', undefined, 'port'), l = el('label'), c = el('input'), sel = el('select'), a = el('a');
+  c.type = 'checkbox'; c.checked = true; c.onchange = () => { c.checked ? off.delete(n) : off.add(n); head(); draw(true); }; l.append(c, ` ${n}`);
+  sel.ariaLabel = `${T.proto} ${n}`; sel.title = T.proto; sel.append(...PROTO.map(([v, t]) => { const o = el('option', t); o.value = v; return o; }));
+  sel.onchange = async () => {
+    const x = ctl[n], want = sel.value, info = $('set-info');
+    x.want = want; sel.disabled = true; info.className = ''; info.textContent = `${n}: ${T.setting}`;
+    const end = text => { if (x.want !== want) return; x.want = null; sel.disabled = false; info.className = text ? 'err' : ''; info.textContent = text ? `${n}: ${T.set_ng}: ${text}` : ''; if (text) sel.value = protos[n]; };
+    x.end = end;
+    try {
+      await ask(`${n} ${want}`); setTimeout(() => end(''), 8000);      // at the latest: a port that is not monitored now
+    } catch (e) { end(e.message); }
+  };
+  a.href = 'index.html?port=' + encodeURIComponent(n); a.title = T.back; box.append(l, sel, a); ctl[n] = { box, sel, a, want:null };
+  return box;
+}
+// the settings its monitor runs with
+function portState(n, d) {
+  const x = ctl[n], s = d.setting.toLowerCase().split(',');
+  protos[n] = d.protocol || 'modbus';
+  x.a.textContent = `${s.find(v => /^\d+$/.test(v)) || ''} 8${s.includes('none') ? 'N' : s.includes('even') ? 'E' : 'O'}${s.includes('two') ? 2 : 1}`;
+  if (x.want === protos[n]) x.end(''); else if (!x.want && x.sel.value !== protos[n]) x.sel.value = protos[n];
+}
 const cam = new Camera(), conds = new Conditions();
 async function poll() {
   try {
     const idx = await get('data/index.json', 'json'), now = idx ? idx.d : [];
     for (const n of now) if (!names.includes(n)) {
       await defs(n); names = [...names, n].sort();
-      $('ports').replaceChildren(...names.map(x => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = !off.has(x); c.onchange = () => { c.checked ? off.delete(x) : off.add(x); head(); draw(true); }; l.append(c, ` ${x} `); return l; }));
+      showPorts();
     }
+    for (const n of gone) if (!now.includes(n)) { gone.delete(n); names = names.filter(x => x !== n); delete states[n]; delete protos[n]; showPorts(); head(); draw(true); }
     const got = await Promise.all(names.map(n => get(`data/${encodeURIComponent(n)}.json`, 'json')));
     const on = [];
     names.forEach((n, i) => {
       const a = got[i], d = a && a.d;
       states[n] = !d || Math.abs(a.now - d.epoch) > 5 ? [T.stopped, 'warn'] : d.state === 'wait' ? [d.by || /busy/.test(d.message) ? T.busy : T.wait, 'warn'] : [T.run, 'ok'];
-      if (d) protos[n] = d.protocol || 'modbus';
+      if (d) portState(n, d);
       if (d && d.state === 'run') { line.add(n, d); if (states[n][0] === T.run) on.push(n); }
     });
     const ready = line.settled(on); if (!paused) view = ready;
