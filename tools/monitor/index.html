@@ -61,9 +61,16 @@ const EN = { timeline:'Time line', ranges:'Register ranges', regs:'Registers', f
   devs:'Devices', devSet:'Use these', devRx:(g, n) => `RX ${g} (pin ${n})`, devShare:s => `${s} while off`, devAbsent:'not there', devOff:'off', devCount:(n, m, u, k) => `${n} / ${m} (UARTs of the Pi ${u} / ${k})`,
   devHint:'Off: nothing is received on that port. UART4 and SPI0 use the same pins: do not wire both devices at the same time.', devBusy:'changing…',
   defs:'Register definitions', value:'defined value', open:'Open a file', server:'Back to those of the server', cancel:'Cancel', save:'Save', line:'line', srcServer:'The definitions of the server are in use.', srcOwn:'The definitions saved in this browser are in use.', srcNone:'There are no definitions.', hint:'Saved definitions are for this browser only.' };
-const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id);
+const ZH = { timeline:'时间线', ranges:'寄存器范围', regs:'寄存器', frames:'最近的帧', pause:'暂停', resume:'继续', paused:'已暂停（仍在接收）', run:'监视中', stopped:'已停止',
+  busy:'被占用', wait:'无法打开端口', none:'没有监视数据', offline:'无法连接服务器', nodata:'尚无数据', written:'写入', slave:'从站', last:'最后更新',
+  addr:'地址', hex:'十六进制', uns:'无符号', sig:'有符号', time:'时间', kind:'类型', data:'数据', cFrames:'帧', cReq:'请求', cResp:'响应', cWrite:'写入', cExc:'异常', cCrc:'CRC 错误', cOther:'其他',
+  baud:'波特率', parity:'校验', stop:'停止位', none_:'无 (none)', even:'偶校验 (even)', odd:'奇校验 (odd)', set:'按此设置监视', setting:'正在更改…', set_ok:'已更改', set_ng:'无法更改',
+  devs:'设备', devSet:'使用此组合', devRx:(g, n) => `RX ${g}（引脚 ${n}）`, devShare:s => `关闭时为 ${s}`, devAbsent:'未连接', devOff:'关闭', devCount:(n, m, u, k) => `${n} / ${m} 个（本机 UART ${u} / ${k} 个）`,
+  devHint:'关闭后，该端口不再接收。UART4 和 SPI0 使用相同的引脚，请勿同时连接两个设备。', devBusy:'正在切换…',
+  defs:'寄存器定义', value:'定义的值', open:'打开文件', server:'恢复为服务器的定义', cancel:'取消', save:'保存', line:'行', srcServer:'正在使用服务器的定义。', srcOwn:'正在使用保存在此浏览器中的定义。', srcNone:'没有定义。', hint:'保存的定义仅在此浏览器中使用。' };
+const LANG = pageLang(), T = { ja:JA, zh:ZH }[LANG] || EN, $ = id => document.getElementById(id);
 const KIND = { ir:'Input Register', hr:'Holding Register' };
-document.documentElement.lang = ja ? 'ja' : 'en';
+document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('t-line').before(langSelect());
 let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '', defs = new RegDefs(''), own = null, server = '', defsOf = null, data = null;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const row = (cells, cls) => { const r = el('tr', undefined, cls); cells.forEach(c => r.append(el('td', c))); return r; };

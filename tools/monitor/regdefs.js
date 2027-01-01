@@ -1,5 +1,17 @@
 'use strict';
 // the register definitions of examples/modbus_monitor.rb (-d FILE) for the web page: the same lines, the same text
+// the language of both pages: the one chosen here before (kept in this browser), else that of the browser
+const LANGS = { ja:'日本語', en:'English', zh:'中文' };
+function pageLang() {
+  let l = null; try { l = localStorage.getItem('ekit-lang'); } catch { /* none kept */ }
+  return l in LANGS ? l : ['ja', 'zh'].find(x => (navigator.language || '').toLowerCase().startsWith(x)) || 'en';
+}
+function langSelect() {
+  const s = document.createElement('select'); s.id = 'lang'; s.title = s.ariaLabel = 'Language / 言語 / 语言';
+  for (const k in LANGS) { const o = document.createElement('option'); o.value = k; o.textContent = LANGS[k]; o.lang = k === 'zh' ? 'zh-CN' : k; s.append(o); }
+  s.value = pageLang(); s.onchange = () => { try { localStorage.setItem('ekit-lang', s.value); } catch { /* not kept */ } location.reload(); };
+  return s;
+}
 const REG_SIZE = { c:1, b:1, s:2, S:2, w:2, W:2, i:4, I:4, d:4, D:4, f:4, F:4, j:8, J:8, q:8, Q:8, v:8, V:8 };
 
 // printf('%.<p>g')

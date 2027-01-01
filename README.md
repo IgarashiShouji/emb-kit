@@ -1657,6 +1657,9 @@ ruled out. `performance` helps clearly at `GAP=1.8`; at `GAP=1.7` the difference
 `ekit-monitor@` starts `ekit-cpu`: the governor is `performance` while at least one monitor runs, and that of before (such as `ondemand`)
 again when the last one has stopped. Not wanted: `sudo systemctl mask ekit-cpu`.
 
+Both pages are in Japanese, English and Chinese (simplified): that of the browser, or the one chosen in the list at the top, which is
+kept in that browser. Messages of `ekit-setting` and errors in the register definitions are in English.
+
 #### Which ports are monitored
 
 They can be chosen on the page as well, with the button "Devices" (#34; the same socket): every port with

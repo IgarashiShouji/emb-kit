@@ -55,11 +55,16 @@ const EN = { title:'Time line', back:'Registers', only:'Changes and errors only'
   crc:'CRC error', other:'other', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows`,
   table:'Table', seq:'Sequence chart', mode:'view', master:'master', slave:'slave', svg:'Save as SVG',
   rec:'Recording', show:'Show', prev:'earlier', next:'later', live:'Back to now', csv:'Save as CSV', from:'from', len:'length', sec:n => `${n} s`, min:n => `${n} min`, kept:(a, b) => `kept: ${a} - ${b}`, norec:'nothing is recorded', loading:'loading', viewing:'showing the recording (still receiving)', cam:n => `Camera pictures (${n})`, camEv:'problems', camPos:'position', camPlay:'Play', camStop:'Stop', camPrev:'picture before', camNext:'next picture', camShut:'close the pictures', camRow:'picture', camMore:n => `${n} more`, camGone:'these pictures were deleted', camAt:'from the problem', cut:n => `only the first ${n} rows are shown (all are in the CSV)` };
-const ja = (navigator.language || '').startsWith('ja'), T = ja ? JA : EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12, MOST = 5000;
+const ZH = { title:'时间线', back:'寄存器画面', only:'仅显示变化和错误', hex:'同时显示十六进制', pause:'暂停', resume:'继续', clear:'清除', paused:'已暂停（仍在接收）', time:'时间', delta:'间隔',
+  run:'监视中', stopped:'已停止', busy:'被占用', wait:'无法打开', offline:'无法连接服务器', none:'没有监视数据', request:'读取', response:'响应', write:'写入', exception:'异常', noans:'无响应', code:'代码', ok:'写入完成',
+  crc:'CRC 错误', other:'其他', lost:n => `${n} 帧未能读入`, more:(n, c) => `… 共 ${n} 个${c ? `，变化 ${c} 个` : ''}`, rows:n => `${n} 行`,
+  table:'表格', seq:'时序图', mode:'显示方式', master:'主站', slave:'从站', svg:'保存为 SVG',
+  rec:'记录', show:'显示', prev:'更早', next:'更晚', live:'返回当前', csv:'保存为 CSV', from:'开始', len:'长度', sec:n => `${n} 秒`, min:n => `${n} 分钟`, kept:(a, b) => `记录范围 ${a} - ${b}`, norec:'没有记录', loading:'正在读取', viewing:'正在显示记录（仍在接收）', cam:n => `相机图像（${n} 件）`, camEv:'问题列表', camPos:'图像位置', camPlay:'播放', camStop:'停止', camPrev:'上一张图像', camNext:'下一张图像', camShut:'关闭图像', camRow:'图像', camMore:n => `另有 ${n} 件`, camGone:'该图像已被删除', camAt:'距问题', cut:n => `仅显示前 ${n} 行（CSV 包含全部）` };
+const LANG = pageLang(), T = { ja:JA, zh:ZH }[LANG] || EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12, MOST = 5000;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const line = new Timeline(), off = new Set(), states = {};
 let names = [], paused = false, view = [], rec = null, kept = 0;      // rec: { from, len, rows } of the recording on the screen
-document.documentElement.lang = ja ? 'ja' : 'en'; document.title = `${T.title} - MODBUS RTU monitor`;
+document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('back').before(langSelect()); document.title = `${T.title} - MODBUS RTU monitor`;
 $('title').textContent = T.title; $('back').textContent = T.back; $('t-only').textContent = T.only; $('t-hex').textContent = T.hex; $('pause').textContent = T.pause; $('clear').textContent = T.clear;
 $('pause').onclick = () => { if (rec) return; paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; take(); draw(true); };
 $('clear').onclick = () => { if (rec) return; line.rows = []; take(); draw(true); };

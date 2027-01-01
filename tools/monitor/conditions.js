@@ -1,21 +1,32 @@
 'use strict';
 // the conditions of the camera pictures (#37): what ekit-cam says in cam/events.json ("rules", "types"), changed through "setting"
-// (ekit-setting: "cam add LINE", "cam del LINE", "cam types LIST"). Uses $, el, line and names of timeline.html.
-const CT = (navigator.language || '').startsWith('ja') ? {
+// (ekit-setting: "cam add LINE", "cam del LINE", "cam types LIST"). Uses $, el, line and names of timeline.html, pageLang of regdefs.js.
+const CONDT = {
+  ja:{
   open:'撮影の条件', title:'カメラの画像を残す条件', types:'通信の問題', crc:'CRC エラー', exception:'例外応答', noanswer:'応答なし', none:'条件はまだありません。', del:'削除', add:'追加', shut:'閉じる', fresh:'条件を追加',
   reg:'レジスタの値', pat:'データの並び（正規表現）', all:'すべてのポート', defs:'レジスタ定義から選ぶ', addr:'アドレス', slave:'スレーブ', port:'ポート', kind:'種類', fmt:'形式', order:'バイトの並び', orders:{ '':'ビッグエンディアン', le:'リトルエンディアン', swap:'ワード入れ替え', 'le,swap':'バイト入れ替え', swap2:'32 ビットごとにワード入れ替え' }, name:'名前（省略可）', cond:'条件', mask:'マスク',
   ops:{ out:'範囲の外になった', '&':'ビットが立った', '>':'> より大きい', '>=':'≧ 以上', '<':'< より小さい', '<=':'≦ 以下', '==':'= 等しくなった', '!=':'≠ 等しくなくなった', change:'変化した' }, lo:'下限', hi:'上限', val:'値',
   now:v => `現在の値 ${v}`, never:'まだ読まれていません', met:n => `成立 ${n} 回`, fixed:'設定ファイルの条件', hits:(n, m) => `画面にある ${m} フレームのうち ${n} 個が一致`, bad:'正規表現が正しくありません', refused:'追加できません（書き方の誤り、または既にある条件）: ', busy:'変えています…',
   hintReg:'マスターが読み書きした値だけを調べます。条件に入ったときに 1 回撮ります。範囲の外には NaN も含みます。', hintPat:'CRC を除いた 16 進の文字列と比べます。例: ^0106012C（スレーブ 1、FC06、レジスタ 0x012C への書き込み）。空白と \\ と " は使えません。',
   all2:'この設定は、画面を見ているすべての人に共通です。問題の後の 30 秒間は、次の画像を撮りません。例外応答などが続く機器では、上のチェックを外してください。'
-} : {
+  },
+  zh:{
+  open:'拍摄条件', title:'保存相机图像的条件', types:'通信问题', crc:'CRC 错误', exception:'异常响应', noanswer:'无响应', none:'尚无条件。', del:'删除', add:'添加', shut:'关闭', fresh:'添加条件',
+  reg:'寄存器的值', pat:'帧数据（正则表达式）', all:'所有端口', defs:'从寄存器定义中选择', addr:'地址', slave:'从站', port:'端口', kind:'类型', fmt:'格式', order:'字节顺序', orders:{ '':'大端', le:'小端', swap:'字交换', 'le,swap':'字节交换', swap2:'每 32 位内字交换' }, name:'名称（可省略）', cond:'条件', mask:'掩码',
+  ops:{ out:'超出范围', '&':'位变为 1', '>':'> 大于', '>=':'≧ 大于等于', '<':'< 小于', '<=':'≦ 小于等于', '==':'= 变为相等', '!=':'≠ 变为不等', change:'发生变化' }, lo:'下限', hi:'上限', val:'值',
+  now:v => `当前值 ${v}`, never:'尚未被读取', met:n => `成立 ${n} 次`, fixed:'设置文件中的条件', hits:(n, m) => `画面上的 ${m} 帧中有 ${n} 帧匹配`, bad:'正则表达式不正确', refused:'无法添加（写法有误，或该条件已存在）：', busy:'正在更改…',
+  hintReg:'仅检查主站读取或写入的值。条件开始成立时拍摄一次。NaN 也视为超出范围。', hintPat:'与不含 CRC 的十六进制字符串比较。例：^0106012C（从站 1，FC06，写入寄存器 0x012C）。不能使用空格、\\ 和 "。',
+  all2:'此设置对所有使用本页面的人生效。发生问题后的 30 秒内不会再次拍摄。如果设备持续返回异常响应等，请取消上面的相应勾选。'
+  },
+  en:{
   open:'Picture conditions', title:'When pictures of the camera are kept', types:'problems of the line', crc:'CRC error', exception:'exception', noanswer:'no answer', none:'No conditions yet.', del:'Delete', add:'Add', shut:'Close', fresh:'New condition',
   reg:'value of a register', pat:'bytes of a frame (regular expression)', all:'all ports', defs:'from the register definitions', addr:'address', slave:'slave', port:'port', kind:'kind', fmt:'format', order:'order of the bytes', orders:{ '':'big endian', le:'little endian', swap:'words swapped', 'le,swap':'bytes swapped', swap2:'words swapped in each 32 bits' }, name:'name (optional)', cond:'condition', mask:'mask',
   ops:{ out:'goes out of the range', '&':'a bit goes on', '>':'> greater', '>=':'≧ at least', '<':'< less', '<=':'≦ at most', '==':'= becomes equal', '!=':'≠ becomes different', change:'changes' }, lo:'low limit', hi:'high limit', val:'value',
   now:v => `value ${v}`, never:'not read yet', met:n => `met ${n} times`, fixed:'of the options file', hits:(n, m) => `${n} of the ${m} frames on the screen match`, bad:'not a regular expression', refused:'not added (not understood, or there already): ', busy:'changing…',
   hintReg:'Only values that the master reads or writes are seen. One picture series when the condition starts to be met. NaN is out of every range.', hintPat:'Compared with the hex digits of a frame without its CRC. Example: ^0106012C (slave 1, FC06, a write to register 0x012C). No blanks, \\ or ".',
   all2:'These settings are for everyone who uses this page. No new pictures for 30 s after a problem: when a device gives exceptions all the time, take the mark above off.'
-};
+  }
+}, CT = CONDT[pageLang()];
 const CFMT = { W:'W uint16', S:'S int16', D:'D uint32', I:'I int32', F:'F float', Q:'Q uint64', J:'J int64', V:'V double' };
 // how the bytes of the value (A: the highest) come on the line
 const CORD = { 1:{ '':'AB', le:'BA' }, 2:{ '':'ABCD', le:'DCBA', swap:'CDAB', 'le,swap':'BADC' }, 4:{ '':'ABCDEFGH', le:'HGFEDCBA', swap:'GHEFCDAB', 'le,swap':'BADCFEHG', swap2:'CDABGHEF' } };
