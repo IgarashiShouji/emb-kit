@@ -9,6 +9,14 @@ const xml = s => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '.').replace
 const wide = s => { let n = 0; for (const c of s) n += c.codePointAt(0) > 0x2e7f ? 2 : 1; return n; };
 const fit = (s, n) => { if (wide(s) <= n) return s; let out = '', w = 0; for (const c of s) { w += wide(c); if (w > n - 1) break; out += c; } return out + '…'; };
 
+// hex as lines of n characters, LINES at most
+const LINES = 8;
+const hexLines = (hex, n) => {
+  const b = hex.match(/../g) || [], k = Math.max(1, Math.floor((n + 1) / 3)), out = [];
+  for (let i = 0; i < b.length; i += k) out.push(b.slice(i, i + k).join(' '));
+  return out.length > LINES ? [...out.slice(0, LINES - 1), `… ${b.length} bytes`] : out;
+};
+
 // all: the rows that give the life lines (so that they stay when the rows on the screen change)
 function lanes(all, ports, width) {
   const slaves = Object.fromEntries(ports.map(p => [p, new Set()]));
@@ -36,8 +44,9 @@ function seqBody(rows, l, T, label, delta) {
   const out = [], at = (p, s) => l.list.find(x => x.port === p && x.slave === s);
   let y = 0, last = null;
   for (const r of rows) {
-    const vals = r.vals && r.vals.length ? r.vals : null, hex = r.raw || r.err, h = SEQ.row + (vals || (hex && r.op) ? SEQ.vals : 0), m = at(r.port, null), g = l.list.filter(x => x.port === r.port), end = g[g.length - 1];
+    const vals = r.vals && r.vals.length ? r.vals : null, hex = r.raw || r.err, m = at(r.port, null), g = l.list.filter(x => x.port === r.port), end = g[g.length - 1];
     if (!m) continue;
+    const bytes = r.kind === 'data' ? hexLines(r.hex, Math.floor((end.to - m.from - 24) / SEQ.chr)) : null, h = SEQ.row + (bytes ? (bytes.length - 1) * SEQ.vals : vals || (hex && r.op) ? SEQ.vals : 0);
     const mid = y + SEQ.row - 6, cls = r.err ? ' q-err' : r.op === 'write' ? ' q-warn' : '';
     out.push(`<text x="8" y="${mid}">${xml(r.date.slice(11))}</text>`);
     if (last !== null) out.push(`<text x="${SEQ.left - 8}" y="${mid}" text-anchor="end" class="q-dim">${xml(delta(Math.max(0, r.t - last)))}</text>`);
@@ -60,9 +69,9 @@ function seqBody(rows, l, T, label, delta) {
         out.push(`<text x="${x}" y="${mid + SEQ.vals + 1}" xml:space="preserve">${parts.join('  ')}${n < list.length ? `<tspan class="q-dim">  … ${n}/${list.length}</tspan>` : ''}</text>`);
       } else if (hex) out.push(`<text x="${x}" y="${mid + SEQ.vals + 1}" class="q-dim">${xml(fit(r.hex.replace(/../g, '$& '), room))}</text>`);
       out.push('</g>');
-    } else {                             // no direction: a box over the lines of the port
-      const w = end.to - m.from - 12, t = `${label(r)}  ${r.hex.replace(/../g, '$& ')}`;
-      out.push(`<g><title>${xml(t)}</title><rect x="${m.from + 6}" y="${y + 3}" width="${w}" height="${SEQ.row - 5}" rx="3" class="q-box${cls}"/><text x="${m.from + 12}" y="${mid}"${cls ? ` class="${cls.trim()}"` : ''}>${xml(fit(t, Math.floor((w - 12) / SEQ.chr)))}</text></g>`);
+    } else {                             // no direction: a box over the lines of the port; another protocol: only the bytes
+      const w = end.to - m.from - 12, hx = r.hex.replace(/../g, '$& ').trim(), t = bytes ? hx : `${label(r)}  ${hx}`, list = bytes || [fit(t, Math.floor((w - 12) / SEQ.chr))], c = cls ? ` class="${cls.trim()}"` : '';
+      out.push(`<g><title>${xml(t)}</title><rect x="${m.from + 6}" y="${y + 3}" width="${w}" height="${h - 5}" rx="3" class="q-box${cls}"/>${list.map((x, i) => `<text x="${m.from + 12}" y="${mid + i * SEQ.vals}"${c}>${xml(x)}</text>`).join('')}</g>`);
     }
     y += h;
   }

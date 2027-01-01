@@ -42,29 +42,29 @@ dialog { width:min(860px,96vw); max-height:92dvh; background:var(--panel); color
 <aside id="cam" hidden><div><select id="cam-ev"></select><button id="cam-shut">×</button></div><img id="cam-img" alt=""><div><button id="cam-prev">◀</button><button id="cam-play"></button><button id="cam-next">▶</button><input type="range" id="cam-pos" min="0" value="0"></div><div><span id="cam-at" role="status"></span></div></aside></div>
 <dialog id="dev-dlg"><h2><b id="t-devs"></b><span id="dev-count"></span></h2><div id="dev-list"></div><p id="dev-hint"></p><p id="dev-err" class="err" role="alert"></p>
 <div class="bar"><button id="dev-cancel"></button><span></span><button id="dev-set"></button></div></dialog>
-<script src="regdefs.js"></script>
-<script src="timeline.js"></script>
-<script src="sequence.js"></script>
-<script src="camera.js"></script>
-<script src="conditions.js"></script>
+<script src="regdefs.js?v=1.00.48"></script>
+<script src="timeline.js?v=1.00.48"></script>
+<script src="sequence.js?v=1.00.48"></script>
+<script src="camera.js?v=1.00.48"></script>
+<script src="conditions.js?v=1.00.48"></script>
 <script>
 'use strict';
 // the frames of all the ports of the monitor (data/NAME.json) in one order of time, the first page; it sends only the ports to monitor, their protocol and the conditions of the camera (setting)
-const JA = { title:'時系列', cancel:'キャンセル', proto:'プロトコル', setting:'切り替えています…', set_ng:'切り替えられません', back:'レジスタの画面', only:'変化とエラーだけ', hex:'16進も表示', pause:'一時停止', resume:'再開', clear:'消去', paused:'一時停止中（受信は続いています）', time:'時刻', delta:'前から',
+const JA = { title:'時系列', own:'このブラウザの定義', ownHint:'サーバーの定義でなく、このブラウザに保存した定義を使っています（詳細表示の画面で戻せます）', cancel:'キャンセル', proto:'プロトコル', setting:'切り替えています…', set_ng:'切り替えられません', back:'詳細表示', bytes:n => `${n} バイト`, only:'変化とエラーだけ', hex:'16進も表示', pause:'一時停止', resume:'再開', clear:'消去', paused:'一時停止中（受信は続いています）', time:'時刻', delta:'前から',
   devs:'デバイス', devSet:'この組み合わせにする', devRx:(g, n) => `RX ${g}（${n} 番ピン）`, devShare:s => `オフのとき ${s}`, devAbsent:'接続なし', devCount:(n, m, u, k) => `${n} / ${m} 本（本体の UART ${u} / ${k} 本）`,
   devHint:'オフにすると、そのポートの受信を止めます。UART4 と SPI0 は同じピンを使います。両方の機器を同時に配線しないでください。', devBusy:'切り替えています…',
   run:'モニタ中', stopped:'停止中', busy:'使用中', wait:'開けません', offline:'サーバーに接続できません', none:'モニタの情報がありません', request:'読み出し', response:'応答', write:'書き込み', exception:'例外', noans:'応答なし', code:'コード', ok:'書き込み完了',
   crc:'CRC エラー', other:'その他', ask:'要求', burst:'バースト', check:'チェックサムのエラー', cutoff:'途中で切れたフレーム', noise:'フレームでないデータ', second:'セカンダリ', lost:n => `${n} フレームは取り込めませんでした`, more:(n, c) => `… 全 ${n} 個${c ? `、変化 ${c} 個` : ''}`, rows:n => `${n} 行`,
   table:'表', seq:'シーケンス図', mode:'表示の形', master:'マスター', slave:'スレーブ', svg:'SVG で保存',
   rec:'記録', show:'表示', prev:'前の時間へ', next:'次の時間へ', live:'現在に戻る', csv:'CSV で保存', from:'開始', len:'長さ', sec:n => `${n} 秒間`, min:n => `${n} 分間`, kept:(a, b) => `記録の範囲 ${a} - ${b}`, norec:'記録はありません', loading:'読み込み中', viewing:'記録を表示中（受信は続いています）', cam:n => `カメラの画像（${n} 件）`, camEv:'問題の一覧', camPos:'画像の位置', camPlay:'再生', camStop:'停止', camPrev:'前の画像', camNext:'次の画像', camShut:'画像を閉じる', camRow:'画像', camMore:n => `ほか ${n} 件`, camGone:'この画像は消されました', camAt:'問題から', cut:n => `最初の ${n} 行だけ表示（CSV には全部入ります）` };
-const EN = { title:'Time line', cancel:'Cancel', proto:'protocol', setting:'changing…', set_ng:'not changed', back:'Registers', only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
+const EN = { title:'Time line', own:'definitions of this browser', ownHint:'The definitions saved in this browser are in use, not those of the server (back to those: Details)', cancel:'Cancel', proto:'protocol', setting:'changing…', set_ng:'not changed', back:'Details', bytes:n => `${n} bytes`, only:'Changes and errors only', hex:'Hex too', pause:'Pause', resume:'Resume', clear:'Clear', paused:'paused (still receiving)', time:'time', delta:'since last',
   devs:'Devices', devSet:'Use these', devRx:(g, n) => `RX ${g} (pin ${n})`, devShare:s => `${s} while off`, devAbsent:'not there', devCount:(n, m, u, k) => `${n} / ${m} (UARTs of the Pi ${u} / ${k})`,
   devHint:'Off: nothing is received on that port. UART4 and SPI0 use the same pins: do not wire both devices at the same time.', devBusy:'changing…',
   run:'monitoring', stopped:'stopped', busy:'in use', wait:'cannot open', offline:'cannot reach the server', none:'no monitor data', request:'read', response:'response', write:'write', exception:'exception', noans:'no answer', code:'code', ok:'written',
   crc:'CRC error', other:'other', ask:'request', burst:'burst', check:'check byte error', cutoff:'cut off', noise:'no frame', second:'secondary', lost:n => `${n} frames were not taken in`, more:(n, c) => `… ${n} values${c ? `, ${c} changed` : ''}`, rows:n => `${n} rows`,
   table:'Table', seq:'Sequence chart', mode:'view', master:'master', slave:'slave', svg:'Save as SVG',
   rec:'Recording', show:'Show', prev:'earlier', next:'later', live:'Back to now', csv:'Save as CSV', from:'from', len:'length', sec:n => `${n} s`, min:n => `${n} min`, kept:(a, b) => `kept: ${a} - ${b}`, norec:'nothing is recorded', loading:'loading', viewing:'showing the recording (still receiving)', cam:n => `Camera pictures (${n})`, camEv:'problems', camPos:'position', camPlay:'Play', camStop:'Stop', camPrev:'picture before', camNext:'next picture', camShut:'close the pictures', camRow:'picture', camMore:n => `${n} more`, camGone:'these pictures were deleted', camAt:'from the problem', cut:n => `only the first ${n} rows are shown (all are in the CSV)` };
-const ZH = { title:'时间线', cancel:'取消', proto:'协议', setting:'正在切换…', set_ng:'无法切换', back:'寄存器画面', only:'仅显示变化和错误', hex:'同时显示十六进制', pause:'暂停', resume:'继续', clear:'清除', paused:'已暂停（仍在接收）', time:'时间', delta:'间隔',
+const ZH = { title:'时间线', own:'此浏览器的定义', ownHint:'正在使用保存在此浏览器中的定义，而不是服务器的定义（可在详细显示画面恢复）', cancel:'取消', proto:'协议', setting:'正在切换…', set_ng:'无法切换', back:'详细显示', bytes:n => `${n} 字节`, only:'仅显示变化和错误', hex:'同时显示十六进制', pause:'暂停', resume:'继续', clear:'清除', paused:'已暂停（仍在接收）', time:'时间', delta:'间隔',
   devs:'设备', devSet:'使用此组合', devRx:(g, n) => `RX ${g}（引脚 ${n}）`, devShare:s => `关闭时为 ${s}`, devAbsent:'未连接', devCount:(n, m, u, k) => `${n} / ${m} 个（本机 UART ${u} / ${k} 个）`,
   devHint:'关闭后，该端口不再接收。UART4 和 SPI0 使用相同的引脚，请勿同时连接两个设备。', devBusy:'正在切换…',
   run:'监视中', stopped:'已停止', busy:'被占用', wait:'无法打开', offline:'无法连接服务器', none:'没有监视数据', request:'读取', response:'响应', write:'写入', exception:'异常', noans:'无响应', code:'代码', ok:'写入完成',
@@ -73,7 +73,7 @@ const ZH = { title:'时间线', cancel:'取消', proto:'协议', setting:'正在
   rec:'记录', show:'显示', prev:'更早', next:'更晚', live:'返回当前', csv:'保存为 CSV', from:'开始', len:'长度', sec:n => `${n} 秒`, min:n => `${n} 分钟`, kept:(a, b) => `记录范围 ${a} - ${b}`, norec:'没有记录', loading:'正在读取', viewing:'正在显示记录（仍在接收）', cam:n => `相机图像（${n} 件）`, camEv:'问题列表', camPos:'图像位置', camPlay:'播放', camStop:'停止', camPrev:'上一张图像', camNext:'下一张图像', camShut:'关闭图像', camRow:'图像', camMore:n => `另有 ${n} 件`, camGone:'该图像已被删除', camAt:'距问题', cut:n => `仅显示前 ${n} 行（CSV 包含全部）` };
 const LANG = pageLang(), T = { ja:JA, zh:ZH }[LANG] || EN, $ = id => document.getElementById(id), LIVE = 300, VALS = 12, MOST = 5000;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
-const line = new Timeline(), off = new Set(), states = {}, protos = {}, ctl = {}, gone = new Set();     // gone: switched off on this page
+const line = new Timeline(), off = new Set(), states = {}, protos = {}, ctl = {}, owns = {}, gone = new Set();     // gone: switched off on this page
 let names = [], paused = false, view = [], rec = null, kept = 0;      // rec: { from, len, rows } of the recording on the screen
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('back').before(langSelect()); document.title = `${T.title} - MODBUS / HART monitor`;
 $('title').textContent = T.title; $('back').textContent = T.back; $('t-only').textContent = T.only; $('t-hex').textContent = T.hex; $('pause').textContent = T.pause; $('clear').textContent = T.clear;
@@ -89,6 +89,7 @@ const delta = s => s < 1 ? `+${(s * 1000).toFixed(1)} ms` : `+${s.toFixed(2)} s`
 const HART = { request:T.ask, response:T.response, burst:T.burst, 'CHECK error':T.check, 'cut off':T.cutoff, noise:T.noise };
 function label(r) {
   if (r.hart) return (HART[r.hart] || r.hart) + (r.op ? ` CMD ${r.cmd}` + (r.second ? `  ${T.second}` : '') + (r.noans ? `  ${T.noans}` : '') : '');
+  if (r.kind === 'data') return T.bytes(r.hex.length / 2);
   if (!r.op) return r.err ? T.crc : r.kind === 'unknown' || r.kind === 'short' ? T.other : r.kind;
   if (r.op === 'exception') return `${T.exception} FC${r.fc} ${T.code} ${r.code}`;
   return (r.op === 'response' && (r.fc === '06' || r.fc === '10') ? T.ok : T[r.op]) + (r.reg ? ` ${r.reg.toUpperCase()}${r.start}` + (r.count > 1 ? `-${r.start + r.count - 1}` : '') : ` FC${r.fc}`) + (r.noans ? `  ${T.noans}` : '');
@@ -119,7 +120,8 @@ function draw(all) {
   $('seq').hidden = $('svg').hidden = !seq; $('table').hidden = seq; $('hex').disabled = seq;
   let last = null;
   if (seq) {
-    const l = lanes(rec ? rec.rows : view, ps, box.clientWidth), body = seqBody(rows, l, T, label, delta);
+    // a port that is "unknown" now has no life lines but those of the rows on the screen from before
+    const on = new Set(rows), l = lanes((rec ? rec.rows : view).filter(r => protos[r.port] !== 'unknown' || on.has(r)), ps, box.clientWidth), body = seqBody(rows, l, T, label, delta);
     chart = { l, body, first: rows[0] };
     $('seq-head').innerHTML = svgOf(l.width, SEQ.head, seqHead(l, T)); $('seq-body').innerHTML = svgOf(l.width, body.height, body.svg);     // every text went through xml()
   }
@@ -142,10 +144,14 @@ async function get(path, type) {
 // the definitions: those saved in this browser on the other page, else those of the server
 async function defs(n) {
   let own = null; try { own = localStorage.getItem('ekit-defs-' + n); } catch { /* none */ }
+  owns[n] = own !== null;
   if (own === null) { const r = await get(`defs/${encodeURIComponent(n)}.regs`, 'text'); own = r ? r.d : ''; }
   line.setDefs(n, own);
 }
-window.onstorage = e => { if (e.key && e.key.startsWith('ekit-defs-')) defs(e.key.slice(10)); };
+// changed on the other page: in another tab, or this page comes back with "back" as it was left
+async function redo(n) { await defs(n); line.again(n); if (rec) show(rec.from); else draw(true); }
+window.onstorage = e => { if (e.key && e.key.startsWith('ekit-defs-') && names.includes(e.key.slice(10))) redo(e.key.slice(10)); };
+window.onpageshow = e => { if (e.persisted) names.forEach(redo); };
 // the recording (rec/NAME.json: its files, one a minute). The times are those of the Raspberry Pi, not of this computer.
 let onScreen = [], chart = null, asked = 0, zone = -new Date().getTimezoneOffset() * 60;
 const stamp = t => new Date((t + zone) * 1000).toISOString().slice(0, 19), sec = v => Date.parse(v.length < 19 ? v + ':00Z' : v + 'Z') / 1000 - zone;
@@ -244,7 +250,7 @@ $('dev-set').onclick = async () => {
 };
 // a port: shown or not (this page only); its protocol, whatever the line is (for every viewer: its monitor starts again); its line settings, a link to change them
 const showPorts = () => $('ports').replaceChildren(...names.map(portCtl));
-const PROTO = [['modbus', 'MODBUS RTU'], ['hart', 'HART']];
+const PROTO = [['modbus', 'MODBUS RTU'], ['hart', 'HART'], ['unknown', 'Unknown']];      // unknown: the bytes up to a gap
 function portCtl(n) {
   if (ctl[n]) return ctl[n].box;
   const box = el('span', undefined, 'port'), l = el('label'), c = el('input'), sel = el('select'), a = el('a');
@@ -259,13 +265,13 @@ function portCtl(n) {
       await ask(`${n} ${want}`); setTimeout(() => end(''), 8000);      // at the latest: a port that is not monitored now
     } catch (e) { end(e.message); }
   };
-  a.href = 'index.html?port=' + encodeURIComponent(n); a.title = T.back; box.append(l, sel, a); ctl[n] = { box, sel, a, want:null };
+  a.href = 'index.html?port=' + encodeURIComponent(n); a.title = T.back; const own = el('span', T.own, 'warn'); own.title = T.ownHint; box.append(l, sel, a, own); ctl[n] = { box, sel, a, own, want:null };
   return box;
 }
 // the settings its monitor runs with
 function portState(n, d) {
   const x = ctl[n], s = d.setting.toLowerCase().split(',');
-  protos[n] = d.protocol || 'modbus';
+  protos[n] = d.protocol || 'modbus'; x.own.hidden = !owns[n];
   x.a.textContent = `${s.find(v => /^\d+$/.test(v)) || ''} 8${s.includes('none') ? 'N' : s.includes('even') ? 'E' : 'O'}${s.includes('two') ? 2 : 1}`;
   if (x.want === protos[n]) x.end(''); else if (!x.want && x.sel.value !== protos[n]) x.sel.value = protos[n];
 }

@@ -9,7 +9,7 @@
  *   /ekit/rec/NAME.json  /ekit/rec/NAME.SECONDS.jsonl     /run/ekit/rec
  *   /ekit/defs/NAME.regs         /etc/ekit
  *   /ekit/cam/events.json  /ekit/cam/SECONDS.mmm/event.json  .../NNNN.jpg     /run/ekit-cam (#37)
- * POST /ekit/setting "NAME BAUD PARITY STOP" (or "NAME modbus", "NAME hart", "NAME on", "NAME off", "list", "cam ..": ekit-setting.sh) with the header "X-Ekit: 1" (so no page of another site can send it):
+ * POST /ekit/setting "NAME BAUD PARITY STOP" (or "NAME modbus", "NAME hart", "NAME unknown", "NAME on", "NAME off", "list", "cam ..": ekit-setting.sh) with the header "X-Ekit: 1" (so no page of another site can send it):
  *   handed to ekit-setting.socket (#33), its answer comes back. Under Apache this program does only that, as a CGI program.
  * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
  */

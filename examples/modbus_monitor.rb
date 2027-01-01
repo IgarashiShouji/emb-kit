@@ -28,6 +28,7 @@
 # HART (#29): with the frame parser of ekit in front it publishes the frames of a HART loop in the same way (for the time
 # line page; no registers; "ekit hart mon" shows them in a terminal):
 #   ekit run ekit:hart.rb,modbus_monitor.rb hart-library PORT[,SETTING...] --service [--rec MIN[,MB]]
+# --raw: a line with another protocol, or one that is not known: the bytes up to a gap as they are, kind "data", nothing decoded.
 #
 # It only listens (it never sends). The screen (escape codes: a Linux terminal, Windows Terminal or
 # PowerShell on Windows 10 / 11) has three parts:
@@ -72,6 +73,7 @@ view = false
 serv = false
 keep = nil
 hart = false
+raw  = false
 pdir = '/run/ekit'
 args = Core.args.dup
 while (a = args.shift)
@@ -85,13 +87,14 @@ while (a = args.shift)
   when '--rec' then keep = args.shift.to_s
   when '--view' then view = true
   when '--service' then serv = true
+  when '--raw' then raw = true
   when 'hart-library' then hart = true   # ekit:hart.rb is in front of this script
   else port = a
   end
 end
 if (nil == port && nil == play) || nil == pdir || (nil == port && (view || serv)) || defs.any? { |d| nil == d[1] } ||
    (keep && keep !~ /\A\d+(,\d+)?\z/)
-  print "usage: ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG] [--view | --service] [-p DIR] [--rec MIN[,MB]]\n"
+  print "usage: ekit run modbus_monitor.rb PORT[,SETTING...] [-d DEFS]... [-f LINE]... [-c COUNT] [-l LOG] [--raw] [--view | --service] [-p DIR] [--rec MIN[,MB]]\n"
   print "       ekit run modbus_monitor.rb -r LOG [-d DEFS]... [-f LINE]... [-c COUNT]\n"
   exit(1)
 end
@@ -411,7 +414,7 @@ class ModbusMonitor
     snap.ranges.each { |r| @ranges[[r.kind, r.slave, r.start, r.count]] = r }
     snap.frames.each do |seq, date, kind, hex|
       next if seq <= @total
-      @decoder.frame(hex) unless kind.start_with?('HART ')
+      @decoder.frame(hex) unless kind.start_with?('HART ') || 'data' == kind
       @values = @decoder.values
       @total  = seq - 1
       add_frame(date, kind, hex)
@@ -617,6 +620,13 @@ class HartMonitor < ModbusMonitor
     @count[COUNT[f.kind] || :other] += 1
     @count[:frames] += 1
     yield(kind, f.hex)
+  end
+end
+
+# another protocol (--raw): the bytes up to a gap
+class RawMonitor < ModbusMonitor
+  def decode(hex)
+    'data'
   end
 end
 
@@ -986,12 +996,12 @@ begin
   defs.each_with_index do |d, i|
     :file == d[0] ? regs.load(d[1]) : regs.add(d[1], "-f #{d[1]}")
   end
-  mon  = (hart ? HartMonitor : ModbusMonitor).new(port || play, regs)
+  mon  = (hart ? HartMonitor : raw ? RawMonitor : ModbusMonitor).new(port || play, regs)
   logf = log ? File.open(log, 'a') : nil
   dev, setting = split_port(port || play)
   if (serv || play.nil? || pdir != '/run/ekit') && !view && Dir.exist?(pdir)
     begin
-      pub = Publisher.new(pdir, dev, setting, serv ? 'service' : 'cli', keep, hart ? 'hart' : nil)
+      pub = Publisher.new(pdir, dev, setting, serv ? 'service' : 'cli', keep, hart ? 'hart' : raw ? 'unknown' : nil)
       pub.index
     rescue SystemCallError => e        # not a member of the group of the directory
       raise e if serv
@@ -1014,7 +1024,7 @@ begin
     if hart
       mon.idle(&one) if Smon::TO1 == state
       mon.feed(bin.dump, (smon.time || [Time.now.to_f])[0], &one) if (Smon::GAP == state || Smon::CACHE_FULL == state) && 0 < bin.length
-    elsif Smon::GAP == state && 0 < bin.length
+    elsif (Smon::GAP == state || (raw && Smon::CACHE_FULL == state)) && 0 < bin.length      # raw: also data without a gap
       got.call(bin)
     end
   end

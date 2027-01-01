@@ -205,23 +205,23 @@ class HartDefs {
     if (!request) return undefined;
     const all = cmd + request.join(''); return keys.filter(k => all.startsWith(k)).sort((a, b) => b.length - a.length)[0];
   }
-  // the status and the data of a frame of hartFrame: [{ name, text, id, at }]; id: the same for the same value of other frames; at: its first byte, D0 ..
+  // the status and the data of a frame of hartFrame: [{ name, text, id, hex, at }]; id: the same for the same value of other frames; at: its first byte, D0 ..
   values(f, request) {
     const out = [], ask = f.kind === 'request', key = this.key(f, ask ? f.data : request), fmt = (this.formats.get(key) || [])[ask ? 1 : 0], area = ask ? 'Q' : 'D';
     if (f.status.length) {
       const code = f.status[0], name = this.response[`${f.cmd.toString(16).toUpperCase().padStart(2, '0')}:${code}`] || this.response[`:${code}`];
       const names = [...(name ? [name] : []), ...(f.status.length > 1 ? this.bits(parseInt(f.status[1], 16)) : [])];
-      out.push({ name: 'status', text: f.status.join(' ') + (names.length ? ` (${names.join(', ')})` : ''), id: 'status' });
+      out.push({ name: 'status', text: f.status.join(' ') + (names.length ? ` (${names.join(', ')})` : ''), id: 'status', hex: f.status.join(' ') });
     }
     if (!f.data.length) return out;
-    if (!fmt || !fmt.length) { out.push({ name: 'data', text: f.data.join(' '), id: 'data' }); return out; }
+    if (!fmt || !fmt.length) { out.push({ name: 'data', text: f.data.join(' '), id: 'data', hex: f.data.join(' '), at: area + 0 }); return out; }
     let at = 0, cls = '00';
     for (const p of fmt) {
       if (f.data.length < at + p.size) break;
       const b = f.data.slice(at, at + p.size); if (p.piece === '%c') cls = b[0];
-      out.push({ name: p.name || area + at, text: this.value(p, b, cls), id: `${key} ${at}`, at: area + at }); at += p.size;
+      out.push({ name: p.name || area + at, text: this.value(p, b, cls), id: `${key} ${at}`, hex: b.join(' '), at: area + at }); at += p.size;
     }
-    if (at < f.data.length) out.push({ name: area + at, text: f.data.slice(at).join(' '), id: `${key} ${at}`, at: area + at });
+    if (at < f.data.length) out.push({ name: area + at, text: f.data.slice(at).join(' '), id: `${key} ${at}`, hex: f.data.slice(at).join(' '), at: area + at });
     return out;
   }
   value(p, b, cls) {
@@ -254,5 +254,27 @@ class HartDefs {
     });
   }
 }
+// the commands on a HART loop and their last values (the register page): one entry for each address, command and key of the format
+class HartCommands {
+  constructor(defs) { this.defs = defs; this.list = new Map(); this.seq = 0; this.req = null; }
+  // the frames of NAME.json: those that are new
+  take(frames) {
+    for (const [seq, date, kind, hex] of frames) {
+      if (seq <= this.seq) continue;
+      if (seq > this.seq + 1) this.req = null;
+      this.seq = seq;
+      const k = kind.startsWith('HART ') ? kind.slice(5) : ''; if (k === 'noise') continue;
+      if (!['request', 'response', 'burst'].includes(k)) { this.req = null; continue; }
+      const f = hartFrame(k, hex), ask = k === 'request', q = k === 'response' && hartAnswer(this.req, f) ? this.req.data : null;
+      if (ask) this.req = f; else if (k === 'response') this.req = null;
+      const key = this.defs.key(f, ask ? f.data : q), cmd = f.cmd.toString(16).toUpperCase().padStart(2, '0');
+      if (k === 'response' && !q && !key && [...this.defs.formats.keys()].some(x => x.startsWith(cmd))) continue;      // which of its formats is not known
+      const id = [f.slave, f.cmd, key || ''].join(' '), e = this.list.get(id) || { id, slave: f.slave, cmd: f.cmd, sub: (key || cmd).slice(2), ask: [], ans: [], date: '' }, part = ask ? 'ask' : 'ans', old = new Map(e[part].map(v => [v.id, v.hex]));
+      e[part] = this.defs.values(f, q).map(v => ({ ...v, chg: old.has(v.id) && old.get(v.id) !== v.hex }));
+      e.date = date; this.list.set(id, e);
+    }
+  }
+  sorted() { const s = e => String(e.slave).padStart(10, '0'); return [...this.list.values()].sort((a, b) => s(a) < s(b) ? -1 : s(a) > s(b) ? 1 : a.cmd - b.cmd || (a.sub < b.sub ? -1 : 1)); }
+}
 const hartAnswer = (q, f) => !!q && q.cmd === f.cmd && q.slave === f.slave && q.second === f.second;     // f: the response to q?
-if (typeof module !== 'undefined') module.exports = { RegDefs, HartDefs, hartFrame, hartAnswer };
+if (typeof module !== 'undefined') module.exports = { RegDefs, HartDefs, HartCommands, hartFrame, hartAnswer };

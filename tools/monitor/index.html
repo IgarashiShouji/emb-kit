@@ -25,6 +25,8 @@ th, td { padding:2px 12px; text-align:right; vertical-align:top; } h2 b { white-
 tr.chg td { background:var(--chg); } tr.err td { color:var(--err); } tr.write td { color:var(--warn); }
 @media (max-width:700px) { body { height:auto; } main { display:flex; flex-direction:column; } section > div { max-height:60vh; } #frames thead { display:none; } #frames tr { display:flex; flex-wrap:wrap; border-bottom:1px solid var(--line); } #frames td:last-child { width:100%; } }
 td.text { text-align:left; white-space:pre-wrap; } #regs-table th:last-child { text-align:left; } #frames .v { color:var(--dim); white-space:pre-wrap; }
+.raw main { grid-template-rows:minmax(0,1fr); } .raw main > section:not(#frames) { display:none; }
+#regs-table.hart th, #regs-table.hart td { text-align:left; } #regs-table.hart td:nth-child(2) { font-weight:600; } #regs-table.hart td:nth-child(n+3) { color:var(--dim); } #regs-table tr.part td { color:var(--dim); font-weight:normal; border-top:1px solid var(--line); }
 dialog { width:min(760px,94vw); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:14px; } dialog::backdrop { background:#0006; }
 dialog h2 { border:0; padding:0 0 6px; } dialog p { margin:4px 0; color:var(--dim); font-size:13px; } dialog p.err { color:var(--err); white-space:pre-wrap; max-height:7em; overflow:auto; }
 textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; background:var(--bg); color:inherit; border:1px solid var(--line); border-radius:4px; padding:8px; white-space:pre; } .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; } .bar :nth-child(2) { margin-right:auto; }
@@ -40,21 +42,21 @@ textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; backg
 </main>
 <dialog id="dlg"><h2><b id="t-defs"></b></h2><p id="defs-src"></p><textarea id="defs-text" spellcheck="false"></textarea><p id="defs-ex"></p><p id="defs-err" class="err" role="alert"></p>
 <div class="bar"><button id="defs-open"></button><button id="defs-server"></button><button id="defs-cancel"></button><button id="defs-save"></button></div><input type="file" id="defs-file" hidden></dialog>
-<script src="regdefs.js"></script>
+<script src="regdefs.js?v=1.00.48"></script>
 <script>
 'use strict';
 // the registers of one port (the first page is timeline.html): shows /run/ekit/NAME.json of examples/modbus_monitor.rb (Apache: data/); only the line settings are sent (setting, #33)
-const JA = { hdefs:'HART の定義', timeline:'時系列', ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
+const JA = { own:'このブラウザ', cmds:'コマンド', params:'パラメータ', val:'値', place:'位置', cCheck:'チェックサムのエラー', hdefs:'HART の定義', timeline:'時系列', ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
   busy:'使用中', wait:'ポートを開けません', none:'モニタの情報がありません', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
   addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他',
   proto:'プロトコル', baud:'速度', parity:'パリティ', stop:'ストップビット', none_:'なし (none)', even:'偶数 (even)', odd:'奇数 (odd)', set:'この設定でモニタ', setting:'設定を変えています…', set_ok:'設定しました', set_ng:'設定できません',
   defs:'レジスタ定義', value:'定義の値', open:'ファイルを開く', server:'サーバーの定義に戻す', cancel:'キャンセル', save:'保存', line:'行', srcServer:'サーバーの定義を使っています。', srcOwn:'このブラウザに保存した定義を使っています。', srcNone:'定義はありません。', hint:'保存した定義は、このブラウザだけで使われます。' };
-const EN = { hdefs:'HART definitions', timeline:'Time line', ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
+const EN = { own:'this browser', cmds:'Commands', params:'Parameters', val:'value', place:'place', cCheck:'check byte errors', hdefs:'HART definitions', timeline:'Time line', ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
   busy:'in use', wait:'cannot open the port', none:'no monitor data', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
   addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other',
   proto:'protocol', baud:'baud rate', parity:'parity', stop:'stop bits', none_:'none', even:'even', odd:'odd', set:'Monitor with these', setting:'changing…', set_ok:'changed', set_ng:'not changed',
   defs:'Register definitions', value:'defined value', open:'Open a file', server:'Back to those of the server', cancel:'Cancel', save:'Save', line:'line', srcServer:'The definitions of the server are in use.', srcOwn:'The definitions saved in this browser are in use.', srcNone:'There are no definitions.', hint:'Saved definitions are for this browser only.' };
-const ZH = { hdefs:'HART 定义', timeline:'时间线', ranges:'寄存器范围', regs:'寄存器', frames:'最近的帧', pause:'暂停', resume:'继续', paused:'已暂停（仍在接收）', run:'监视中', stopped:'已停止',
+const ZH = { own:'此浏览器', cmds:'命令', params:'参数', val:'值', place:'位置', cCheck:'校验和错误', hdefs:'HART 定义', timeline:'时间线', ranges:'寄存器范围', regs:'寄存器', frames:'最近的帧', pause:'暂停', resume:'继续', paused:'已暂停（仍在接收）', run:'监视中', stopped:'已停止',
   busy:'被占用', wait:'无法打开端口', none:'没有监视数据', offline:'无法连接服务器', nodata:'尚无数据', written:'写入', slave:'从站', last:'最后更新',
   addr:'地址', hex:'十六进制', uns:'无符号', sig:'有符号', time:'时间', kind:'类型', data:'数据', cFrames:'帧', cReq:'请求', cResp:'响应', cWrite:'写入', cExc:'异常', cCrc:'CRC 错误', cOther:'其他',
   proto:'协议', baud:'波特率', parity:'校验', stop:'停止位', none_:'无 (none)', even:'偶校验 (even)', odd:'奇校验 (odd)', set:'按此设置监视', setting:'正在更改…', set_ok:'已更改', set_ng:'无法更改',
@@ -62,23 +64,27 @@ const ZH = { hdefs:'HART 定义', timeline:'时间线', ranges:'寄存器范围'
 const LANG = pageLang(), T = { ja:JA, zh:ZH }[LANG] || EN, $ = id => document.getElementById(id);
 const KIND = { ir:'Input Register', hr:'Holding Register' };
 document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG; $('t-line').before(langSelect());
-let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '', defs = new RegDefs(''), own = null, server = '', defsOf = null, data = null, hart = false;
+let port = new URLSearchParams(location.search).get('port'), sel = null, paused = false, shown = '', shownFrames = '', defs = new RegDefs(''), own = null, server = '', defsOf = null, data = null, hart = false, raw = false;       // raw: another protocol, only the frames
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const row = (cells, cls) => { const r = el('tr', undefined, cls); cells.forEach(c => r.append(el('td', c))); return r; };
-$('t-line').textContent = T.timeline; $('t-list').textContent = T.ranges; $('t-reg').textContent = T.regs; $('t-frames').textContent = T.frames; $('pause').textContent = T.pause;
-[T.addr, T.hex, T.uns, T.sig, ''].forEach(t => $('reg-head').append(el('th', t)));
+$('t-line').textContent = T.timeline; $('t-frames').textContent = T.frames; $('pause').textContent = T.pause;
 [T.time, T.kind, T.data].forEach(t => $('frames-head').append(el('th', t)));
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? T.resume : T.pause; $('frames-info').textContent = paused ? T.paused : ''; };
 const state = (text, cls) => { if ($('state').textContent !== text) $('state').textContent = text; $('state').className = cls; };
 
 // the definitions: those saved in this browser for the port, else those of the server (/etc/ekit/NAME.regs)
 const KEY = () => 'ekit-defs-' + port;
+let cmds = new HartCommands(new HartDefs('')), cmdRun = '', cmdSel = null;
 let hdefs = new HartDefs('');       // one file: [register] of a MODBUS port, [format] .. of a HART port
 const use = () => {
-  $('t-defs').textContent = $('defs').textContent = hart ? T.hdefs : T.defs;
+  document.body.classList.toggle('raw', raw);
+  $('t-defs').textContent = $('defs').textContent = hart ? T.hdefs : T.defs; if (own !== null) $('defs').textContent += ` (${T.own})`;
   $('defs-ex').textContent = hart ? '[format]  C8: F=level %u=unit W/10=load   [unit]  07: unitA' : 'HR:S1:100  F  temperature  swap';
   defs = new RegDefs(own ?? server); hdefs = new HartDefs(own ?? server); shown = shownFrames = '';
-  $('reg-head').lastChild.textContent = defs.items.length ? T.value : '';
+  cmds = new HartCommands(hdefs);
+  $('t-list').textContent = hart ? T.cmds : T.ranges; $('t-reg').textContent = hart ? T.params : T.regs; $('regs-table').className = hart ? 'hart' : '';
+  $('reg-head').replaceChildren(...(hart ? [T.params, T.val, T.hex, T.place] : [T.addr, T.hex, T.uns, T.sig, defs.items.length ? T.value : '']).map(t => el('th', t)));
+  $('reg-info').textContent = ''; $('list').replaceChildren(); $('regs').replaceChildren();
   if (data) draw(data, true);
 };
 async function loadDefs() {
@@ -104,7 +110,7 @@ $('defs-server').onclick = () => keep(null);
 $('defs-save').onclick = () => keep($('defs-text').value);
 
 // the line settings: the lists follow the monitor until one is touched; "set" restarts the monitor for every viewer
-const LINE = { proto:[['modbus', 'MODBUS RTU'], ['hart', 'HART']], baud:[['1200'], ['9600'], ['19200'], ['38400']], parity:[['none', T.none_], ['even', T.even], ['odd', T.odd]], stop:[['1', T.stop + ' 1'], ['2', T.stop + ' 2']] };
+const LINE = { proto:[['modbus', 'MODBUS RTU'], ['hart', 'HART'], ['unknown', 'Unknown']], baud:[['1200'], ['9600'], ['19200'], ['38400'], ['115200']], parity:[['none', T.none_], ['even', T.even], ['odd', T.odd]], stop:[['1', T.stop + ' 1'], ['2', T.stop + ' 2']] };
 let now = '', touched = false, sending = false;
 const PARTS = ['baud', 'parity', 'stop', 'proto'], chosen = () => PARTS.map(k => $('l-' + k).value).join(' ');
 const lineState = () => { $('l-set').disabled = sending || !now || !$('l-baud').value || chosen() === now; };
@@ -136,12 +142,32 @@ $('line').onsubmit = async e => {
   setTimeout(() => { sending = false; lineState(); }, ok ? 4000 : 0);
 };
 
+// a HART port: its commands in place of the register ranges, the last values of one as the definitions say
+function commands(d) {
+  if (cmdRun !== d.pid + ':' + d.start) { cmdRun = d.pid + ':' + d.start; cmds = new HartCommands(hdefs); }
+  cmds.take(d.frames);
+  const list = cmds.sorted(), e = list.find(x => x.id === cmdSel) || list[0], sig = JSON.stringify([d.start, cmds.seq, e && e.id]);
+  if (sig === shown) return;
+  shown = sig;
+  const focus = document.activeElement && document.activeElement.dataset.key, out = []; let slave = null;
+  for (const x of list) {
+    if (x.slave !== slave) out.push(el('p', 'A' + (slave = x.slave)));
+    const b = el('button', `CMD ${x.cmd}${x.sub ? ` (${x.sub.replace(/../g, '$& ').trim()})` : ''}`, x === e ? 'sel' : '');
+    b.dataset.key = x.id; b.onclick = () => { cmdSel = x.id; draw(data); }; out.push(b);
+  }
+  $('list').replaceChildren(...out);
+  if (focus) { const b = out.find(x => x.dataset.key === focus); if (b) b.focus(); }
+  $('reg-info').textContent = e ? `A${e.slave}  CMD ${e.cmd}  ${T.last} ${e.date}` : T.nodata;
+  const part = (name, vals) => vals.length ? [row([name, '', '', ''], 'part'), ...vals.map(v => row([v.name, v.text, v.hex, v.at || ''], v.chg ? 'chg' : ''))] : [];
+  $('regs').replaceChildren(...(e ? [...part(T.cResp, e.ans), ...part(T.cReq, e.ask)] : []));
+}
 function draw(d, all) {
   data = d;
   const key = r => r.slice(0, 4).join();
   if (!d.ranges.some(r => key(r) === sel)) sel = d.ranges.length ? key(d.ranges[0]) : null;
   const sig = JSON.stringify([d.ranges, sel]);
-  if (sig !== shown) {
+  if (hart) commands(d);
+  else if (sig !== shown) {
     shown = sig;
     const focus = document.activeElement && document.activeElement.dataset.key, list = [];
     for (const k of ['ir', 'hr']) {
@@ -170,7 +196,7 @@ function draw(d, all) {
   if ((!paused || all) && last !== shownFrames) {
     shownFrames = last;
     const box = $('frames-box'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    const vals = hart ? (hdefs.formats.size ? hdefs.frames(d.frames) : []) : defs.items.length ? defs.frames(d.frames) : [];
+    const vals = raw ? [] : hart ? (hdefs.formats.size ? hdefs.frames(d.frames) : []) : defs.items.length ? defs.frames(d.frames) : [];
     $('rows').replaceChildren(...d.frames.map((f, i) => {
       const e = row([f[1].slice(11), f[2], f[3]], /^(CRC|exception|HART (CHECK|cut))/.test(f[2]) ? 'err' : /^write/.test(f[2]) ? 'write' : '');
       if (vals[i]) e.lastChild.append(el('div', vals[i], 'v'));
@@ -179,7 +205,7 @@ function draw(d, all) {
     if (end) box.scrollTop = box.scrollHeight;
   }
   const c = d.count;
-  $('counts').textContent = `${T.cFrames} ${c.frames}  ${T.cReq} ${c.request}  ${T.cResp} ${c.response}  ${T.cWrite} ${c.write}  ${T.cExc} ${c.exception}  ${T.cCrc} ${c.crc}  ${T.cOther} ${c.other}`;
+  $('counts').textContent = raw ? `${T.cFrames} ${c.frames}` : hart ? `${T.cFrames} ${c.frames}  ${T.cReq} ${c.request}  ${T.cResp} ${c.response}  ${T.cCheck} ${c.crc}  ${T.cOther} ${c.other}` : `${T.cFrames} ${c.frames}  ${T.cReq} ${c.request}  ${T.cResp} ${c.response}  ${T.cWrite} ${c.write}  ${T.cExc} ${c.exception}  ${T.cCrc} ${c.crc}  ${T.cOther} ${c.other}`;
 }
 async function get(name) {
   const r = await fetch('data/' + encodeURIComponent(name) + '.json', { cache:'no-store', signal:AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
@@ -199,8 +225,8 @@ async function poll() {
     else {
       const d = a.d;
       $('port').textContent = d.port + '  ' + d.setting; line(d.setting, d.protocol);
-      if (hart !== (d.protocol === 'hart')) { hart = !hart; use(); }
-      const name = (hart ? 'HART' : 'MODBUS RTU') + ' monitor'; if ($('title').textContent !== name) $('title').textContent = document.title = name;
+      if (hart !== (d.protocol === 'hart') || raw !== (d.protocol === 'unknown')) { hart = d.protocol === 'hart'; raw = d.protocol === 'unknown'; use(); }
+      const name = (raw ? 'Serial' : hart ? 'HART' : 'MODBUS RTU') + ' monitor'; if ($('title').textContent !== name) $('title').textContent = document.title = name;
       // both times are of the Raspberry Pi: the clock of this computer does not matter
       if (Math.abs(a.now - d.epoch) > 5) state(T.stopped, 'warn');
       else if (d.state === 'wait') state(d.by || /busy/.test(d.message) ? T.busy + (d.by ? ': ' + d.by : '') : T.wait + ': ' + d.message, 'warn');
@@ -210,6 +236,7 @@ async function poll() {
   } catch (e) { state(T.offline, 'err'); }
   setTimeout(poll, document.hidden ? 5000 : 1000);
 }
+window.onpageshow = e => { if (e.persisted) defsOf = null; };
 poll();
 </script>
 </body>

@@ -1,7 +1,7 @@
 #!/bin/sh
 # ekit-setting: the line settings of a monitor chosen on the web page (#33), run by ekit-setting.socket as root
-# stdin: "PORT BAUD PARITY STOP [modbus|hart]", e.g. "ttyAMA5 9600 even 1"; stdout: "ok ..." or "error: ..." (no protocol given: it stays)
-#        "PORT modbus" / "PORT hart": only the protocol (#29); any line can carry either, so the line settings stay
+# stdin: "PORT BAUD PARITY STOP [modbus|hart|unknown]", e.g. "ttyAMA5 9600 even 1"; stdout: "ok ..." or "error: ..." (no protocol given: it stays)
+#        "PORT modbus" / "PORT hart" / "PORT unknown": only the protocol (#29); any line can carry either, so the line settings stay
 #        "PORT on" / "PORT off": monitor this port or not, now and after a reboot (#34); "list": the ports (JSON)
 #        "cam add LINE" / "cam del LINE": a condition of the camera pictures, a line of /etc/ekit/camera.rules (#37); "cam types
 #        crc,exception,noanswer" (or none). ekit-cam checks the lines (ekit-cam -C) and reads the file again by itself
@@ -100,10 +100,10 @@ if [ $# = 2 ]; then
             systemctl stop ekit-uart4
             [ ! -e /run/ekit-uart4 ] || no "$(journalctl -u ekit-uart4 -n 5 -o cat 2> /dev/null | sed -n 's/^ekit-uart4: //p' | tail -n 1) (the monitor is off)"
         fi ;;
-    modbus|hart)
+    modbus|hart|unknown)
         old=$(has PROTOCOL)
         [ "${old:-modbus}" = "$2" ] || save "$(has SETTING)" "$2" ;;
-    *) no "on, off, modbus, hart" ;;
+    *) no "on, off, modbus, hart, unknown" ;;
     esac
     echo "ok $port $2"
     exit 0
@@ -115,13 +115,13 @@ conf=$dir/$port.conf
 case $parity in none|even|odd) ;; *) no "parity: none, even, odd" ;; esac
 oldp=$(has PROTOCOL); oldp=${oldp:-modbus}
 proto=${5:-$oldp}
-case $proto in modbus|hart) ;; *) no "protocol: modbus, hart" ;; esac
+case $proto in modbus|hart|unknown) ;; *) no "protocol: modbus, hart, unknown" ;; esac
 case $4 in 1) stop=one ;; 2) stop=two ;; *) no "stop bits: 1, 2" ;; esac
 # GAP in ms, the end of a frame, for BAUD PARITY STOP. A PL011 (ttyAMA, FIFO level 1/8) gives 4 bytes at a time on a Pi 4 / 5,
 # 2 on the others; a rest of 3 (1) bytes comes 32 bits after its last one: GAP is a little more than these characters and
 # 32 bits, else a frame is cut before its rest. Others (USB converters): 3 characters, 2 ms at least
 auto() {
-    case $1 in 1200|9600|19200|38400) ;; *) return ;; esac
+    case $1 in 1200|9600|19200|38400|115200) ;; *) return ;; esac
     char=10; [ "$2" = none ] || char=11; [ "$3" = one ] || char=$((char + 1))
     case $port in
     ttyAMA*)
@@ -132,7 +132,7 @@ auto() {
     echo $((n / 10)).$((n % 10))
 }
 gap=$(auto "$baud" "$parity" "$stop")
-[ -n "$gap" ] || no "baud: 1200, 9600, 19200, 38400"
+[ -n "$gap" ] || no "baud: 1200, 9600, 19200, 38400, 115200"
 lock
 old=$(has SETTING)
 rest= was= wasp=odd wass=one oldgap=

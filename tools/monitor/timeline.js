@@ -10,6 +10,17 @@ class Timeline {
   port(name) { return this.ports[name] ||= { id: null, seq: 0, req: {}, known: new Map(), defs: new DEFS.RegDefs(''), hart: new DEFS.HartDefs('') }; }
   setDefs(name, text) { const p = this.port(name); p.defs = new DEFS.RegDefs(text); p.hart = new DEFS.HartDefs(text); }     // one file: [register] of a MODBUS port, [format] .. of a HART port
 
+  // other definitions: the rows that are there get the names and values of them too
+  again(name) {
+    const p = this.port(name); p.known = new Map(); p.req = {};
+    for (const r of this.rows) {
+      if (r.port !== name) continue;
+      if (r.lost) { p.req = {}; continue; }
+      const n = this.row(name, p, [r.seq, r.date, r.kind, r.hex, r.t]);
+      if (r.raw || !n.raw) { r.vals = n.vals; r.changed = n.changed; }       // else its request is not kept any more
+    }
+  }
+
   // the data of a port (NAME.json): takes its new frames; returns how many
   add(name, d) {
     const p = this.port(name), id = d.pid + ':' + d.start, fresh = p.id === null;

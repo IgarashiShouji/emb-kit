@@ -1585,9 +1585,10 @@ RS-485 - UART - ekit (service, examples/modbus_monitor.rb --service)
   (#32). It can be paused, and show only the frames with a changed value or an error. The page keeps the last 2000 frames
   of each port while it is open (reload: only the last 200); frames it could not take in, such as in a background tab,
   are told in a row. The order is that of the start of the frames (`smon.time`).
-- At the top of it each port has a list with its protocol, MODBUS RTU or HART (#29). The protocol does not depend on the line: MODBUS over a HART modem
+- At the top of it each port has a list with its protocol, MODBUS RTU, HART (#29) or "Unknown": any other one, its bytes up to a gap (`GAP`) as hex, nothing decoded
+  (`PROTOCOL=unknown` in `/etc/ekit/PORT.conf`, `--raw` of the monitor), in the sequence chart as boxes without master and slave. The protocol does not depend on the line: MODBUS over a HART modem
   and HART on RS-485 or a bare UART can be chosen too. A change leaves baud rate, parity and stop bits as they are, is for all viewers, and needs
-  `ekit-setting.socket` (below). Beside it the line settings, a link to the registers of the port (`/ekit/index.html?port=PORT`), where they can be changed.
+  `ekit-setting.socket` (below). Beside it the line settings, a link to the details of the port (the register page) (`/ekit/index.html?port=PORT`), where they can be changed.
 - The same page has a sequence chart in place of the table: a life line of the master and of each slave for each port, an
   arrow for each frame, the changed values first (all of them when the mouse is on the arrow), errors in red; a frame
   without a direction (not MODBUS, CRC error) is a box over the lines of its port. The last 300 rows, or up to 1000 of the
@@ -1711,18 +1712,18 @@ With gaps of 5 ms no frame was lost in either case (2339 frames).
 
 The settings are in `/etc/ekit/ttyAMA5.conf` (then `systemctl restart ekit-monitor@ttyAMA5`).
 
-They can be changed on the page too (#33): 1200, 9600, 19200 or 38400, parity none, even or odd, 1 or 2 stop bits. This is
+They can be changed on the page too (#33): 1200, 9600, 19200, 38400 or 115200, parity none, even or odd, 1 or 2 stop bits. This is
 off until `ekit-setting.socket` is enabled, because everyone who reaches the page can then change them, for all viewers.
 
 The web server only hands the request over; `ekit-setting` takes the values above and nothing else, writes them to
 `/etc/ekit/PORT.conf` and restarts the monitor (its counters start again, the recording stays). `GAP` follows the baud rate and the length of a
 character (10 bits; 11 or 12 with parity or 2 stop bits); a `GAP` set by hand stays as long as the baud rate is the same:
 
-| `GAP` in ms | 1200 | 9600 | 19200 | 38400 |
-| --- | --- | --- | --- | --- |
-| `ttyAMAn` of a Pi 4 / 5 | 54.3 .. 59.6 | 6.8 .. 7.5 | 3.4 .. 3.8 | 1.7 .. 1.9 |
-| `ttyAMAn` of a Pi 2 / 3 | 36.8 .. 38.6 | 4.6 .. 4.9 | 2.3 .. 2.5 | 1.2 .. 1.3 |
-| others (USB converters) | 25.1 .. 30.1 | 3.2 .. 3.8 | 2.0 | 2.0 |
+| `GAP` in ms | 1200 | 9600 | 19200 | 38400 | 115200 |
+| --- | --- | --- | --- | --- | --- |
+| `ttyAMAn` of a Pi 4 / 5 | 54.3 .. 59.6 | 6.8 .. 7.5 | 3.4 .. 3.8 | 1.7 .. 1.9 | 0.6 .. 0.7 |
+| `ttyAMAn` of a Pi 2 / 3 | 36.8 .. 38.6 | 4.6 .. 4.9 | 2.3 .. 2.5 | 1.2 .. 1.3 | 0.4 .. 0.5 |
+| others (USB converters) | 25.1 .. 30.1 | 3.2 .. 3.8 | 2.0 | 2.0 | 2.0 |
 
 The PL011 gives pieces of 4 (Pi 2 / 3: 2) bytes, and what is left at the end of a frame 32 bits late. So at 1200 .. 19200
 a frame needs a gap of about 6 characters behind it (9600: 6 ms); with the 3.5 characters of MODBUS alone two frames can become one. The page reads the data
@@ -1907,7 +1908,8 @@ sudo systemctl enable --now ekit-monitor@ttyUSB0
 - The modem only listens. It does not hear itself: the master or the device needs a modem of its own.
 - Two modems with the same serial number: name them after the USB port in a udev rule, e.g.
   `SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="10c4", KERNELS=="1-1.1", SYMLINK+="hart_1"`.
-- The pictures of a camera work for HART ports too, with conditions of their own (see above). The register ranges are for MODBUS only.
+- The pictures of a camera work for HART ports too, with conditions of their own (see above). On the register page a HART port has the commands it has seen (address, command, and the request data that
+  selects the format) in place of the register ranges, and the last values of the chosen one: name, value, hex, place of the byte; those that changed are marked.
 
 #### USB serial converters as a port
 

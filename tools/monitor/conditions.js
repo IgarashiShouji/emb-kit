@@ -80,7 +80,7 @@ class Conditions {
   }
   hart() { return protos[this.f.port.value] === 'hart'; }
   form() {
-    const f = this.f, reg = f.kindOf.value === 'R', op = f.cond.value, old = f.port.value, ps = [...names.map(n => [n, n]), ...(reg ? [] : [['*', CT.all]])];
+    const f = this.f, reg = f.kindOf.value === 'R', op = f.cond.value, old = f.port.value, ps = [...names.filter(n => !reg || protos[n] !== 'unknown').map(n => [n, n]), ...(reg ? [] : [['*', CT.all]])];
     f.port.replaceChildren(...ps.map(([v, t]) => { const o = el('option', t); o.value = v; return o; })); if (ps.some(p => p[0] === old)) f.port.value = old;
     this.regBox.hidden = !reg; this.regBox.style.display = reg ? 'block' : 'none'; this.patBox.hidden = reg; const hart = this.hart();
     this.hint.textContent = reg ? (hart ? CT.hintHart : CT.hintReg) : f.port.value === '*' && Object.values(protos).includes('hart') ? CT.hintPat + ' HART: ' + CT.hintHartPat : hart ? CT.hintHartPat : CT.hintPat;

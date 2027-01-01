@@ -118,6 +118,15 @@ if Dir.exist?('/proc/self')
   test('--rec: not a number: usage', ->(r) { r[1] == 1 && r[0].start_with?('usage') }) { mb_run("-r #{log} -p #{dir} --rec x") }
   Dir.entries(rec).each { |n| File.delete("#{rec}/#{n}") unless n =~ /\A\.\.?\z/ }
   Dir.delete(rec)
+  # another protocol: nothing is decoded
+  Dir.mkdir("#{dir}/raw") unless Dir.exist?("#{dir}/raw")
+  mb_run("-r #{log} -d #{defs} -p #{dir}/raw --raw")
+  raw = File.open("#{dir}/raw/#{file}") { |f| f.read }
+  test('--raw: the protocol, no ranges', /"protocol":"unknown","pid":.*"count":\{"frames":10,"request":0,"response":0,"write":0,"exception":0,"crc":0,"other":10\},\n"ranges":\[\s*\]/) { raw }
+  test('--raw: the same frames, kind data', true) { [raw, json].map { |j| j.scan(/^\[\d+,"[^"]+","[^"]+","([0-9A-F]+)",/) }.uniq.size == 1 && raw.scan('"data"').size == 10 }
+  test('--raw: --view', ->(r) { r[1] == 0 && r[0].start_with?('VIEW (stopped)') }) { mb_run("--view -c 1 #{log} -p #{dir}/raw") }
+  Dir.entries("#{dir}/raw").each { |n| File.delete("#{dir}/raw/#{n}") unless n =~ /\A\.\.?\z/ }
+  Dir.delete("#{dir}/raw")
   view = mb_run("--view -c 1 #{log} -d #{defs} -p #{dir}")
   test('--view: the writer has ended', ->(r) { r[1] == 0 && r[0].start_with?('VIEW (stopped)') }) { view }
   json = json.sub(/"pid":\d+/, "\"pid\":#{Process.pid}").sub(/"epoch":\d+/, "\"epoch\":#{Time.now.to_i}")
