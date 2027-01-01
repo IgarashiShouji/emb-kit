@@ -1,17 +1,26 @@
 /* ekit-cam: keep the last seconds of a camera in RAM and save those around a problem that a monitor recorded (#37)
  *   gcc -O2 -Wall -Wextra -o ekit-cam ekit-cam.c
- *   ekit-cam [-d /dev/video0] [-s 1280x720] [-f FPS] [-b SEC] [-a SEC] [-i SEC] [-m MB] [-t crc,exception,noanswer] [-w SEC] [-R RULE].. [-r DIR] [-o DIR] [-n COUNT]
+ *   ekit-cam [-d /dev/video0] [-s 1280x720] [-f FPS] [-b SEC] [-a SEC] [-i SEC] [-m MB] [-t crc,exception,noanswer] [-w SEC] [-R RULE].. [-P REGEX].. [-c FILE] [-r DIR] [-o DIR] [-n COUNT]
+ *   ekit-cam -C FILE: is every line of FILE understood? The first one that is not, else nothing
  * -b, -a: seconds before and after the problem (5, 5)   -f: pictures kept a second (15)   -i: s from the end of one event to the next (30)
  * -m: MB of all events, the oldest are deleted (300)    -n: end after COUNT events       -r: the recording of the monitors (/run/ekit/rec)
  * -t: what is a problem. noanswer: a request (its time is that of the problem) and then the next request, no frame, or its answer later than
  *   -w seconds (1). Not: a broadcast (slave 0), a damaged or unknown frame in between, function codes that the monitor does not know.
  * -R PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION: a register (HR, IR; S: the slave) whose value starts to meet the condition is a problem too
  *   (at most 32 of them; no blanks). FORMAT as in the register definitions of the page: W (the default), S, D, I, F, Q, J, V, small letters:
- *   the bytes the other way round. CONDITION: >N >=N <N <=N ==N !=N, or change. The value is read or written (FC06, FC16); its first one
- *   is no problem. Example: -R ttyAMA0,HR:S1:100,F,>=25.5 -R ttyAMA0,IR:S2:256,change
+ *   the bytes the other way round. CONDITION: >N >=N <N <=N ==N !=N, A..B (outside of A to B, NaN too),
+ *   &N (one of these bits goes on, W, S, D, I), or change. The value is read or written (FC06, FC16); its first one
+ *   is no problem, but a bit of &N that is on in it is. Example: -R ttyAMA0,HR:S1:100,F,>=25.5 -R ttyAMA0,IR:S2:256,change
+ * -P PORT,REGEX: a frame that matches the extended regular expression is a problem too (at most 32; PORT *: all ports; no blanks, \ or ").
+ *   The text is the frame in hex digits without its CRC, e.g. 0106012C0005; small letters too. A match starts at a whole byte. A response
+ *   FC03 / FC04 that matches counts once until the response to the same request does not match any more, any other frame every time; the
+ *   echo of FC06 not. Example: -P ttyAMA0,^0106012C -P *,^..10.*DEAD
+ * -c FILE (/etc/ekit/camera.rules): more of them, one a line, read again when the file changes (the web page writes it):
+ *   "R RULE [NAME]", "P PORT,REGEX [NAME]", "T crc,exception,noanswer" (instead of -t; "T none"). NAME: what the problem is called.
  * The camera has to give MJPEG: a picture is written as it comes. Nothing is written without a problem.
  * -o DIR (/run/ekit-cam): SECONDS.mmm/NNNN.jpg and event.json: {"id","time","first","last","pictures","port","kind","hex","more","frames":
- *   [["0000.jpg",seconds],..]}, and events.json: all events without their frames. Everyone can read them (for the web page).
+ *   [["0000.jpg",seconds],..]}, and events.json: all events without their frames, and the conditions
+ *   "rules":[{"line","fixed" (by an option),"met","value" (the last one)},..]. Everyone can read them (for the web page).
  * The monitors write their recording once a second: a problem is seen up to about 2 s late, its pictures are still in RAM. */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -20,6 +29,7 @@
 #include <fcntl.h>
 #include <linux/videodev2.h>
 #include <poll.h>
+#include <regex.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,21 +45,31 @@
 #define SLOTS 1024
 #define PORTS 16
 #define RULES 32
+#define HELD  16
+#define LINE  256
+#define KIND  240
 struct pic  { double t; size_t n, cap; uint8_t * p; };
-struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100], tail[17]; int fc, slave, start, count; };     /* t: a request without an answer yet, 0: none; fc ..: the read request just before, 0: none */
-struct rule { char port[64], text[48], cond[32]; int ir, slave, start, n, swap, known, was; char fmt, op; double v; uint16_t w[4]; unsigned met; };
+struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100], tail[17]; int fc, slave, start, count; char req[17], wr[17]; };     /* t: a request without an answer yet, 0: none; fc ..: the read request just before, 0: none */
+struct rule { char line[LINE], name[64], port[64], text[48], cond[64]; int ir, slave, start, n, swap, known, was; char fmt, op; double v, to; uint32_t bits; uint16_t w[4]; unsigned met; };
+struct pat  { char line[LINE], name[64], port[64], text[160]; regex_t re; char held[HELD][80]; unsigned next, met; };     /* held: port and request whose response matches */
 static struct pic  ring[SLOTS];
 static unsigned    head;                                /* pictures so far: the newest is ring[(head - 1) % SLOTS] */
 static struct port ports[PORTS];
 static int         nports;
 static struct rule rules[RULES];
 static int         nrules;
+static struct pat  pats[RULES];
+static int         npats;
+static int         frules, fpats;                      /* the first ones are options, the others of the file */
+static const char * conds = "/etc/ekit/camera.rules";
+static char        types[64];                          /* the T line of the file */
+static int         opt_crc = 1, opt_exc = 1, opt_ans = 1;
 static const char * rec = "/run/ekit/rec", * out = "/run/ekit-cam";
 static double      before = 5, after = 5, idle = 30, fps = 15, late = 1;
 static long        maxmb = 300;
 static int         on_crc = 1, on_exc = 1, on_ans = 1;
 static volatile sig_atomic_t quit;
-static struct { int on, more; double t; char port[64], kind[112], hex[2100]; } ev;
+static struct { int on, more; double t; char port[64], kind[KIND], hex[2100]; } ev;
 static double      ended;                               /* the end of the last event */
 static unsigned    joined, skipped, silent;
 
@@ -105,7 +125,7 @@ static void answer(struct port * p, const char * kind, const char * hex, double 
 /* PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION; 0: not understood */
 static int rule(const char * arg)
 {
-    char b[200], * save = 0, * f[6], * e; int n = 0, k = 0; if(nrules == RULES || strlen(arg) >= sizeof b) { return 0; }
+    char b[LINE], * save = 0, * f[6], * e; int n = 0, k = 0; if(nrules == RULES || strlen(arg) >= sizeof b) { return 0; }
     struct rule * r = &rules[nrules]; memset(r, 0, sizeof *r); r->fmt = 'W'; r->n = 1; snprintf(b, sizeof b, "%s", arg);
     for(char * t = strtok_r(b, ",", &save); t; t = strtok_r(0, ",", &save)) { if(n == 5) { return 0; } f[n++] = t; }
     if(n < 3 || strlen(f[0]) >= sizeof r->port || strlen(f[1]) >= sizeof r->text || strlen(f[n - 1]) >= sizeof r->cond) { return 0; }
@@ -121,9 +141,18 @@ static int rule(const char * arg)
     if(n > 4) { r->swap = !strcmp(f[3], "swap") ? 1 : !strcmp(f[3], "swap2") ? 2 : 0; if(!r->swap) { return 0; } }
     r->start = a; if(a + r->n > 0x10000) { return 0; }
     const char * c = r->cond; if(!strcmp(c, "change")) { r->op = 'c'; nrules++; return 1; }
-    r->op = c[0]; if(!strchr("<>=!", c[0])) { return 0; }
+    const char * dots = strstr(c, "..");
+    if(dots && dots != c)
+    {
+        r->op = 'o'; r->v = strtod(c, &e); if(e == dots + 1) { e--; }                /* "1..5": strtod takes "1." */
+        if(isspace((unsigned char)*c) || e != dots || !dots[2] || isspace((unsigned char)dots[2])) { return 0; }
+        r->to = strtod(dots + 2, &e); if(*e || !(r->v <= r->to)) { return 0; }
+        nrules++; return 1;
+    }
+    r->op = c[0]; if(!c[0] || !strchr("<>=!&", c[0])) { return 0; }
     if(c[1] == '=') { r->op = c[0] == '>' ? 'g' : c[0] == '<' ? 'l' : c[0]; c += 2; } else if(c[0] == '!' || c[0] == '=') { return 0; } else { c++; }
     r->v = strtod(c, &e); if(!*c || isspace((unsigned char)*c) || *e || r->v != r->v) { return 0; }
+    if(r->op == '&' && (!strchr("WSDIwsdi", r->fmt) || r->v < 1 || r->v > 0xFFFFFFFFu || r->v != (double)(uint32_t)r->v)) { return 0; }
     nrules++; return 1;
 }
 
@@ -152,11 +181,17 @@ static void registers(struct port * p, int ir, int slave, int start, int count, 
         switch(r->op)
         {
         case '>': is = v > r->v; break;   case 'g': is = v >= r->v; break;  case '<': is = v < r->v; break;  case 'l': is = v <= r->v; break;
-        case '=': is = v == r->v; break;  case '!': is = v != r->v; break;  case 'c': is = chg; break;
+        case '=': is = v == r->v; break;  case '!': is = v != r->v; break;  case 'c': is = chg; break;  case 'o': is = !(v >= r->v && v <= r->to); break;
+        }
+        if(r->op == '&')                                 /* every bit that goes on, also while others are on */
+        {
+            uint32_t b = (uint32_t)(int64_t)v & (r->n == 1 ? 0xFFFF : 0xFFFFFFFF), on = b & (uint32_t)r->v, up = on & ~r->bits; r->bits = on; r->known = 1;
+            if(up) { char kind[KIND]; snprintf(kind, sizeof kind, "%s%s%s = 0x%0*X (%s)", r->name, r->name[0] ? ": " : "", r->text, 4 * r->n, b, r->cond); r->met++; problem(p->name, kind, frame, t); }
+            continue;
         }
         if(r->known && is && (!r->was || r->op == 'c'))
         {
-            char kind[112]; snprintf(kind, sizeof kind, "%s = %.*g (%s)", r->text, toupper((unsigned char)r->fmt) == 'F' ? 7 : 15, v, r->cond);
+            char kind[KIND]; snprintf(kind, sizeof kind, "%s%s%s = %.*g (%s)", r->name, r->name[0] ? ": " : "", r->text, toupper((unsigned char)r->fmt) == 'F' ? 7 : 15, v, r->cond);
             r->met++; problem(p->name, kind, frame, t);
         }
         r->known = 1; r->was = is;
@@ -177,6 +212,136 @@ static void values(struct port * p, const char * kind, const char * hex, double 
     }
 }
 
+/* PORT,REGEX; 0: not understood. Not one that matches nothing at all: it would match every frame */
+static int pattern(const char * arg)
+{
+    const char * c = strchr(arg, ','); if(npats == RULES || !c || c == arg) { return 0; }
+    struct pat * q = &pats[npats]; memset(q, 0, sizeof *q); size_t n = strlen(++c);
+    if((size_t)(c - arg) > sizeof q->port || !n || n >= sizeof q->text) { return 0; }
+    for(size_t i = 0; i < n; i++) { if(c[i] <= ' ' || c[i] > '~' || c[i] == '"' || c[i] == '\\') { return 0; } }     /* it is written to event.json as it is */
+    memcpy(q->port, arg, c - arg - 1); memcpy(q->text, c, n);
+    if(regcomp(&q->re, c, REG_EXTENDED | REG_ICASE)) { return 0; }
+    if(!regexec(&q->re, "", 0, 0, 0)) { regfree(&q->re); return 0; }
+    npats++; return 1;
+}
+
+/* the frame h has a match that starts at a whole byte */
+static int match(const regex_t * re, const char * h)
+{
+    regmatch_t m; int i = 0;
+    while(!regexec(re, h + i, 1, &m, i ? REG_NOTBOL : 0)) { i += m.rm_so; if(!(i & 1)) { return 1; } if(!h[i]) { break; } i++; }
+    return 0;
+}
+
+/* "R RULE [NAME]", "P PORT,REGEX [NAME]", "T .."; 0: not understood */
+static int condition(const char * l)
+{
+    char spec[LINE]; size_t n = strcspn(l + (l[0] ? 1 : 0), "\n"); const char * name = "";
+    if(!l[0] || l[1] != ' ' || n + 1 >= LINE) { return 0; }
+    for(const char * c = l; *c; c++) { if((unsigned char)*c < ' ' || *c == 127 || *c == '"' || *c == '\\') { return 0; } }
+    snprintf(spec, sizeof spec, "%s", l + 2); char * b = strchr(spec, ' '); if(b) { *b = 0; name = b + 1; }
+    if(strlen(name) >= 64 || (b && !*name)) { return 0; }
+    size_t k = 2 + strlen(spec);                         /* the same one with another name is the same */
+    for(int i = 0; i < nrules; i++) { if(!strncmp(rules[i].line, l, k) && (!rules[i].line[k] || rules[i].line[k] == ' ')) { return 0; } }
+    for(int i = 0; i < npats; i++)  { if(!strncmp(pats[i].line, l, k)  && (!pats[i].line[k]  || pats[i].line[k] == ' '))  { return 0; } }
+    if(l[0] == 'R' && rule(spec))    { strcpy(rules[nrules - 1].line, l); strcpy(rules[nrules - 1].name, name); return 1; }
+    if(l[0] == 'P' && pattern(spec)) { strcpy(pats[npats - 1].line, l);   strcpy(pats[npats - 1].name, name);   return 1; }
+    if(l[0] == 'T' && !b && !types[0] && strlen(spec) < sizeof types)
+    {
+        char w[64], * save = 0; snprintf(w, sizeof w, "%s", spec);
+        for(char * t = strtok_r(w, ",", &save); t; t = strtok_r(0, ",", &save)) { if(strcmp(t, "crc") && strcmp(t, "exception") && strcmp(t, "noanswer") && strcmp(t, "none")) { return 0; } }
+        strcpy(types, spec); return spec[0] != 0;
+    }
+    return 0;
+}
+
+static void settypes(const char * t, int * c, int * e, int * a) { *c = !!strstr(t, "crc"); *e = !!strstr(t, "exception"); *a = !!strstr(t, "noanswer"); }
+
+/* the file with conditions, when it is another one than before; what stays keeps its state. 1: it was read */
+static int conditions(void)
+{
+    static struct stat was; struct stat s; static struct rule old[RULES]; static struct pat olp[RULES]; int n = nrules, m = npats; char l[LINE + 2];
+    if(stat(conds, &s)) { memset(&s, 0, sizeof s); }
+    if(s.st_ino == was.st_ino && s.st_size == was.st_size && s.st_mtim.tv_sec == was.st_mtim.tv_sec && s.st_mtim.tv_nsec == was.st_mtim.tv_nsec) { return 0; }
+    was = s; memcpy(old, rules, sizeof old); memcpy(olp, pats, sizeof olp); nrules = frules; npats = fpats; types[0] = 0;
+    FILE * f = s.st_ino ? fopen(conds, "r") : 0;
+    while(f && fgets(l, sizeof l, f))
+    {
+        size_t k = strlen(l); if(k && l[k - 1] == '\n') { l[--k] = 0; } else if(k == sizeof l - 1) { for(int c; (c = getc(f)) != EOF && c != '\n'; ) { } }
+        if(!k || l[0] == '#') { continue; }
+        if(!condition(l)) { fprintf(stderr, "ekit-cam: %s: not understood, twice, or more than %d: %s\n", conds, RULES, l); continue; }
+        for(int i = frules; l[0] == 'R' && i < n; i++)
+        {
+            struct rule * r = &rules[nrules - 1]; if(strcmp(old[i].line, l)) { continue; }
+            r->known = old[i].known; r->was = old[i].was; r->bits = old[i].bits; r->met = old[i].met; memcpy(r->w, old[i].w, sizeof r->w);
+        }
+        for(int i = fpats; l[0] == 'P' && i < m; i++)
+        {
+            struct pat * q = &pats[npats - 1]; if(strcmp(olp[i].line, l)) { continue; }
+            memcpy(q->held, olp[i].held, sizeof q->held); q->next = olp[i].next; q->met = olp[i].met;
+        }
+    }
+    if(f) { fclose(f); }
+    for(int i = fpats; i < m; i++) { regfree(&olp[i].re); }
+    on_crc = opt_crc; on_exc = opt_exc; on_ans = opt_ans; if(types[0]) { settypes(types, &on_crc, &on_exc, &on_ans); }
+    if(!on_ans) { for(int i = 0; i < nports; i++) { ports[i].t = 0; } }
+    return 1;
+}
+
+/* -C FILE: for the setting program of the web page; a frame of the longest kind is tried too */
+static int check(const char * file)
+{
+    static char l[LINE + 2], h[513]; FILE * f = fopen(file, "r"); if(!f) { perror(file); return 1; } memset(h, '5', 512);
+    while(fgets(l, sizeof l, f))
+    {
+        l[strcspn(l, "\n")] = 0; if(!l[0] || l[0] == '#') { continue; }
+        if(!condition(l)) { printf("%s: %s\n", nrules == RULES || npats == RULES ? "too many conditions" : "not understood, or there already", l); return 2; }
+        if(l[0] == 'P') { match(&pats[npats - 1].re, h); }
+    }
+    fclose(f); return 0;
+}
+
+/* a whole frame, n digits with its CRC; 1: a problem */
+static int bytes(struct port * p, const char * h, int n, double t)
+{
+    static char body[2100]; unsigned s, fc; int hit = 0; if(n < 8 || sscanf(h, "%2x%2x", &s, &fc) != 2) { return 0; }
+    int rd = fc == 3 || fc == 4, resp = rd && n != 16;   /* a response has an odd number of bytes, a request 8 */
+    int echo = fc == 6 && n == 16 && !strncmp(h, p->wr, 16); snprintf(p->wr, sizeof p->wr, "%.*s", fc == 6 && n == 16 && !echo ? 16 : 0, h);
+    int known = resp && p->req[0] && !strncmp(h, p->req, 4);
+    snprintf(body, sizeof body, "%.*s", n - 4, h);
+    for(int k = 0; k < npats && !echo; k++)
+    {
+        struct pat * q = &pats[k]; char key[80]; int at = -1, same = 0; if(strcmp(q->port, "*") && strcmp(q->port, p->name)) { continue; }
+        int is = match(&q->re, body);
+        if(resp)
+        {
+            size_t m = snprintf(key, sizeof key, "%s %.4s", p->name, h); if(known) { snprintf(key + m - 4, sizeof key - m + 4, "%.16s", p->req); }
+            for(int i = 0; i < HELD; i++) { if(!strncmp(q->held[i], key, m)) { same = 1; if(known && !strcmp(q->held[i], key)) { at = i; } } }
+            if(!is) { if(at >= 0) { q->held[at][0] = 0; } continue; }
+            if(known ? at >= 0 : same) { continue; }     /* request not known (a damaged frame before it): most likely the same one */
+            if(known) { int i = 0; while(i < HELD && q->held[i][0]) { i++; } if(i == HELD) { i = q->next++ % HELD; } memcpy(q->held[i], key, sizeof key); }
+        }
+        if(is) { char kind[KIND]; snprintf(kind, sizeof kind, "%s%spattern %.90s", q->name, q->name[0] ? ": " : "", q->text); q->met++; hit = 1; problem(p->name, kind, h, t); }
+    }
+    snprintf(p->req, sizeof p->req, "%.*s", rd && !resp ? 16 : 0, h);
+    return hit;
+}
+
+/* a frame of the recording; one that is two or more whole frames joined: each of them */
+static int patterns(struct port * p, const char * kind, const char * hex, double t)
+{
+    int n = strlen(hex) / 2, hit = 0, from = 0; static uint8_t b[1050]; static char one[2100];
+    if(strncmp(kind, "CRC", 3)) { return !strcmp(kind, "short") ? 0 : bytes(p, hex, 2 * n, t); }
+    for(int i = 0; i < n; i++) { unsigned v = 0; sscanf(hex + 2 * i, "%2x", &v); b[i] = v; }
+    if(!whole(b, n)) { p->req[0] = p->wr[0] = 0; return 0; }
+    for(int to = 4; to <= n; to++)
+    {
+        if(to - from < 4 || !whole(b + from, to - from) || (to < n && !whole(b + to, n - to))) { continue; }
+        snprintf(one, sizeof one, "%.*s", 2 * (to - from), hex + 2 * from); hit |= bytes(p, one, 2 * (to - from), t); from = to;
+    }
+    return hit;
+}
+
 /* no frame at all after a request: the recording is written once a second and a frame when it has ended (256 bytes at 1200: 2.4 s), so 4 s
  * more. Only while the monitor runs: it writes DIR/../PORT.json every second. */
 #define QUIET 4
@@ -195,13 +360,14 @@ static void line(struct port * p, const char * l)
     static char kind[32], hex[2100]; double t; static uint8_t b[1050]; int n = 0;
     if(l[0] == '{')                                      /* the monitor: another one has not seen the answer */
     {
-        char id[64]; snprintf(id, sizeof id, "%.63s", l); if(p->id[0] && strcmp(id, p->id)) { p->t = 0; p->fc = 0; }
+        char id[64]; snprintf(id, sizeof id, "%.63s", l); if(p->id[0] && strcmp(id, p->id)) { p->t = 0; p->fc = 0; p->req[0] = p->wr[0] = 0; }
         memcpy(p->id, id, sizeof id);
         return;
     }
     if(sscanf(l, "[%*d,\"%*[^\"]\",\"%31[^\"]\",\"%2099[0-9A-Fa-f]\",%lf]", kind, hex, &t) != 3) { return; }
     if(on_ans) { answer(p, kind, hex, t); }
     if(nrules) { values(p, kind, hex, t); }
+    if(npats && patterns(p, kind, hex, t)) { return; }   /* an exception that matches is one problem, not two */
     int crc = !strncmp(kind, "CRC", 3), exc = !strncmp(kind, "exception", 9);
     if(!(crc && on_crc) && !(exc && on_exc)) { return; }
     if(crc)
@@ -300,7 +466,15 @@ static void list(void)
     while((d = readdir(r)) && n < 1000) { if(strlen(d->d_name) == 14 && d->d_name[10] == '.' && isdigit((unsigned char)d->d_name[0])) { memcpy(id[n++], d->d_name, 15); } }
     closedir(r); qsort(id, n, sizeof *id, text);
     snprintf(path, sizeof path, "%s/.events", out); FILE * o = fopen(path, "w"); if(!o) { perror(path); return; }
-    fprintf(o, "{\"version\":1,\"events\":["); int some = 0;
+    fprintf(o, "{\"version\":1,\"types\":\"%s%s%s\",\"rules\":[", on_crc ? "crc," : "", on_exc ? "exception," : "", on_ans ? "noanswer," : ""); int some = 0;
+    for(int i = 0; i < nrules; i++)
+    {
+        struct rule * r = &rules[i]; char v[40] = "";
+        if(r->known && r->op == '&') { snprintf(v, sizeof v, "0x%0*X", 4 * r->n, (uint32_t)(int64_t)value(r) & (r->n == 1 ? 0xFFFF : 0xFFFFFFFF)); } else if(r->known) { snprintf(v, sizeof v, "%.*g", toupper((unsigned char)r->fmt) == 'F' ? 7 : 15, value(r)); }
+        fprintf(o, "%s\n{\"line\":\"%s\",\"fixed\":%d,\"met\":%u,\"value\":\"%s\"}", some ? "," : "", r->line, i < frules, r->met, v); some = 1;
+    }
+    for(int i = 0; i < npats; i++) { fprintf(o, "%s\n{\"line\":\"%s\",\"fixed\":%d,\"met\":%u}", some ? "," : "", pats[i].line, i < fpats, pats[i].met); some = 1; }
+    fprintf(o, "],\n\"events\":["); some = 0;
     for(int i = 0; i < n; i++)
     {
         snprintf(done, sizeof done, "%s/%.14s/event.json", out, id[i]); FILE * f = fopen(done, "r"); if(!f) { continue; }
@@ -309,6 +483,15 @@ static void list(void)
     }
     fprintf(o, "\n]}\n"); snprintf(done, sizeof done, "%s/events.json", out);
     if(fclose(o) || rename(path, done)) { perror(done); }
+}
+
+/* a number that changes with the values and the counts of the conditions */
+static uint32_t state(void)
+{
+    uint32_t h = nrules * 64 + npats;
+    for(int i = 0; i < nrules; i++) { h = h * 31 + rules[i].met; h = h * 31 + rules[i].known; for(int k = 0; k < 4; k++) { h = h * 31 + rules[i].w[k]; } }
+    for(int i = 0; i < npats; i++) { h = h * 31 + pats[i].met; }
+    return h;
 }
 
 static int save(void)
@@ -339,18 +522,21 @@ static int save(void)
 
 int main(int argc, char ** argv)
 {
-    const char * dev = "/dev/video0"; int w = 1280, h = 720, o, count = 0, events = 0, k;
-    while((o = getopt(argc, argv, "d:s:f:b:a:i:m:t:w:R:r:o:n:")) != -1) switch(o)
+    const char * dev = "/dev/video0"; int w = 1280, h = 720, o, count = 0, events = 0, k; char l[LINE];
+    while((o = getopt(argc, argv, "d:s:f:b:a:i:m:t:w:R:P:c:C:r:o:n:")) != -1) switch(o)
     {
     case 'd': dev = optarg; break;            case 's': if(sscanf(optarg, "%dx%d", &w, &h) != 2) { goto usage; } break;
     case 'f': fps = atof(optarg); break;      case 'b': before = atof(optarg); break;   case 'a': after = atof(optarg); break;
     case 'i': idle = atof(optarg); break;     case 'm': maxmb = atol(optarg); break;    case 'n': count = atoi(optarg); break;
-    case 't': on_crc = !!strstr(optarg, "crc"); on_exc = !!strstr(optarg, "exception"); on_ans = !!strstr(optarg, "noanswer"); break;
+    case 't': settypes(optarg, &opt_crc, &opt_exc, &opt_ans); break;
+    case 'c': conds = optarg; break;          case 'C': return check(optarg);
     case 'w': late = atof(optarg); break;
-    case 'R': if(!rule(optarg)) { fprintf(stderr, "ekit-cam: -R %s: PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION (%d at most)\n", optarg, RULES); return 2; } break;
+    case 'R': snprintf(l, sizeof l, "R %s", optarg); if(!condition(l)) { fprintf(stderr, "ekit-cam: -R %s: PORT,HR:S1:100[,FORMAT[,swap|swap2]],CONDITION (%d at most)\n", optarg, RULES); return 2; } break;
+    case 'P': snprintf(l, sizeof l, "P %s", optarg); if(!condition(l)) { fprintf(stderr, "ekit-cam: -P %s: PORT,REGEX: an extended regular expression without blanks, \\ and quotes, not one that matches everything (%d at most)\n", optarg, RULES); return 2; } break;
     case 'r': rec = optarg; break;            case 'o': out = optarg; break;
     default: usage: fprintf(stderr, "usage: see the top of ekit-cam.c\n"); return 2;
     }
+    frules = nrules; fpats = npats; on_crc = opt_crc; on_exc = opt_exc; on_ans = opt_ans; conditions();
     if(fps <= 0 || before < 0 || after < 0 || late <= 0 || (before + after + late + 5) * fps > SLOTS) { fprintf(stderr, "ekit-cam: too many pictures: (before + after + w + 5) * fps is %d at most\n", SLOTS); return 2; }
     signal(SIGINT, stop); signal(SIGTERM, stop); umask(022);
     if(mkdir(out, 0755) && errno != EEXIST) { die(out); }
@@ -367,7 +553,7 @@ int main(int argc, char ** argv)
     }
     k = f.type; if(ioctl(fd, VIDIOC_STREAMON, &k)) { die("start"); }
     printf("%s %ux%u MJPEG, %g a second kept, %g s before, %g s after\n", dev, f.fmt.pix.width, f.fmt.pix.height, fps, before, after); fflush(stdout);
-    room(0); list(); scan(1); double look = now(CLOCK_MONOTONIC), next = 0; unsigned bad = 0, seen = 0;
+    room(0); list(); scan(1); double look = now(CLOCK_MONOTONIC), told = look, next = 0; uint32_t st = state(); unsigned bad = 0, seen = 0;
     while(!quit)
     {
         struct pollfd p = { .fd = fd, .events = POLLIN }; int r = poll(&p, 1, 3000);
@@ -392,7 +578,7 @@ int main(int argc, char ** argv)
             }
         }
         if(ioctl(fd, VIDIOC_QBUF, &b)) { die("buffer"); }
-        if(now(CLOCK_MONOTONIC) - look >= 0.25) { look = now(CLOCK_MONOTONIC); scan(0); }
+        if(now(CLOCK_MONOTONIC) - look >= 0.25) { look = now(CLOCK_MONOTONIC); int c = conditions(); scan(0); if(c || (look - told >= 2 && state() != st)) { told = look; st = state(); list(); } }
         if(ev.on && head && ring[(head - 1) % SLOTS].t > ev.t + after + 1.5)    /* 1.5 s: the problems of the last second are in the recording */
         {
             if(save()) { events++; } ended = ev.t + after; ev.on = 0;
@@ -402,6 +588,7 @@ int main(int argc, char ** argv)
     if(ev.on && save()) { events++; }                   /* stopped before its end: what there is */
     printf("pictures %u, bad %u, events %d, joined frames left out %u, problems too soon after an event %u, requests without an answer %u\n", seen, bad, events, joined, skipped, silent);
     for(int i = 0; i < nrules; i++) { printf("%s %s %c %s: met %u times%s\n", rules[i].port, rules[i].text, rules[i].fmt, rules[i].cond, rules[i].met, rules[i].known ? "" : ", never seen"); }
+    for(int i = 0; i < npats; i++) { printf("%s %s: met %u times\n", pats[i].port, pats[i].text, pats[i].met); }
     k = f.type; ioctl(fd, VIDIOC_STREAMOFF, &k);
     return 0;
 }

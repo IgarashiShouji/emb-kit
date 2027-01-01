@@ -20,7 +20,7 @@ class Camera {
   // without a camera there is no events.json: asked again once a minute
   async poll() {
     if (Date.now() < this.next) return;
-    const r = await get('cam/events.json', 'json'); this.next = Date.now() + (r ? 2000 : 60000);
+    const r = await get('cam/events.json', 'json'); conds.update(r && r.d); this.next = Date.now() + (r ? 2000 : 60000);
     const list = r ? r.d.events : [];
     if (list.length === this.list.length && list.every((e, i) => e.id === this.list[i].id)) return;
     this.list = list; $('cam-open').hidden = !list.length; $('cam-open').textContent = T.cam(list.length); this.options();

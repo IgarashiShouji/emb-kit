@@ -1673,7 +1673,7 @@ GPIO8 taken in the kernel until the next reboot.
 
 With a USB camera (UVC, MJPEG) the time line page shows what the device looked like when a problem came (#37). `ekit-cam` keeps the
 pictures of the last seconds in RAM, follows the recordings of all the monitored ports, and saves the pictures from 5 s before to 5 s
-after a CRC error, an exception, a request without an answer, or a register value that meets a condition (`-R`). A "CRC error" that is only two or more whole frames joined is left out.
+after a CRC error, an exception, a request without an answer, a register value that meets a condition (`-R`), or a frame that matches a regular expression (`-P`). A "CRC error" that is only two or more whole frames joined is left out.
 
 A request has no answer when the next request comes in its place, when the answer is later than 1 s, or when nothing comes any more.
 Not counted: a broadcast (slave 0), a damaged or unknown frame in place of the answer, function codes other than 03, 04, 06 and 16. A
@@ -1704,8 +1704,22 @@ Options in `/etc/ekit/camera`, then `sudo systemctl restart ekit-cam`; for examp
 | `-t` | `crc,exception,noanswer` | what is a problem |
 | `-w` | `1` | seconds after which an answer is too late (`noanswer`) |
 | `-R` | none | a register whose value starts to meet a condition is a problem too, see below; up to 32 times |
+| `-P` | none | a frame that matches a regular expression is a problem too, see below; up to 32 times |
 
-`-R PORT,REGISTER[,FORMAT[,swap]],CONDITION`, without blanks and quotes, for example
+The button "Picture conditions" of the time line page adds and deletes conditions (limits, error bits, regular expressions) and chooses the
+problems of `-t`; it shows the last value and how often each condition was met ("not read yet": nobody has read this register). It needs
+`ekit-setting.socket`, and everyone who reaches the page can use it. The conditions are in `/etc/ekit/camera.rules`, which can be edited by hand
+as well; `ekit-cam` reads it again when it changes, without a restart (another file: `-c FILE`):
+
+```
+# R: as -R, P: as -P, then a name if wanted; T: as -t, instead of it
+R ttyAMA0,HR:S1:100,F,4..10 level
+R ttyAMA0,IR:S1:0,&0x8001 device failure
+P ttyAMA0,^0106012C
+T crc,noanswer
+```
+
+The same as options: `-R PORT,REGISTER[,FORMAT[,swap]],CONDITION`, without blanks and quotes, for example
 
 `CAM=-R ttyAMA0,HR:S1:100,F,>=25.5 -R ttyAMA0,IR:S2:256,change`
 
@@ -1713,16 +1727,40 @@ Options in `/etc/ekit/camera`, then `sudo systemctl restart ekit-cam`; for examp
 |---|---|
 | `PORT` | the monitored port, as in the list of the page |
 | `REGISTER` | `HR:S1:100`, `IR:S2:0x100`: holding or input register, slave, address (that of the frame, from 0) |
-| `FORMAT` | `W` (16 bits without sign, when left out), `S` 16 bits with sign, `D` / `I` 32 bits without / with sign, `F` float, `Q` / `J` 64 bits, `V` double; small letters: the bytes the other way round; then `swap` or `swap2` as in the register definitions |
-| `CONDITION` | `>N` `>=N` `<N` `<=N` `==N` `!=N`, or `change` |
+| `FORMAT` | `W` (16 bits without sign, when left out), `S` 16 bits with sign, `D` / `I` 32 bits without / with sign, `F` float, `Q` / `J` 64 bits, `V` double; small letters: the bytes the other way round (little endian); then `swap` or `swap2` as in the register definitions |
+| `CONDITION` | `A..B` (outside of A to B; NaN is outside too), `>N` `>=N` `<N` `<=N` `==N` `!=N`, `&N` (one of these bits goes on, for error flags: `&0x8001`; formats `W` `S` `D` `I`), or `change` |
 
 - The pictures are those around the frame with which the value starts to meet the condition (read, or written with FC06 or FC16). Not again
   before it was out of the condition once; `change`: every change. The first value after the start of `ekit-cam` is no problem.
+- `&N`: every bit of N that goes on is one, also while others are on already, and those that are on in the first value.
 - Only values that the master reads or writes are seen, at the time of that frame. One that was joined with another frame, or that came
   after a damaged one, is left out: the next reading counts.
 - A value that changes all the time keeps the pictures of other problems away (`-i`). Only the conditions, no errors: `-t none -R ...`.
 - On the page the line of that frame has the button "picture" too. A condition that is not understood stops `ekit-cam`:
   `journalctl -u ekit-cam` tells which one.
+
+`-P PORT,REGEX`, without blanks and quotes, for devices that exchange error information in their own way, for example
+
+`CAM=-P ttyAMA0,^0106012C -P *,^..10.*DEAD`
+
+| Regular expression | The frame |
+|---|---|
+| `^0106012C` | slave 1, FC06, register 0x012C: any value written to it |
+| `^010302..05$` | slave 1, a response FC03 with one register whose low byte is 05 |
+| `^(01\|02)8[346]` | an exception of slave 1 or 2 to FC03, FC04 or FC06 |
+| `^..41` | function code 0x41 (not a standard one) of any slave |
+| `^..10.*DEAD` | FC16 with the bytes DE AD somewhere after the function code |
+
+- An extended regular expression (POSIX, as `grep -E`) without `\`; write `|` alone, the `\` before it in the table is only for the table.
+  It is compared with the frame as hex digits without blanks and without the CRC, e.g. `0106012C0005`; one digit is one character, so a
+  byte is `..`. Small letters are the same as capital ones.
+- Without `^` the match can be anywhere, but it starts at a whole byte. An expression that matches everything (`.*`) is refused.
+- The port `*` is every monitored port.
+- A response FC03 / FC04 does not tell its register: for the value or the error bits of one register `-R` is better. End the
+  expression with `$`: a request for a register 0x02xx begins with `010302` too. A response that matches counts once, until the
+  response to the same request does not match any more: an error that is polled again and again is one problem.
+- Any other frame counts every time it matches (within `-i` after an event there are no new pictures); the echo of a write FC06 does not.
+- Two whole frames that were joined are compared one by one, a damaged frame is not compared.
 
 - **Everyone who can open the page can see the pictures** (it has no password): aim the camera at the device only.
 - The pictures are in `/run/ekit-cam` (RAM, nothing on the SD card) and are lost at a reboot. An event at 1280x720 with 150 pictures

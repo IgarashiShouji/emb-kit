@@ -4,12 +4,12 @@
  *   ekit-web [PORT]      (default 80; run by ekit-web.service)
  *
  * The same addresses as ekit.apache.conf; GET and HEAD of these files, and it never writes a file:
- *   /ekit/  /ekit/regdefs.js  /ekit/timeline.html  /ekit/timeline.js  /ekit/sequence.js     /usr/local/share/ekit/web
+ *   /ekit/  /ekit/regdefs.js  /ekit/timeline.html  /ekit/timeline.js  /ekit/sequence.js  /ekit/camera.js  /ekit/conditions.js     /usr/local/share/ekit/web
  *   /ekit/data/NAME.json         /run/ekit
  *   /ekit/rec/NAME.json  /ekit/rec/NAME.SECONDS.jsonl     /run/ekit/rec
  *   /ekit/defs/NAME.regs         /etc/ekit
  *   /ekit/cam/events.json  /ekit/cam/SECONDS.mmm/event.json  .../NNNN.jpg     /run/ekit-cam (#37)
- * POST /ekit/setting "NAME BAUD PARITY STOP" (or "NAME on", "NAME off", "list": ekit-setting.sh) with the header "X-Ekit: 1" (so no page of another site can send it):
+ * POST /ekit/setting "NAME BAUD PARITY STOP" (or "NAME on", "NAME off", "list", "cam ..": ekit-setting.sh) with the header "X-Ekit: 1" (so no page of another site can send it):
  *   handed to ekit-setting.socket (#33), its answer comes back. Under Apache this program does only that, as a CGI program.
  * NAME: letters, digits, "_", "-", ".", not "." first. One process, one answer for each connection.
  */
@@ -79,6 +79,7 @@ static const char * route(const char * path, char * file, size_t size)
         { "/ekit/timeline.js",   EKIT_WEB "timeline.js",   "text/javascript; charset=utf-8" },
         { "/ekit/sequence.js",   EKIT_WEB "sequence.js",   "text/javascript; charset=utf-8" },
         { "/ekit/camera.js",     EKIT_WEB "camera.js",     "text/javascript; charset=utf-8" },
+        { "/ekit/conditions.js", EKIT_WEB "conditions.js", "text/javascript; charset=utf-8" },
     };
     for(size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i ++)
     {
@@ -172,7 +173,7 @@ static const char * setting(const char * body, size_t len, char * reply, size_t 
     return strncmp(reply, "ok", 2) ? "400 Bad Request" : "200 OK";
 }
 
-#define BODY_MAX  100
+#define BODY_MAX  400
 #define REPLY_MAX 4096
 /* the length of the body of a POST; -1: none or too long */
 static long body_len(const char * n)

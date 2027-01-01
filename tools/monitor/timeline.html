@@ -26,18 +26,22 @@ td:first-child, td:nth-child(2) { white-space:nowrap; } td:nth-child(2), .hex { 
 #cam img { flex:1; min-height:0; width:100%; object-fit:contain; background:#000; } #cam div { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; } #cam input { flex:1; min-width:120px; padding:0; } #cam-ev { flex:1; min-width:0; } #cam-at { font:14px ui-monospace, monospace; }
 tr.now td { background:var(--chg); } td button { padding:0 6px; margin-left:8px; font:12px system-ui, sans-serif; }
 @media (max-width: 800px) { #main { flex-direction:column; } #cam { flex:0 0 46%; } }
+dialog { width:min(860px,96vw); max-height:92dvh; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:14px; } dialog::backdrop { background:#0006; } dialog h2 { font-size:15px; margin:0 0 8px; }
+#cond p { margin:6px 0; color:var(--dim); font-size:13px; } #cond p.err { color:var(--err); white-space:pre-wrap; } #cond fieldset { min-width:0; border:1px solid var(--line); border-radius:4px; margin:10px 0; padding:8px; } #cond fieldset div { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0; }
+#cond-list div { display:flex; flex-wrap:wrap; gap:2px 12px; align-items:center; border-top:1px solid var(--line); padding:5px 2px; } #cond-list code { word-break:break-all; } #cond-list span { color:var(--dim); } #cond-list button { margin-left:auto; } #cond .num { width:8em; } #cond select { max-width:100%; } #cond .wide { flex:1; min-width:14em; font-family:ui-monospace, monospace; } #cond-bits label { font:12px ui-monospace, monospace; text-align:center; } #cond-bits input { display:block; }
 .q-lost { stroke:var(--warn); stroke-dasharray:5 4; } #seq g:hover .q-arrow { stroke-width:3; }
 </style>
 </head>
 <body>
 <header><h1 id="title"></h1><a href="./" id="back"></a><select id="mode"><option value="table"></option><option value="seq"></option></select><span id="ports"></span><label><input type="checkbox" id="only"> <span id="t-only"></span></label><label><input type="checkbox" id="hex"> <span id="t-hex"></span></label><button id="pause"></button><button id="clear"></button><span id="info" role="status"></span></header>
-<header id="rec"><b id="t-rec"></b><input type="datetime-local" step="1" id="from"><select id="len"></select><button id="show"></button><button id="prev">◀</button><button id="next">▶</button><button id="live" hidden></button><button id="csv"></button><button id="svg" hidden></button><button id="cam-open" hidden></button><span id="rec-info" role="status"></span></header>
+<header id="rec"><b id="t-rec"></b><input type="datetime-local" step="1" id="from"><select id="len"></select><button id="show"></button><button id="prev">◀</button><button id="next">▶</button><button id="live" hidden></button><button id="csv"></button><button id="svg" hidden></button><button id="cam-open" hidden></button><button id="cond-open" hidden></button><span id="rec-info" role="status"></span></header>
 <div id="main"><div id="box" tabindex="0"><div id="seq" hidden><div id="seq-head"></div><div id="seq-body"></div></div><table id="table"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
 <aside id="cam" hidden><div><select id="cam-ev"></select><button id="cam-shut">×</button></div><img id="cam-img" alt=""><div><button id="cam-prev">◀</button><button id="cam-play"></button><button id="cam-next">▶</button><input type="range" id="cam-pos" min="0" value="0"></div><div><span id="cam-at" role="status"></span></div></aside></div>
 <script src="regdefs.js"></script>
 <script src="timeline.js"></script>
 <script src="sequence.js"></script>
 <script src="camera.js"></script>
+<script src="conditions.js"></script>
 <script>
 'use strict';
 // the frames of all the ports of the monitor (data/NAME.json) in one order of time; it never writes anything
@@ -172,7 +176,7 @@ $('mode').ariaLabel = T.mode; [...$('mode').options].forEach(o => { o.textConten
 $('mode').onchange = () => { try { localStorage.setItem('ekit-view', $('mode').value); } catch { /* this page only */ } draw(true); };
 try { if (localStorage.getItem('ekit-view') === 'seq') $('mode').value = 'seq'; } catch { /* the table */ }
 window.onresize = () => { if ($('mode').value === 'seq') draw(true); };
-const cam = new Camera();
+const cam = new Camera(), conds = new Conditions();
 async function poll() {
   try {
     const idx = await get('data/index.json', 'json'), now = idx ? idx.d : [];

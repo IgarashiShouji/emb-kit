@@ -2,18 +2,44 @@
 # ekit-setting: the line settings of a monitor chosen on the web page (#33), run by ekit-setting.socket as root
 # stdin: "PORT BAUD PARITY STOP", e.g. "ttyAMA5 9600 even 1"; stdout: "ok ..." or "error: ..."
 #        "PORT on" / "PORT off": monitor this port or not, now and after a reboot (#34); "list": the ports (JSON)
+#        "cam add LINE" / "cam del LINE": a condition of the camera pictures, a line of /etc/ekit/camera.rules (#37); "cam types
+#        crc,exception,noanswer" (or none). ekit-cam checks the lines (ekit-cam -C) and reads the file again by itself
 # At most MAX monitors, UARTS of them on UARTs of the Raspberry Pi (ttyAMA): set in /etc/ekit/limits
 # Only the values below; it changes SETTING in /etc/ekit/PORT.conf (the file must be there) and restarts a running monitor.
 set -f
 dir=${EKIT_DEFS:-/etc/ekit}
 no() { echo "error: $1"; exit 0; }
-set -- $(head -c 100 | tr -c 'A-Za-z0-9_\n' ' ' | head -n 1)
+req=$(head -c 400 | head -n 1)
+set -- $(printf '%s\n' "$req" | head -c 100 | tr -c 'A-Za-z0-9_\n' ' ' | head -n 1)
 MAX=4 UARTS=3
 [ -f "$dir/limits" ] && for l in $(grep -E '^(MAX|UARTS)=[0-9]+$' "$dir/limits"); do eval "$l"; done
 lock() { exec 9> "${EKIT_LOCK:-/run/ekit-setting.lock}" && flock -w 5 9 || no "busy"; }
 model() { tr '\0' ' ' < /proc/device-tree/compatible 2> /dev/null; }
 ports() { for f in "$dir"/*.conf; do f=${f##*/}; echo "${f%.conf}"; done; }
 used() { systemctl is-enabled -q "ekit-monitor@$1" 2> /dev/null || systemctl is-active -q "ekit-monitor@$1"; }
+case $req in
+"cam "*)
+    cam=${EKIT_CAM:-/usr/local/sbin/ekit-cam} file=$dir/camera.rules new=$dir/.camera.rules.new
+    [ -x "$cam" ] || no "ekit-cam is not there"
+    lock
+    [ -f "$file" ] || : > "$file" || no "cannot write the conditions"
+    line=${req#cam ??? }
+    case $req in
+    "cam add R "*|"cam add P "*) { cat "$file"; printf '%s\n' "$line"; } > "$new" ;;
+    "cam del R "*|"cam del P "*)
+        grep -qxF -e "$line" "$file" || no "no such condition"
+        grep -vxF -e "$line" "$file" > "$new" ;;
+    "cam types "*) { grep -v '^T ' "$file"; printf 'T %s\n' "${req#cam types }"; } > "$new" ;;
+    *) no "cam add, cam del, cam types" ;;
+    esac
+    # an expression can need much memory or time: not more than this
+    case $req in "cam del "*) ;; *)
+        why=$(ulimit -v 65536; timeout 3 "$cam" -C "$new" 2>&1) || { rm -f "$new"; no "${why:-the expression takes too long}"; } ;;
+    esac
+    chmod 644 "$new" && mv -f "$new" "$file" || no "cannot write the conditions"
+    echo "ok"
+    exit 0 ;;
+esac
 if [ $# = 1 ] && [ "$1" = list ]; then
     set +f; all=$(ports); set -f
     case $(model) in *bcm2711*) pi=4 ;; *bcm2712*) pi=5 ;; *) pi= ;; esac
