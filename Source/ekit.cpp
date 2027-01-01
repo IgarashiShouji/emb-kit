@@ -599,7 +599,7 @@ int sub_test(const std::string & cmd, const SubCommand & sub, int argc, char * a
 /* ---------------------------------------------------------------- xmodem / ymodem (#9) */
 /* the script in the binary (scripts/xymodem.rb) does the work; -x DIR writes it to change it for a
    device (then: ekit run xymodem.rb xmodem|ymodem ...) */
-int sub_xymodem(const char * proto, const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
+int sub_script(const std::string & script, const char * proto, const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
 {
     std::vector<std::string> args(argv + 2, argv + argc);
     try
@@ -610,14 +610,14 @@ int sub_xymodem(const char * proto, const std::string & cmd, const SubCommand & 
             pack::Files files;
             for(auto & file : pack::decode(scripts_comp, scripts_comp_size, "scripts"))
             {
-                if("xymodem.rb" == file.first) { files.push_back(file); }
+                if(script == file.first) { files.push_back(file); }
             }
             pack::extract(args[1], files, true);
             return 0;
         }
         CmdOptions app = smon_options(cmd);
-        app.set("mruby-script", "ekit:xymodem.rb");
-        app.push_arg(proto);
+        app.set("mruby-script", "ekit:" + script);
+        if(nullptr != proto) { app.push_arg(proto); }
         for(auto & arg : args) { app.push_arg(arg); }
         return run_application(argv[0], app);
     }
@@ -627,8 +627,10 @@ int sub_xymodem(const char * proto, const std::string & cmd, const SubCommand & 
         return 1;
     }
 }
-int sub_xmodem(const std::string & cmd, const SubCommand & sub, int argc, char * argv[]) { return sub_xymodem("xmodem", cmd, sub, argc, argv); }
-int sub_ymodem(const std::string & cmd, const SubCommand & sub, int argc, char * argv[]) { return sub_xymodem("ymodem", cmd, sub, argc, argv); }
+int sub_xmodem(const std::string & cmd, const SubCommand & sub, int argc, char * argv[]) { return sub_script("xymodem.rb", "xmodem", cmd, sub, argc, argv); }
+int sub_ymodem(const std::string & cmd, const SubCommand & sub, int argc, char * argv[]) { return sub_script("xymodem.rb", "ymodem", cmd, sub, argc, argv); }
+/* HART (#29): scripts/hart.rb */
+int sub_hart(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])   { return sub_script("hart.rb", nullptr, cmd, sub, argc, argv); }
 
 /* ---------------------------------------------------------------- gitdiff */
 int sub_gitdiff(const std::string & cmd, const SubCommand & sub, int argc, char * argv[])
@@ -728,6 +730,8 @@ const SubCommand sub_commands[] =
       "send / receive a file with XMODEM (ekit xmodem -h: options; -x DIR writes the script)", sub_xmodem },
     { "ymodem",  "",        "send [-b 128|256|1024] PORT FILE... | recv PORT [DIR] | -x DIR",
       "send / receive files with YMODEM (names and sizes; ekit ymodem -h: options)", sub_ymodem },
+    { "hart",    "",        "mon [-l LOG] [-n COUNT] [-p N] PORT | decode [-n COUNT] [-p N] FILE...|-x HEX | -x DIR",
+      "show the frames of a HART loop (a HART modem on PORT, 1200 bps; it only listens) or of a log, as hex", sub_hart },
     { "edit",    "",        "",
       "binary command editor (type help in it)", sub_edit },
     { "ports",   "comlist", "[--pipe | -a | --i2c | --spi] [--open-list] [REGEX...]",

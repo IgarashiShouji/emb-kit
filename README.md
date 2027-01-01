@@ -27,6 +27,7 @@ Called `smon`, the same executable takes the command line of smon, the tool it g
     - [Frame gaps and real time](#frame-gaps-and-real-time-linux-raspberry-pi)
   - [One shot send (`send`)](#one-shot-send-send)
   - [File transfer (`xmodem`, `ymodem`)](#file-transfer-xmodem-ymodem)
+  - [HART frames (`hart`)](#hart-frames-hart)
   - [Utilities (`crc`, `qr`, `ports`, `version`)](#utilities-crc-qr-ports-version)
   - [Data conversion (`conv`, `csv`, `bin`, `hex2bin`)](#data-conversion-conv-csv-bin-hex2bin)
   - [GPIO, I2C, SPI (`gpio`, `i2c`, `spi`)](#gpio-i2c-spi-gpio-i2c-spi)
@@ -719,6 +720,46 @@ ekit ymodem recv /dev/ttyUSB0,115200,none logs/
 - The exit status is 1 after an error (`error: ...`): no answer, too many retries, a cancel (`CAN`).
 - The work is done by an mruby script in the binary (`ekit run ekit:xymodem.rb xmodem|ymodem ...`).
   `-x DIR` writes it out, to change it for a device: `ekit run DIR/xymodem.rb xmodem send ...`.
+
+### HART frames (`hart`)
+
+Shows the frames on a HART loop (a HART modem on a serial port), or those of a log:
+
+~~~
+ekit hart mon /dev/ttyUSB0                      # a HART modem: 1200 bps, odd parity, 1 stop bit (the defaults)
+ekit hart mon -l loop.log /dev/ttyAMA3,9600     # the same frames on a UART without a modem, lines also to loop.log
+ekit hart decode loop.log                       # the frames of a log
+ekit hart decode -x "FF FF FF FF FF 02 80 00 00 82"
+~~~
+
+~~~
+2027/01/01 10:00:00.250 request  primary short 3 cmd 200 len 2 data AA55: FFFFFFFFFF0283C802AA55B4
+2027/01/01 10:00:00.480 response primary short 3 cmd 200 len 4 status 0102 data AA55: FFFFFFFFFF0683C8040102AA55B5
+~~~
+
+| Option | Meaning |
+| --- | --- |
+| `-l LOG` | `mon`: also add the lines to `LOG` |
+| `-n COUNT` | stop after `COUNT` lines |
+| `-p N` | a frame starts after `N` bytes `FF` or more (default 2) |
+| `-x HEX` | `decode`: the frames of `HEX` in place of a file |
+| `-x DIR` | without `mon` / `decode`: write the script (`hart.rb`) to `DIR` |
+
+| A line starts with | Meaning |
+| --- | --- |
+| `request`, `response`, `burst` | a whole frame with the right check byte |
+| `CHECK error (...)` | the check byte is wrong |
+| `cut off (...)` | the frame ended before its byte count (`TO1`: 300 ms without a byte), or another one starts in it |
+| `noise` | bytes that are not a frame |
+
+- It only listens: it never sends, and RTS is off, so the modem does not switch its carrier on.
+- A frame ends with its byte count, not with a gap. The time is that of the first byte received.
+- `short` is the polling address, `long` the 5 byte address (without the bits of the master and of the burst mode).
+  `status` are the two status bytes of a response or a burst.
+- The commands, the data and the status are shown as hex: ekit does not know what they mean. The frame
+  is written from public documents only (TI application report SLAAEH0, Wikipedia).
+- `decode` reads the hex at the end of each line (after the last `: `), a frame may go on in the next line.
+- In a script: `ekit run ekit:hart.rb,my.rb hart-library` gives the classes `HartParser` and `HartFrame`.
 
 ### Utilities (`crc`, `qr`, `ports`, `version`)
 
@@ -1818,7 +1859,7 @@ UART of the Pi is right to about 1 ms.
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |
-| `scripts/` | mruby scripts in the binary, run as `ekit:NAME` (`xymodem.rb`: `xmodem`, `ymodem`) |
+| `scripts/` | mruby scripts in the binary, run as `ekit:NAME` (`xymodem.rb`: `xmodem`, `ymodem`; `hart.rb`: `hart`) |
 | `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `pack.hpp`: script pack, `gitdiff.hpp`: `gitdiff`, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |

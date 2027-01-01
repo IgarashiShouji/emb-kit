@@ -144,7 +144,7 @@ HEADERS := $(wildcard Include/*.hpp)
 TEST_SRC := $(sort $(wildcard test/*.rb)) $(sort $(shell find test/data -type f))
 # example scripts that the self test runs (examples/NAME in the archive)
 TEST_EXAMPLES := examples/modbus_monitor.rb
-# scripts in the binary (ekit xmodem / ymodem: scripts/xymodem.rb; ekit:NAME for ekit run)
+# scripts in the binary (ekit xmodem / ymodem: scripts/xymodem.rb; ekit hart: scripts/hart.rb; ekit:NAME for ekit run)
 SCRIPTS_SRC := $(sort $(wildcard scripts/*.rb))
 COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o monocypher.o
 
