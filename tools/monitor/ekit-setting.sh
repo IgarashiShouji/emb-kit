@@ -1,11 +1,11 @@
 #!/bin/sh
 # ekit-setting: the line settings of a monitor chosen on the web page (#33), run by ekit-setting.socket as root
-# stdin: "PORT BAUD PARITY STOP", e.g. "ttyAMA5 9600 even 1"; stdout: "ok ..." or "error: ..."
+# stdin: "PORT BAUD PARITY STOP [modbus|hart]", e.g. "ttyAMA5 9600 even 1"; stdout: "ok ..." or "error: ..." (no protocol given: it stays)
 #        "PORT on" / "PORT off": monitor this port or not, now and after a reboot (#34); "list": the ports (JSON)
 #        "cam add LINE" / "cam del LINE": a condition of the camera pictures, a line of /etc/ekit/camera.rules (#37); "cam types
 #        crc,exception,noanswer" (or none). ekit-cam checks the lines (ekit-cam -C) and reads the file again by itself
 # At most MAX monitors, UARTS of them on UARTs of the Raspberry Pi (ttyAMA): set in /etc/ekit/limits
-# Only the values below; it changes SETTING in /etc/ekit/PORT.conf (the file must be there) and restarts a running monitor.
+# Only the values below; it changes SETTING and PROTOCOL in /etc/ekit/PORT.conf (the file must be there) and restarts a running monitor.
 set -f
 dir=${EKIT_DEFS:-/etc/ekit}
 no() { echo "error: $1"; exit 0; }
@@ -97,11 +97,14 @@ if [ $# = 2 ]; then
     echo "ok $port $2"
     exit 0
 fi
-[ $# = 4 ] || no "PORT BAUD PARITY STOP"
+[ $# = 4 ] || [ $# = 5 ] || no "PORT BAUD PARITY STOP [PROTOCOL]"
 port=$1 baud=$2 parity=$3
 conf=$dir/$port.conf
 [ -f "$conf" ] || no "no such port"
 case $parity in none|even|odd) ;; *) no "parity: none, even, odd" ;; esac
+oldp=$(sed -n 's/^PROTOCOL=//p' "$conf" | tail -n 1); oldp=${oldp:-modbus}
+proto=${5:-$oldp}
+case $proto in modbus|hart) ;; *) no "protocol: modbus, hart" ;; esac
 case $4 in 1) stop=one ;; 2) stop=two ;; *) no "stop bits: 1, 2" ;; esac
 # GAP in ms, the end of a frame, for BAUD PARITY STOP. A PL011 (ttyAMA, FIFO level 1/8) gives 4 bytes at a time on a Pi 4 / 5,
 # 2 on the others; a rest of 3 (1) bytes comes 32 bits after its last one: GAP is a little more than these characters and
@@ -136,8 +139,8 @@ unset IFS
 # the same baud rate: a GAP set by hand stays
 [ "$was" = "$baud" ] && [ -n "$oldgap" ] && [ "$oldgap" != "$(auto "$was" "$wasp" "$wass")" ] && gap=$oldgap
 new=$baud,$parity,$stop,GAP=$gap$rest
-[ "$new" = "$old" ] && { echo "ok $new"; exit 0; }
+[ "$new" = "$old" ] && [ "$proto" = "$oldp" ] && { echo "ok $new"; exit 0; }
 tmp=$dir/.$port.conf.new
-{ grep -v '^SETTING=' "$conf"; echo "SETTING=$new"; } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$conf" || no "cannot write the settings"
+{ grep -vE '^(SETTING|PROTOCOL)=' "$conf"; echo "SETTING=$new"; [ "$proto" = modbus ] || echo "PROTOCOL=$proto"; } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$conf" || no "cannot write the settings"
 [ -n "$EKIT_DEFS" ] || systemctl --no-block try-restart "ekit-monitor@$port.service" || no "cannot restart the monitor"
 echo "ok $new"

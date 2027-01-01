@@ -68,3 +68,24 @@ test('mon without PORT: status 1', ->(r) { r[1] == 1 && r[0].include?('error: gi
 test('mon, no such port: status 1', ->(r) { r[1] == 1 && r[0].start_with?('error: ') }) { t_ekit('hart mon NONE-hart') }
 test('decode -x: not hex, status 1', ->(r) { r[1] == 1 && r[0].include?('error: -x: not hex') }) { t_ekit('hart decode -x 12G') }
 test('decode: no such file, status 1', ->(r) { r[1] == 1 && r[0].start_with?('error: ') }) { t_ekit("hart decode #{t_work('ht-none.log')}") }
+
+# for the time line page: the monitor of examples/modbus_monitor.rb with this parser in front (Linux)
+if Dir.exist?('/proc/self')
+  dir = t_work('ht-run')
+  Dir.mkdir(dir) unless Dir.exist?(dir)
+  mon = "run ekit:hart.rb,examples/modbus_monitor.rb hart-library"
+  bad = 'FFFFFF0280000083'
+  log = t_write('ht-mon.log', [req, resp, ht_frame('01C10903000011'), bad, req[0...-4], '0012'].join("\n") + "\n")
+  out = t_ekit("#{mon} -r #{log} -p #{dir} --rec 5")
+  file = Dir.entries(dir).find { |n| n =~ /ht-mon.*json\z/ }
+  json = file ? File.open("#{dir}/#{file}") { |f| f.read } : out[0]
+  test('monitor: the protocol and the counts', /"protocol":"hart","pid":\d+.*"count":\{"frames":6,"request":1,"response":2,"write":0,"exception":0,"crc":1,"other":2\}/) { json }
+  test('monitor: the kinds', ['request', 'response', 'burst', 'CHECK error', 'cut off', 'noise']) { json.scan(/"HART ([^"]+)","[0-9A-F]+",\d+\.\d{6}\]/).map { |m| m[0] } }
+  rec = Dir.exist?("#{dir}/rec") ? Dir.entries("#{dir}/rec").select { |n| n =~ /jsonl\z/ }.map { |n| File.open("#{dir}/rec/#{n}") { |f| f.read } }.join : ''
+  test('monitor: --rec', 6) { rec.scan('"HART ').size }
+  test('monitor: --view of a HART port', ->(r) { r[1] == 0 && r[0].start_with?('VIEW (stopped)') }) { t_ekit("run examples/modbus_monitor.rb --view -c 1 #{log} -p #{dir}") }
+  ["#{dir}/rec", dir].each do |d|
+    Dir.entries(d).each { |n| File.delete("#{d}/#{n}") unless n =~ /\A\.\.?\z/ || 'rec' == n } if Dir.exist?(d)
+    Dir.delete(d) if Dir.exist?(d)
+  end
+end

@@ -15,7 +15,7 @@ function lanes(all, ports, width) {
   for (const r of all) if (r.op && slaves[r.port]) slaves[r.port].add(r.slave);
   const list = [];
   for (const p of ports) {
-    const s = [...slaves[p]].sort((a, b) => a - b);
+    const s = [...slaves[p]].sort((a, b) => typeof a !== typeof b ? (typeof a === 'number' ? -1 : 1) : a < b ? -1 : 1);     // HART: also 5 byte addresses (text)
     list.push({ port: p, slave: null, first: true, only: !s.length }, ...s.map(x => ({ port: p, slave: x })));
   }
   const step = Math.max(SEQ.lane, list.length ? (width - SEQ.left - SEQ.right) / list.length : 0);

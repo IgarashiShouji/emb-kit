@@ -1822,6 +1822,26 @@ The same as options: `-R PORT,REGISTER[,FORMAT[,swap]],CONDITION`, without blank
 - A camera that drops off the USB bus (`error -71` in `dmesg`) does not stop the monitors: try another port or cable.
 - Tried on a Pi 5 and a Pi 4B, one camera each. Not for Windows.
 
+#### A HART loop as a port
+
+A HART modem on a serial port is monitored like the other ports, and its frames are in the same time line and recording (#29):
+
+~~~sh
+sudo tools/monitor/install.sh ttyUSB0 1200,odd,one,GAP=27.6,cpu=3 gentoo
+echo PROTOCOL=hart | sudo tee -a /etc/ekit/ttyUSB0.conf      # or "HART" on the page
+sudo systemctl enable --now ekit-monitor@ttyUSB0
+~~~
+
+- `PROTOCOL=hart` in `/etc/ekit/PORT.conf`, or the first list next to the baud rate on the register page; without it: MODBUS RTU.
+  A UART without a modem works the same way with its own baud rate (`9600,odd,one`).
+- The time line shows `A3` (polling address) or `A2612345678` (5 byte address), the command, and status and data as hex; a data
+  field that is not that of the same command before is marked as changed. What they mean is not known to ekit.
+- A request without a response within 4 s, or before the next request, is marked "no answer".
+- The modem only listens. It does not hear itself: the master or the device needs a modem of its own.
+- Two modems with the same serial number: name them after the USB port in a udev rule, e.g.
+  `SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="10c4", KERNELS=="1-1.1", SYMLINK+="hart_1"`.
+- The register ranges and the conditions of the camera pictures are for MODBUS only.
+
 #### USB serial converters as a port
 
 A USB serial converter can be a port too: `install.sh ttyUSB0 9600,none,one,GAP=3,cpu=3 gentoo`. It gives the data every

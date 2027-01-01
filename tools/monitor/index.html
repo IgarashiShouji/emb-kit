@@ -33,7 +33,7 @@ textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; backg
 </head>
 <body>
 <header><h1>MODBUS RTU monitor</h1><nav id="ports"></nav><a href="timeline.html" id="t-line"></a><span id="port"></span><span id="state" role="status"></span><span id="counts"></span>
-<form id="line"><select id="l-baud"></select><select id="l-parity"></select><select id="l-stop"></select><button id="l-set"></button><button id="devs" type="button"></button><span id="l-info" role="status"></span></form></header>
+<form id="line"><select id="l-proto"></select><select id="l-baud"></select><select id="l-parity"></select><select id="l-stop"></select><button id="l-set"></button><button id="devs" type="button"></button><span id="l-info" role="status"></span></form></header>
 <main>
 <section><h2 id="t-list"></h2><div id="list"></div></section>
 <section><h2><b id="t-reg"></b><span id="reg-info"></span><button id="defs"></button></h2><div><table id="regs-table"><thead><tr id="reg-head"></tr></thead><tbody id="regs"></tbody></table></div></section>
@@ -50,21 +50,21 @@ textarea { width:100%; height:45vh; font:14px/1.5 ui-monospace, monospace; backg
 const JA = { timeline:'時系列', ranges:'レジスタの範囲', regs:'レジスタ', frames:'直近のフレーム', pause:'一時停止', resume:'再開', paused:'一時停止中（受信は続いています）', run:'モニタ中', stopped:'停止中',
   busy:'使用中', wait:'ポートを開けません', none:'モニタの情報がありません', offline:'サーバーに接続できません', nodata:'データ未受信', written:'書き込み', slave:'スレーブ', last:'最後の更新',
   addr:'アドレス', hex:'16進', uns:'符号なし', sig:'符号あり', time:'時刻', kind:'種類', data:'データ', cFrames:'フレーム', cReq:'要求', cResp:'応答', cWrite:'書き込み', cExc:'例外', cCrc:'CRC エラー', cOther:'その他',
-  baud:'速度', parity:'パリティ', stop:'ストップビット', none_:'なし (none)', even:'偶数 (even)', odd:'奇数 (odd)', set:'この設定でモニタ', setting:'設定を変えています…', set_ok:'設定しました', set_ng:'設定できません',
+  proto:'プロトコル', baud:'速度', parity:'パリティ', stop:'ストップビット', none_:'なし (none)', even:'偶数 (even)', odd:'奇数 (odd)', set:'この設定でモニタ', setting:'設定を変えています…', set_ok:'設定しました', set_ng:'設定できません',
   devs:'デバイス', devSet:'この組み合わせにする', devRx:(g, n) => `RX ${g}（${n} 番ピン）`, devShare:s => `オフのとき ${s}`, devAbsent:'接続なし', devOff:'オフ', devCount:(n, m, u, k) => `${n} / ${m} 本（本体の UART ${u} / ${k} 本）`,
   devHint:'オフにすると、そのポートの受信を止めます。UART4 と SPI0 は同じピンを使います。両方の機器を同時に配線しないでください。', devBusy:'切り替えています…',
   defs:'レジスタ定義', value:'定義の値', open:'ファイルを開く', server:'サーバーの定義に戻す', cancel:'キャンセル', save:'保存', line:'行', srcServer:'サーバーの定義を使っています。', srcOwn:'このブラウザに保存した定義を使っています。', srcNone:'定義はありません。', hint:'保存した定義は、このブラウザだけで使われます。' };
 const EN = { timeline:'Time line', ranges:'Register ranges', regs:'Registers', frames:'Last frames', pause:'Pause', resume:'Resume', paused:'paused (still receiving)', run:'monitoring', stopped:'stopped',
   busy:'in use', wait:'cannot open the port', none:'no monitor data', offline:'cannot reach the server', nodata:'no data yet', written:'written', slave:'slave', last:'last update',
   addr:'address', hex:'hex', uns:'unsigned', sig:'signed', time:'time', kind:'kind', data:'data', cFrames:'frames', cReq:'requests', cResp:'responses', cWrite:'writes', cExc:'exceptions', cCrc:'CRC errors', cOther:'other',
-  baud:'baud rate', parity:'parity', stop:'stop bits', none_:'none', even:'even', odd:'odd', set:'Monitor with these', setting:'changing…', set_ok:'changed', set_ng:'not changed',
+  proto:'protocol', baud:'baud rate', parity:'parity', stop:'stop bits', none_:'none', even:'even', odd:'odd', set:'Monitor with these', setting:'changing…', set_ok:'changed', set_ng:'not changed',
   devs:'Devices', devSet:'Use these', devRx:(g, n) => `RX ${g} (pin ${n})`, devShare:s => `${s} while off`, devAbsent:'not there', devOff:'off', devCount:(n, m, u, k) => `${n} / ${m} (UARTs of the Pi ${u} / ${k})`,
   devHint:'Off: nothing is received on that port. UART4 and SPI0 use the same pins: do not wire both devices at the same time.', devBusy:'changing…',
   defs:'Register definitions', value:'defined value', open:'Open a file', server:'Back to those of the server', cancel:'Cancel', save:'Save', line:'line', srcServer:'The definitions of the server are in use.', srcOwn:'The definitions saved in this browser are in use.', srcNone:'There are no definitions.', hint:'Saved definitions are for this browser only.' };
 const ZH = { timeline:'时间线', ranges:'寄存器范围', regs:'寄存器', frames:'最近的帧', pause:'暂停', resume:'继续', paused:'已暂停（仍在接收）', run:'监视中', stopped:'已停止',
   busy:'被占用', wait:'无法打开端口', none:'没有监视数据', offline:'无法连接服务器', nodata:'尚无数据', written:'写入', slave:'从站', last:'最后更新',
   addr:'地址', hex:'十六进制', uns:'无符号', sig:'有符号', time:'时间', kind:'类型', data:'数据', cFrames:'帧', cReq:'请求', cResp:'响应', cWrite:'写入', cExc:'异常', cCrc:'CRC 错误', cOther:'其他',
-  baud:'波特率', parity:'校验', stop:'停止位', none_:'无 (none)', even:'偶校验 (even)', odd:'奇校验 (odd)', set:'按此设置监视', setting:'正在更改…', set_ok:'已更改', set_ng:'无法更改',
+  proto:'协议', baud:'波特率', parity:'校验', stop:'停止位', none_:'无 (none)', even:'偶校验 (even)', odd:'奇校验 (odd)', set:'按此设置监视', setting:'正在更改…', set_ok:'已更改', set_ng:'无法更改',
   devs:'设备', devSet:'使用此组合', devRx:(g, n) => `RX ${g}（引脚 ${n}）`, devShare:s => `关闭时为 ${s}`, devAbsent:'未连接', devOff:'关闭', devCount:(n, m, u, k) => `${n} / ${m} 个（本机 UART ${u} / ${k} 个）`,
   devHint:'关闭后，该端口不再接收。UART4 和 SPI0 使用相同的引脚，请勿同时连接两个设备。', devBusy:'正在切换…',
   defs:'寄存器定义', value:'定义的值', open:'打开文件', server:'恢复为服务器的定义', cancel:'取消', save:'保存', line:'行', srcServer:'正在使用服务器的定义。', srcOwn:'正在使用保存在此浏览器中的定义。', srcNone:'没有定义。', hint:'保存的定义仅在此浏览器中使用。' };
@@ -111,20 +111,21 @@ $('defs-server').onclick = () => keep(null);
 $('defs-save').onclick = () => keep($('defs-text').value);
 
 // the line settings: the lists follow the monitor until one is touched; "set" restarts the monitor for every viewer
-const LINE = { baud:[['1200'], ['9600'], ['19200'], ['38400']], parity:[['none', T.none_], ['even', T.even], ['odd', T.odd]], stop:[['1', T.stop + ' 1'], ['2', T.stop + ' 2']] };
+const LINE = { proto:[['modbus', 'MODBUS RTU'], ['hart', 'HART']], baud:[['1200'], ['9600'], ['19200'], ['38400']], parity:[['none', T.none_], ['even', T.even], ['odd', T.odd]], stop:[['1', T.stop + ' 1'], ['2', T.stop + ' 2']] };
 let now = '', touched = false, sending = false;
-const chosen = () => ['baud', 'parity', 'stop'].map(k => $('l-' + k).value).join(' ');
+const PARTS = ['baud', 'parity', 'stop', 'proto'], chosen = () => PARTS.map(k => $('l-' + k).value).join(' ');
 const lineState = () => { $('l-set').disabled = sending || !now || !$('l-baud').value || chosen() === now; };
 for (const k in LINE) {
   $('l-' + k).setAttribute('aria-label', T[k]); $('l-' + k).title = T[k];
   $('l-' + k).append(...LINE[k].map(([v, t]) => { const o = el('option', t || v + ' bps'); o.value = v; return o; }));
-  $('l-' + k).onchange = () => { touched = chosen() !== now; $('l-info').textContent = ''; lineState(); };
+  $('l-' + k).onchange = () => { if (k === 'proto' && $('l-proto').value === 'hart') { $('l-baud').value = '1200'; $('l-parity').value = 'odd'; $('l-stop').value = '1'; }     // a HART modem
+    touched = chosen() !== now; $('l-info').textContent = ''; lineState(); };
 }
 $('l-set').textContent = T.set;
-function line(setting) {
+function line(setting, proto) {
   const s = setting.toLowerCase().split(',');
-  now = [s.find(x => /^\d+$/.test(x)), ['none', 'even'].find(x => s.includes(x)) || 'odd', s.includes('two') ? '2' : '1'].join(' ');
-  if (!touched && !sending) ['baud', 'parity', 'stop'].forEach((k, i) => { $('l-' + k).value = now.split(' ')[i]; });
+  now = [s.find(x => /^\d+$/.test(x)), ['none', 'even'].find(x => s.includes(x)) || 'odd', s.includes('two') ? '2' : '1', proto || 'modbus'].join(' ');
+  if (!touched && !sending) PARTS.forEach((k, i) => { $('l-' + k).value = now.split(' ')[i]; });
   if (chosen() === now) touched = false;
   lineState();
 }
@@ -228,7 +229,7 @@ function draw(d, all) {
     const box = $('frames-box'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
     const vals = defs.items.length ? defs.frames(d.frames) : [];
     $('rows').replaceChildren(...d.frames.map((f, i) => {
-      const e = row([f[1].slice(11), f[2], f[3]], /^(CRC|exception)/.test(f[2]) ? 'err' : /^write/.test(f[2]) ? 'write' : '');
+      const e = row([f[1].slice(11), f[2], f[3]], /^(CRC|exception|HART (CHECK|cut))/.test(f[2]) ? 'err' : /^write/.test(f[2]) ? 'write' : '');
       if (vals[i]) e.lastChild.append(el('div', vals[i], 'v'));
       return e;
     }));
@@ -254,7 +255,7 @@ async function poll() {
     if (!a) state(idx ? T.stopped : T.none, 'warn');
     else {
       const d = a.d;
-      $('port').textContent = d.port + '  ' + d.setting; line(d.setting);
+      $('port').textContent = d.port + '  ' + d.setting; line(d.setting, d.protocol);
       // both times are of the Raspberry Pi: the clock of this computer does not matter
       if (Math.abs(a.now - d.epoch) > 5) state(T.stopped, 'warn');
       else if (d.state === 'wait') state(d.by || /busy/.test(d.message) ? T.busy + (d.by ? ': ' + d.by : '') : T.wait + ': ' + d.message, 'warn');

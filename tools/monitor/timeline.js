@@ -3,7 +3,8 @@
 const RegDefsOf = typeof require !== 'undefined' ? require('./regdefs.js').RegDefs : RegDefs;
 
 // s: an answer later than this is none; QUIET more when no frame comes at all (as in ekit-cam.c)
-const WAIT = 1, QUIET = 4;
+const WAIT = 1, QUIET = 4, HART_WAIT = 4;     // HART: a request of 1200 bps alone can take 2.5 s
+const late = r => r.hart ? HART_WAIT : WAIT;
 class Timeline {
   constructor(keep = 2000) { this.keep = keep; this.ports = {}; this.rows = []; }   // keep: rows of each port
   port(name) { return this.ports[name] ||= { id: null, seq: 0, req: {}, known: new Map(), defs: new RegDefsOf('') }; }
@@ -29,14 +30,15 @@ class Timeline {
   }
   // is r the answer to the request before it (p.open)? A request without one: noans. Not known: a damaged frame in between; none is due: slave 0
   answer(p, r) {
+    if (r.op === 'burst') return;        // HART: sent without a request
     const o = p.open, ask = r.op === 'request' || r.op === 'write';
-    if (o && (ask || (r.op && r.slave === o.slave && r.t - o.t > WAIT))) o.noans = o.err = true;
+    if (o && (ask || (r.op && r.slave === o.slave && r.t - o.t > late(o)))) o.noans = o.err = true;
     // the echo of a write FC06 that was joined with the frame before it (a CRC error) looks like the write
-    p.open = ask && r.slave !== 0 && !(p.tail && r.hex === p.tail) ? r : null;
+    p.open = ask && (r.hart || r.slave !== 0) && !(p.tail && r.hex === p.tail) ? r : null;
     p.tail = r.err && !r.op && r.hex.length > 16 ? r.hex.slice(-16) : '';
   }
   // no frame came up to now (s)
-  quiet(name, now) { const p = this.port(name), o = p.open; if (o && now > o.t + WAIT + QUIET) { o.noans = o.err = true; p.open = null; } }
+  quiet(name, now) { const p = this.port(name), o = p.open; if (o && now > o.t + late(o) + QUIET) { o.noans = o.err = true; p.open = null; } }
   // the text of a file of --rec (NAME.SECONDS.jsonl); the last line can be cut off: it is being written
   addRecord(name, text) {
     let id = this.port(name).run || { pid: 0, start: 0 }, frames = [], n = 0;
@@ -61,6 +63,7 @@ class Timeline {
     const [seq, date, kind, hex] = f, n = (i, len) => parseInt(hex.substr(i * 2, len * 2), 16);
     const words = (i, c) => hex.substr(i * 2, c * 4).match(/.{4}/g) || [];
     const r = { port: name, t: this.time(f), seq, date, kind, hex, dir: '', op: '', vals: [], err: false, raw: false };
+    if (kind.startsWith('HART ')) return this.hart(r, p);
     const m = /^(request|response|write|exception) +FC(\w\w)/.exec(kind);
     if (!m) {                            // damaged: a request can be in it (two frames joined), the next response may belong to that one
       r.raw = true; r.err = kind === 'CRC error'; if (r.err || kind === 'short') p.req = {};
@@ -78,6 +81,24 @@ class Timeline {
       if (q && q[0] === fc && n(2, 1) === q[2] * 2) { this.range(r, fc, q[1], q[2]); r.vals = this.values(p, r.reg, slave, q[1], words(3, q[2])); }
       else r.raw = true;                 // its request was not seen: the registers are not known
     } else this.range(r, fc, n(2, 2), fc === 16 ? n(4, 2) : 1);
+    r.changed = r.vals.some(v => v.chg);
+    return r;
+  }
+  // a frame of a HART loop (#29): slave: the polling address (a number) or the 5 byte address (hex); status and data as hex
+  hart(r, p) {
+    r.hart = r.kind.slice(5);
+    if (!['request', 'response', 'burst'].includes(r.hart)) { r.raw = true; r.err = r.hart !== 'noise'; return r; }
+    const b = (r.hex.replace(/^(FF)+/, '').match(/../g) || []), n = i => parseInt(b[i], 16), long = n(0) & 0x80, at = 1 + (long ? 5 : 1) + (n(0) >> 5 & 3);
+    const first = n(1) & 0x3f;
+    r.slave = long ? first.toString(16).toUpperCase().padStart(2, '0') + b.slice(2, 6).join('') : first;
+    r.second = !(n(1) & 0x80); r.cmd = n(at); r.op = r.hart; r.dir = r.op === 'request' ? '>' : '<';
+    const data = b.slice(at + 2, -1), add = (name, d) => {
+      if (!d.length) return;
+      const k = `hart ${r.slave} ${r.dir}${r.cmd} ${name}`, text = d.join(' '), old = p.known.get(k); p.known.set(k, text);
+      r.vals.push({ name, text, chg: old !== undefined && old !== text });
+    };
+    if (r.op !== 'request') add('status', data.splice(0, 2));
+    add('data', data);
     r.changed = r.vals.some(v => v.chg);
     return r;
   }

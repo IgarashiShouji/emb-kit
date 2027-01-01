@@ -25,6 +25,10 @@
 # monitored shows the same data in place of the error "busy" (first line: VIEW). Without the directory
 # nothing of this is done.
 #
+# HART (#29): with the frame parser of ekit in front it publishes the frames of a HART loop in the same way (for the time
+# line page; no registers; "ekit hart mon" shows them in a terminal):
+#   ekit run ekit:hart.rb,modbus_monitor.rb hart-library PORT[,SETTING...] --service [--rec MIN[,MB]]
+#
 # It only listens (it never sends). The screen (escape codes: a Linux terminal, Windows Terminal or
 # PowerShell on Windows 10 / 11) has three parts:
 #
@@ -67,6 +71,7 @@ defs = []
 view = false
 serv = false
 keep = nil
+hart = false
 pdir = '/run/ekit'
 args = Core.args.dup
 while (a = args.shift)
@@ -80,6 +85,7 @@ while (a = args.shift)
   when '--rec' then keep = args.shift.to_s
   when '--view' then view = true
   when '--service' then serv = true
+  when 'hart-library' then hart = true   # ekit:hart.rb is in front of this script
   else port = a
   end
 end
@@ -405,7 +411,7 @@ class ModbusMonitor
     snap.ranges.each { |r| @ranges[[r.kind, r.slave, r.start, r.count]] = r }
     snap.frames.each do |seq, date, kind, hex|
       next if seq <= @total
-      @decoder.frame(hex)
+      @decoder.frame(hex) unless kind.start_with?('HART ')
       @values = @decoder.values
       @total  = seq - 1
       add_frame(date, kind, hex)
@@ -583,6 +589,37 @@ class ModbusMonitor
   end
 end
 
+# the frames of a HART loop (#29): HartParser of ekit:hart.rb finds them in the bytes. Their kinds start with "HART "
+class HartMonitor < ModbusMonitor
+  NAMES = { check: 'CHECK error', short: 'cut off' }
+  COUNT = { request: :request, response: :response, burst: :response, check: :crc }
+
+  def initialize(port, defs)
+    super
+    @parser = HartParser.new
+    @bits, @baud = hart_line(port)
+  end
+
+  # bytes as hex, sec: the time of the first one; a block gets kind, hex of each frame that is complete
+  def feed(hex, sec, &block)
+    bytes = hart_bytes(hex)
+    @parser.feed(bytes, (0...bytes.size).map { |i| sec + i * @bits / @baud.to_f }) { |f| take(f, &block) }
+  end
+
+  # a long time without a byte
+  def idle(&block)
+    @parser.flush { |f| take(f, &block) }
+  end
+
+  def take(f)
+    kind = "HART #{NAMES[f.kind] || f.kind}"
+    add_frame(Core.date(f.time), kind, f.hex, f.time)
+    @count[COUNT[f.kind] || :other] += 1
+    @count[:frames] += 1
+    yield(kind, f.hex)
+  end
+end
+
 # "/dev/ttyAMA5,38400,GAP=1.2" => ["/dev/ttyAMA5", "38400,GAP=1.2"]
 def split_port(port)
   i = port.index(',')
@@ -685,12 +722,12 @@ class Publisher
   FRAMES = 200                         # the last frames in the file
   HEART  = 1.0                         # s: written again without a new frame (a sign of life)
 
-  def initialize(dir, dev, setting, mode, keep = nil)
+  def initialize(dir, dev, setting, mode, keep = nil, protocol = nil)
     @dir     = dir
     @name    = 'service' == mode ? file_name(dev) : port_name(dev)    # a service: a fixed name (a link) stays (#33)
     @path    = "#{dir}/#{@name}.json"
     @tmp     = "#{dir}/.#{@name}.#{Process.pid}"
-    @head    = "\"port\":#{json_str(dev)},\"setting\":#{json_str(setting)},\"mode\":\"#{mode}\",\"pid\":#{Process.pid}," +
+    @head    = "\"port\":#{json_str(dev)},\"setting\":#{json_str(setting)},\"mode\":\"#{mode}\",#{protocol ? "\"protocol\":\"#{protocol}\"," : ''}\"pid\":#{Process.pid}," +
                "\"start\":#{Time.now.to_i}"
     min, mb  = (keep || '0').split(',').map { |n| n.to_i }
     @rec     = 0 < min ? Recorder.new(dir, @name, @head[/"pid".*/], min, mb || 32) : nil
@@ -949,12 +986,12 @@ begin
   defs.each_with_index do |d, i|
     :file == d[0] ? regs.load(d[1]) : regs.add(d[1], "-f #{d[1]}")
   end
-  mon  = ModbusMonitor.new(port || play, regs)
+  mon  = (hart ? HartMonitor : ModbusMonitor).new(port || play, regs)
   logf = log ? File.open(log, 'a') : nil
   dev, setting = split_port(port || play)
   if (serv || play.nil? || pdir != '/run/ekit') && !view && Dir.exist?(pdir)
     begin
-      pub = Publisher.new(pdir, dev, setting, serv ? 'service' : 'cli', keep)
+      pub = Publisher.new(pdir, dev, setting, serv ? 'service' : 'cli', keep, hart ? 'hart' : nil)
       pub.index
     rescue SystemCallError => e        # not a member of the group of the directory
       raise e if serv
@@ -968,6 +1005,19 @@ begin
     log_frame(logf, mon, kind, hex, mon.frames[-1][4])
     pub.frame(mon) if pub
   end
+  # an event of the port: a frame (MODBUS: the bytes up to a gap; HART: what the parser finds in them)
+  one  = lambda do |kind, hex|
+    log_frame(logf, mon, kind, hex, mon.frames[-1][4])
+    pub.frame(mon) if pub
+  end
+  event = lambda do |state, bin|
+    if hart
+      mon.idle(&one) if Smon::TO1 == state
+      mon.feed(bin.dump, (smon.time || [Time.now.to_f])[0], &one) if (Smon::GAP == state || Smon::CACHE_FULL == state) && 0 < bin.length
+    elsif Smon::GAP == state && 0 < bin.length
+      got.call(bin)
+    end
+  end
   if play
     # a log: the hex at the end of each line that does not start with a space (the values of -l)
     File.open(play, 'r') { |f| f.read }.split("\n").each do |line|
@@ -975,6 +1025,11 @@ begin
       next if line =~ /\A\s/
       next unless line =~ /([0-9A-Fa-f]+)\s*\z/
       hex = $1.upcase
+      if hart
+        mon.feed(hex, Time.now.to_f, &one)
+        mon.idle(&one)
+        next
+      end
       log_frame(logf, mon, mon.frame(hex), hex)
       pub.frame(mon) if pub
     end
@@ -1005,8 +1060,7 @@ begin
           state = smon.read_wait(bin)
           break if Smon::CLOSE == state
           pub.tick(mon) if pub && Smon::CTIMER == state
-          next unless Smon::GAP == state && 0 < bin.length
-          got.call(bin)
+          event.call(state, bin)
         end
         print_ranges(mon) if max
       else
@@ -1017,10 +1071,9 @@ begin
         loop do
           k = Core.gets(smon, bin) do |idx, state|
             pub.tick(mon) if pub && Smon::CTIMER == state
-            if Smon::GAP == state && 0 < bin.length
-              got.call(bin)
-              mon.draw
-            end
+            n = mon.total
+            event.call(state, bin)
+            mon.draw if n != mon.total
           end
           break if nil == k
           keys = split_keys(k)
