@@ -30,7 +30,7 @@
 #define SLOTS 1024
 #define PORTS 16
 struct pic  { double t; size_t n, cap; uint8_t * p; };
-struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100]; };     /* t: a request without an answer yet, 0: none */
+struct port { char name[64]; long sec; off_t pos; char id[64]; double t; char kind[32], hex[2100], tail[17]; };     /* t: a request without an answer yet, 0: none */
 static struct pic  ring[SLOTS];
 static unsigned    head;                                /* pictures so far: the newest is ring[(head - 1) % SLOTS] */
 static struct port ports[PORTS];
@@ -87,7 +87,10 @@ static void answer(struct port * p, const char * kind, const char * hex, double 
     int req = !strncmp(kind, "request", 7) || !strncmp(kind, "write", 5), ans = !strncmp(kind, "response", 8) || !strncmp(kind, "exception", 9);
     if(p->t > 0 && (req || (ans && !strncmp(hex, p->hex, 2) && t - p->t > late))) { unanswered(p); }
     p->t = 0;
-    if(req && strncmp(hex, "00", 2)) { p->t = t; snprintf(p->kind, sizeof p->kind, "%s", kind); snprintf(p->hex, sizeof p->hex, "%s", hex); }
+    /* a write joined with the frame before it is a CRC error to the monitor, and the echo of FC06 then the write: no answer is due to it */
+    int echo = req && p->tail[0] && !strcmp(hex, p->tail);
+    size_t n = strlen(hex); snprintf(p->tail, sizeof p->tail, "%s", !strncmp(kind, "CRC", 3) && n > 16 ? hex + n - 16 : "");
+    if(req && !echo && strncmp(hex, "00", 2)) { p->t = t; snprintf(p->kind, sizeof p->kind, "%s", kind); snprintf(p->hex, sizeof p->hex, "%s", hex); }
 }
 
 /* no frame at all after a request: the recording is written once a second and a frame when it has ended (256 bytes at 1200: 2.4 s), so 4 s

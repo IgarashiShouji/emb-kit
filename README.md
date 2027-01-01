@@ -1711,7 +1711,14 @@ Options in `/etc/ekit/camera`, then `sudo systemctl restart ekit-cam`; for examp
   1280x720, 1920x1080): a picture already showed the LED going on up to about 19 ms after its time, and still showed it on when it went off
   up to about 13 ms before. No correction is made.
   Another camera or a darker place can differ. With 15 pictures a second there is one every 67 ms.
-- Tried on a Pi 5 with one camera. Not for Windows.
+- In a dark place the automatic exposure of many cameras lowers the rate: one gave 4 pictures a second instead of 20 (`-f` cannot raise
+  it). More light on the device is best; `v4l2-ctl -d /dev/video0 -c exposure_dynamic_framerate=0` keeps the rate, but the pictures are
+  dark (not every camera has it; to be set again when the camera was plugged in again).
+- Influence on the reception, Pi 4B with three UARTs at 38400 and a USB converter at 9600, no pause between the frames (gaps of 1.8 ms),
+  1280x720 at 15 a second, pictures saved nearly all the time: no byte lost; frames joined with the next 0 to 3 of 9051 in 70 s on a UART
+  (without the camera 0), with all CPUs busy 1 to 8 of 9047 (without 0 to 5). `ekit-cam` took 1.4 % of a CPU and 77 MB.
+- A camera that drops off the USB bus (`error -71` in `dmesg`) does not stop the monitors: try another port or cable.
+- Tried on a Pi 5 and a Pi 4B, one camera each. Not for Windows.
 
 #### USB serial converters as a port
 

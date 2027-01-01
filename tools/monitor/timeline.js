@@ -31,7 +31,9 @@ class Timeline {
   answer(p, r) {
     const o = p.open, ask = r.op === 'request' || r.op === 'write';
     if (o && (ask || (r.op && r.slave === o.slave && r.t - o.t > WAIT))) o.noans = o.err = true;
-    p.open = ask && r.slave !== 0 ? r : null;
+    // the echo of a write FC06 that was joined with the frame before it (a CRC error) looks like the write
+    p.open = ask && r.slave !== 0 && !(p.tail && r.hex === p.tail) ? r : null;
+    p.tail = r.err && !r.op && r.hex.length > 16 ? r.hex.slice(-16) : '';
   }
   // no frame came up to now (s)
   quiet(name, now) { const p = this.port(name), o = p.open; if (o && now > o.t + WAIT + QUIET) { o.noans = o.err = true; p.open = null; } }
