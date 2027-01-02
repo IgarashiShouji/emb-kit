@@ -26,6 +26,26 @@ else
   test('gitdiff: binary and missing files', ->(s) { s[0].include?('>binary</text>') && s[1].include?('>none</text>') && s[2].include?('>none</text>') }) do
     [t_svg('gd/diff.001.bin.dat.svg'), t_svg('gd/diff.002.del.txt.svg'), t_svg('gd/diff.004.new.txt.svg')]
   end
+  test('gitdiff: bin.dat changes from 00 01 02 03 to 00 01 02 04', true) do
+    s = t_svg('gd/diff.001.bin.dat.svg').gsub('&#160;', ' ')
+    s.include?('00000000  00 01 02 03') && s.include?('00000000  00 01 02 04') &&
+      s.include?('|....|') && s.include?('fill="yellow"') && s.include?('fill="lightgray"')
+  end
+  test('gitdiff: only the second pair of bytes, without line numbers', true) do
+    r = t_ekit("gitdiff -r #{GD_REPO} -o #{t_work('gd3')} --hex-width 2 -S 2 -c 1 --disable-lineno v1 v2 bin.dat")
+    s = t_svg('gd3/diff.000.bin.dat.svg').gsub('&#160;', ' ')
+    r[1] == 0 && !s.include?('00000000') && s.include?('00000002  02 03') && s.include?('00000002  02 04') && s.include?('fill="yellow"')
+  end
+  test('gitdiff --hex: deleted and added files', true) do
+    r = t_ekit("gitdiff -r #{GD_REPO} -o #{t_work('gd4')} --hex v1 v2 del.txt new.txt")
+    a = t_svg('gd4/diff.000.del.txt.svg').gsub('&#160;', ' ')
+    b = t_svg('gd4/diff.001.new.txt.svg').gsub('&#160;', ' ')
+    r[1] == 0 && a.include?('|deleted in v2.|') && a.include?('fill="greenyellow"') &&
+      b.include?('|added in v2.|') && b.include?('fill="lightpink"')
+  end
+  test('gitdiff: zero bytes per line: status 1', ->(r) { r[1] == 1 && r[0].include?('hex-width must be') }) do
+    t_ekit("gitdiff -r #{GD_REPO} --hex-width 0 v1 v2")
+  end
   test('gitdiff -e GB18030,UTF-8 and a REGEX', ->(r) { r[1] == 0 && r[0].split("\n").size == 1 && t_svg('gd2/diff.000.gb.txt.svg').include?('>中文测试</text>') }) do
     t_ekit("gitdiff -r #{GD_REPO} -e GB18030,UTF-8 -o #{t_work('gd2')} v1 v2 gb")
   end
