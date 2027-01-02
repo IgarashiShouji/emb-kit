@@ -143,7 +143,7 @@ HEADERS := $(wildcard Include/*.hpp)
 # (sorted: the order of find depends on the file system, and the archive must not change with it)
 TEST_SRC := $(sort $(wildcard test/*.rb)) $(sort $(shell find test/data -type f))
 # example scripts that the self test runs (examples/NAME in the archive)
-TEST_EXAMPLES := examples/modbus_monitor.rb examples/greenpak_ram_test.rb
+TEST_EXAMPLES := examples/modbus_monitor.rb examples/greenpak_ram_test.rb examples/eeprom.rb examples/eeprom_test.rb
 # scripts in the binary (ekit xmodem / ymodem: scripts/xymodem.rb; ekit hart: scripts/hart.rb; ekit:NAME for ekit run)
 SCRIPTS_SRC := $(sort $(wildcard scripts/*.rb))
 # definitions of devices (#13), in the binary as ekit:devices/NAME

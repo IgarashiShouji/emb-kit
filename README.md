@@ -1161,6 +1161,8 @@ saved: result.csv
 `ekit:devices/NAME` (`devices/` of the source) is the definition of a device, for use in any script; its methods are at the top of the file.
 `greenpak_slg46826.rb`: reads the registers, the NVM and the EEPROM, and changes the circuit in the registers only. It has no
 method that writes the NVM.
+`eeprom_24xx.rb`: reads and writes an I2C EEPROM of the 24 series page by page and waits for the end of each write; tried on the chip
+so far: none with this file, the AT24CM01 with `examples/eeprom.rb`, which makes the same writes.
 
 ### Script pack (`pack`)
 

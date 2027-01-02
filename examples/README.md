@@ -14,6 +14,7 @@ Each script prints its usage when it is run without arguments.
 | [greenpak_ram_test.rb](greenpak_ram_test.rb) | check a GreenPAK SLG46826 over I2C only, with the Test library: load a circuit into the registers, compare, reset; the NVM is not written | `ekit run ekit:test.rb,ekit:devices/greenpak_slg46826.rb,greenpak_ram_test.rb 1 SLG46826V_nvm.txt` |
 | [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK running the [sample design](#sample-designs) SLG46826V_nvm (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
 | [eeprom.rb](eeprom.rb) | I2C serial EEPROM (CHIP: AT24CM01): hex dump, save to / write from a binary file, verify, fill, and a write check that puts the data back | `ekit run eeprom.rb AT24CM01 1 read 0 64` |
+| [eeprom_test.rb](eeprom_test.rb) | write test of an I2C EEPROM with the Test library; the old data is written back | `ekit run ekit:test.rb,ekit:devices/eeprom_24xx.rb,eeprom_test.rb AT24CM01 1 0 256` |
 
 The GPIO, I2C and SPI scripts use the [Gpio, I2c, Spi](../README.md#gpio-i2c-spi) classes, so they run
 on Linux (Raspberry Pi) only. The MODBUS scripts use [Smon](../README.md#smon) (serial ports): Linux and Windows.

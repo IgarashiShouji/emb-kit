@@ -97,3 +97,87 @@ EOS
 test('devices/greenpak_slg46826.rb: registers only', ['ack true', 'ram []', 'only registers true', 'status bytes true', 'refused, 0 writes', 'read_reg [1, 2, 3, 4]', 'reset []', 'nvm true', 'no NVM method true']) { t_ekit("#{dev}#{c} #{design}")[0].split("\n") }
 test('a design that is cut off is refused', /256 bytes of hex text/) { t_ekit("#{dev}#{c} #{t_write('tl_short.txt', "00 11 22\n")}")[0] }
 test('examples/greenpak_ram_test.rb', ->(r) { r[1] == 0 && r[0].include?("8 PASS, 0 FAIL\n") }) { t_ekit("#{dev}examples/greenpak_ram_test.rb 1 #{design}") }
+
+# an EEPROM in memory: it wraps at the end of a page, does not answer while it writes; WP: keeps its data
+eep = t_write('tl_eeprom.rb', <<~'EOS')
+  class FakeEeprom
+    attr_accessor :address, :wp, :dead
+    attr_reader :mem, :log
+    def initialize(size, page, word)
+      @size, @page, @word = size, page, word
+      @mem  = (0...size).map { |i| (i * 5 + (i >> 8)) & 0xFF }
+      @log  = []
+      @busy = 0
+    end
+    def ack?(address = @address)
+      return false unless (0x50..0x50 + ((@size - 1) >> (8 * @word))).include?(address)
+      @busy -= 1 if 0 < @busy
+      0 == @busy
+    end
+    def start(hex)
+      raise 'no answer' if 0 < @busy || !ack?
+      ((@address - 0x50) << (8 * @word)) + hex[0, 2 * @word].to_i(16)
+    end
+    def transfer(hex, size)
+      a = start(hex)
+      raise 'read over the end of an I2C address' if a >> (8 * @word) != (a + size - 1) >> (8 * @word)
+      BinEdit.new(@mem[a, size].map { |b| sprintf('%02X', b) }.join)
+    end
+    def write(hex)
+      a = start(hex)
+      b = hex[2 * @word..-1].scan(/../).map { |s| s.to_i(16) }
+      @log.push([a, b.size])
+      b.each_with_index { |v, i| @mem[a / @page * @page + (a + i) % @page] = v } unless @wp
+      @busy = @dead ? 1000000000 : 4
+    end
+  end
+  FAKE = FakeEeprom.new(*SPEC)
+  BEFORE = FAKE.mem.dup
+  class I2c
+    def self.open(bus, address = nil)
+      FAKE.address = address || bus.split(',')[1].to_i(0)
+      FAKE.wp = WP
+      yield FAKE
+    ensure
+      print "log #{FAKE.log.inspect}\nsame #{FAKE.mem == BEFORE}\n" if SHOW
+    end
+  end
+EOS
+spec = lambda { |name, spec, show, wp| t_write(name, "SPEC = #{spec.inspect}\nSHOW = #{show}\nWP = #{wp}\n") }
+big  = spec.call('tl_big.rb',  [131072, 256, 2], false, false)
+bigs = spec.call('tl_bigs.rb', [131072, 256, 2], true, false)
+bigw = spec.call('tl_bigw.rb', [131072, 256, 2], true, true)
+old  = spec.call('tl_old.rb',  [2048, 16, 1], false, false)
+lib24 = 'ekit:devices/eeprom_24xx.rb'
+
+e = t_write('tl_eep1.rb', <<~'EOS')
+  Eeprom24xx.open(1, 'AT24CM01-SSHM-T') do |eep|
+    print "#{eep.size} #{eep.page} #{eep.ack?}\n"
+    all = BEFORE.map { |b| sprintf('%02X', b) }.join
+    print "read #{eep.read(0, 131072) == all} #{eep.read(0xFFF8, 16) == all[0xFFF8 * 2, 32]}\n"
+    data = (0...600).map { |i| sprintf('%02x', (i * 3 + 1) & 0xFF) }.join
+    print "write #{eep.write(0xFF80, data)} #{FAKE.log.inspect} #{eep.read(0xFF80, 600) == data.upcase}\n"
+    rest = (0...131072).all? { |i| (0xFF80...0xFF80 + 600).include?(i) || FAKE.mem[i] == BEFORE[i] }
+    print "others #{rest}, again #{eep.write(0xFF80, data)}\n"
+    print "BinEdit #{eep.write(0, BinEdit.new('A55A'))} #{eep.read(0, 2)}\n"
+    n = FAKE.log.size
+    bad = [[131071, '0000'], [-1, '00'], [0, ''], [0, '0'], [0, 'XX']]
+    r = bad.map { |a, d| begin; eep.write(a, d); 'written'; rescue ArgumentError; 'refused'; end }
+    print "#{r.uniq.join(' ')} #{FAKE.log.size - n}\n"
+    FAKE.dead = true
+    begin; eep.write(0, '1122'); rescue => x; print x.message, "\n"; end
+  end
+EOS
+test('devices/eeprom_24xx.rb: AT24CM01', ['131072 256 true', 'read true true', 'write 3 [[65408, 128], [65536, 256], [65792, 216]] true', 'others true, again 0', 'BinEdit 1 A55A', 'refused 0', '0: no answer 50 ms after the write']) { t_ekit("run #{lib24},#{big},#{eep},#{e}")[0].split("\n") }
+e = t_write('tl_eep2.rb', <<~'EOS')
+  Eeprom24xx.open(1, { :size => 2048, :page => 16, :word => 1 }) do |eep|
+    print "#{eep.write(0xF8, '11' * 40)} #{FAKE.log.inspect} #{eep.read(0xF8, 40) == '11' * 40} #{eep.ack?}\n"
+  end
+  ['24XX', nil, { :size => 2048 }].each { |c| begin; Eeprom24xx.open(1, c) { }; print "opened\n"; rescue ArgumentError; print "refused\n"; end }
+EOS
+test('devices/eeprom_24xx.rb: 1 byte memory address, 8 I2C addresses', ['3 [[248, 8], [256, 16], [272, 16]] true true', 'refused', 'refused', 'refused']) { t_ekit("run #{lib24},#{old},#{eep},#{e}")[0].split("\n") }
+tail = lambda { |r| r[0].split("\n").select { |l| l =~ /\A(log|same)/ } }
+new = t_ekit("run ekit:test.rb,#{lib24},#{bigs},#{eep},examples/eeprom_test.rb AT24CM01 1 0xFF80 0x200")
+test('examples/eeprom_test.rb: 4 PASS, the old data is back', ->(r) { r[1] == 0 && r[0].include?("4 PASS, 0 FAIL\n") && r[0].include?("same true\n") }) { new }
+test('the same writes as examples/eeprom.rb check', ->(r) { r.size == 2 && r == tail.call(new) }) { tail.call(t_ekit("run #{bigs},#{eep},examples/eeprom.rb AT24CM01 1 check 0xFF80 0x200")) }
+test('examples/eeprom_test.rb: write protected, 1 FAIL', ->(r) { r[1] == 1 && r[0].include?('[FAIL] the pattern is there') && r[0].include?("3 PASS, 1 FAIL\n") && r[0].include?("same true\n") }) { t_ekit("run ekit:test.rb,#{lib24},#{bigw},#{eep},examples/eeprom_test.rb AT24CM01 1 0x100 0x100") }
