@@ -1138,6 +1138,30 @@ $ ekit run bad.rb
 bad.rb:3:0: syntax error, unexpected end of file
 ~~~
 
+### Test library (`ekit:test.rb`, `ekit:devices/`)
+
+Two kinds of libraries are in the binary for test scripts of devices (#13); they are put in front of the script:
+
+~~~text
+$ ekit run ekit:test.rb,ekit:devices/greenpak_slg46826.rb,examples/greenpak_ram_test.rb 1 examples/SLG46826V_nvm.txt result.csv
+GreenPAK SLG46826, registers
+[PASS] the four addresses answer
+...
+8 PASS, 0 FAIL
+saved: result.csv
+~~~
+
+| `ekit:test.rb` | Meaning |
+| --- | --- |
+| `Test.run(TITLE, csv: FILE) { ... }` | runs the checks, prints the counts, writes the CSV file (without `csv:` none) and ends ekit: status 0 with at least one PASS and no FAIL, else 1; an exception in the block is a FAIL and ends the block |
+| `Test.expect(NAME, ACTUAL, EXPECTED)` | PASS or FAIL; `EXPECTED`: a value, a `Range` (limits), a `Regexp` or a `Proc`; returns `true` or `false` |
+| `Test.record(NAME, VALUE, UNIT)` | a measured value, without a judgement |
+| `Test.wait_until(MS) { ... }` | waits until the block is true, `MS` at most; returns the ms it took, `nil`: the time is over |
+
+`ekit:devices/NAME` (`devices/` of the source) is the definition of a device, for use in any script; its methods are at the top of the file.
+`greenpak_slg46826.rb`: reads the registers, the NVM and the EEPROM, and changes the circuit in the registers only. It has no
+method that writes the NVM.
+
 ### Script pack (`pack`)
 
 Several scripts can be put into one LZ4 compressed file (a pack, `.lz4`) and run as one:
@@ -1965,7 +1989,8 @@ UART of the Pi is right to about 1 ms.
 | `Source/default_options.rb` | option handling, `-1`, binary editor, script classes |
 | `Source/default_script.rb` | serial monitor |
 | `Source/help.txt`, `help.s` | text of `--help-misc` and the self test (LZ4 compressed into the binary) |
-| `scripts/` | mruby scripts in the binary, run as `ekit:NAME` (`xymodem.rb`: `xmodem`, `ymodem`; `hart.rb`: `hart`) |
+| `scripts/` | mruby scripts in the binary, run as `ekit:NAME` (`xymodem.rb`: `xmodem`, `ymodem`; `hart.rb`: `hart`; `test.rb`: [Test library](#test-library-ekittestrb-ekitdevices)) |
+| `devices/` | definitions of devices for test scripts, in the binary as `ekit:devices/NAME` |
 | `Include/` | headers (`embkit.hpp`: classes shared by the sources, `bin2format.hpp`: `conv`, `csv`, `bin`, `hex2bin`, `device.hpp`: GPIO, I2C, SPI, `pack.hpp`: script pack, `gitdiff.hpp`: `gitdiff`, `SerialControl.hpp`: serial port interface, `CmdOptions.hpp`: option parser) |
 | `mruby-config/` | mruby build settings for each target |
 | `patches/` | fixes applied to the third party sources |

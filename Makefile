@@ -143,9 +143,11 @@ HEADERS := $(wildcard Include/*.hpp)
 # (sorted: the order of find depends on the file system, and the archive must not change with it)
 TEST_SRC := $(sort $(wildcard test/*.rb)) $(sort $(shell find test/data -type f))
 # example scripts that the self test runs (examples/NAME in the archive)
-TEST_EXAMPLES := examples/modbus_monitor.rb
+TEST_EXAMPLES := examples/modbus_monitor.rb examples/greenpak_ram_test.rb
 # scripts in the binary (ekit xmodem / ymodem: scripts/xymodem.rb; ekit hart: scripts/hart.rb; ekit:NAME for ekit run)
 SCRIPTS_SRC := $(sort $(wildcard scripts/*.rb))
+# definitions of devices (#13), in the binary as ekit:devices/NAME
+DEVICES_SRC := $(sort $(wildcard devices/*.rb))
 COMMON_OBJS := main.o ekit.o gitdiff.o bin2format.o binedit.o hexfile.o regexp.o thread.o serial.o xlsx.o device.o device-port.o pack.o default_options.o default_script.o help.o qrcodegen.o lz4.o monocypher.o
 
 .PHONY: all $(TARGETS) raspi32 clean $(addprefix clean-,$(TARGETS)) clean-raspi32 deps doc help dist
@@ -276,8 +278,8 @@ $(GEN)/help.txt.compress: Source/help.txt test-script/test1.rb $(TOOLS)/lz4pack 
 $(GEN)/test.compress: $(TEST_SRC) $(TEST_EXAMPLES) $(TOOLS)/lz4pack | $(GEN)
 	cd test && ../$(TOOLS)/lz4pack -a ../$@ $(patsubst test/%,%,$(TEST_SRC)) $(foreach f,$(TEST_EXAMPLES),$(f)=../$(f))
 # scripts for ekit xmodem / ymodem and "ekit run ekit:NAME": scripts/*.rb as an archive (names without scripts/)
-$(GEN)/scripts.compress: $(SCRIPTS_SRC) $(TOOLS)/lz4pack | $(GEN)
-	cd scripts && ../$(TOOLS)/lz4pack -a ../$@ $(patsubst scripts/%,%,$(SCRIPTS_SRC))
+$(GEN)/scripts.compress: $(SCRIPTS_SRC) $(DEVICES_SRC) $(TOOLS)/lz4pack | $(GEN)
+	cd scripts && ../$(TOOLS)/lz4pack -a ../$@ $(patsubst scripts/%,%,$(SCRIPTS_SRC)) $(foreach f,$(DEVICES_SRC),$(f)=../$(f))
 # license for "ekit license": LICENSE and THIRD-PARTY-NOTICES.txt as an archive
 $(GEN)/license.compress: LICENSE THIRD-PARTY-NOTICES.txt $(TOOLS)/lz4pack | $(GEN)
 	$(TOOLS)/lz4pack -a $@ LICENSE THIRD-PARTY-NOTICES.txt

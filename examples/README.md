@@ -11,6 +11,7 @@ Each script prints its usage when it is run without arguments.
 | [modbus_monitor.rb](modbus_monitor.rb) | MODBUS RTU monitor (listen only): the register ranges in use, the values of the one selected and the frames on the bus, on one screen (escape codes, keys); float, uint32, ... of 2 or 4 registers from a definition file | `ekit run modbus_monitor.rb /dev/ttyUSB0,9600,none,one,GAP=5 -d modbus_regs.txt` |
 | [modbus_traffic.rb](modbus_traffic.rb) | MODBUS RTU requests and responses of a master and two slaves on one port, to test the monitor | `ekit run modbus_traffic.rb /dev/ttyUSB1,9600,none,one` |
 | [greenpak.rb](greenpak.rb) | GreenPAK (CHIP: SLG46826): read, write and verify the NVM (configuration) and the EEPROM, from a Go Configure export; `ram`: load a circuit into the registers only | `ekit run greenpak.rb SLG46826 1 write design.txt` |
+| [greenpak_ram_test.rb](greenpak_ram_test.rb) | check a GreenPAK SLG46826 over I2C only, with the Test library: load a circuit into the registers, compare, reset; the NVM is not written | `ekit run ekit:test.rb,ekit:devices/greenpak_slg46826.rb,greenpak_ram_test.rb 1 SLG46826V_nvm.txt` |
 | [greenpak_nvm_check.rb](greenpak_nvm_check.rb) | check a GreenPAK running the [sample design](#sample-designs) SLG46826V_nvm (SPI data inverted by a DFF) | `ekit run greenpak_nvm_check.rb` |
 | [eeprom.rb](eeprom.rb) | I2C serial EEPROM (CHIP: AT24CM01): hex dump, save to / write from a binary file, verify, fill, and a write check that puts the data back | `ekit run eeprom.rb AT24CM01 1 read 0 64` |
 
